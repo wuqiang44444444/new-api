@@ -79,12 +79,12 @@ func TestTaskPollingGateAcrossDatabases(t *testing.T) {
 				{"cancelled", map[string]any{"status": TaskStatusCancelled}, false},
 				{"expired", map[string]any{"status": TaskStatusExpired}, false},
 				{"provider contract failure", map[string]any{"status": TaskStatusProviderContractFailure}, false},
-				{"complete progress", map[string]any{"progress": "100%"}, false},
+				{"full progress before terminal status", map[string]any{"progress": "100%"}, true},
 				{"progress above pivot", map[string]any{"progress": "99%"}, true},
 				{"decimal progress", map[string]any{"progress": "100.0%"}, true},
 				{"nonstandard progress", map[string]any{"progress": "pending"}, true},
 				{"empty progress", map[string]any{"progress": ""}, true},
-				{"null progress", map[string]any{"progress": nil}, false},
+				{"legacy null progress", map[string]any{"progress": nil}, true},
 				{"legacy null protocol", map[string]any{"client_protocol": nil}, true},
 				{"link video", map[string]any{"client_protocol": TaskClientProtocolModelArkV3}, true},
 				{"image excluded", map[string]any{"client_protocol": TaskClientProtocolImageOpenAIV1}, false},
@@ -108,23 +108,6 @@ func TestTaskPollingGateAcrossDatabases(t *testing.T) {
 					assert.Equal(t, tc.want, len(GetTimedOutUnfinishedTasks(2, 1)) > 0, "gate must match timeout selection")
 				})
 			}
-
-			// Trailing-space equality differs by database collation; preserve the old
-			// predicate's result instead of imposing a new normalization rule.
-			t.Run("collation preserves original predicate", func(t *testing.T) {
-				for _, progress := range []string{"100% ", "100%\t", " 100%", "１００％"} {
-					require.NoError(t, db.Model(&Task{}).Create(map[string]any{
-						"progress": progress, "status": TaskStatusQueued, "platform": "suno", "client_protocol": "",
-					}).Error)
-					var ids []int64
-					require.NoError(t, db.Model(&Task{}).Where("progress != ?", "100%").
-						Where("status NOT IN ?", TerminalTaskStatuses()).
-						Where("client_protocol IS NULL OR client_protocol <> ?", TaskClientProtocolImageOpenAIV1).
-						Where("platform <> ?", constant.TaskPlatformAzureBatch).Limit(1).Pluck("id", &ids).Error)
-					assert.Equal(t, len(ids) > 0, HasUnfinishedSyncTasks(), "progress %q", progress)
-					require.NoError(t, db.Where("1 = 1").Delete(&Task{}).Error)
-				}
-			})
 
 			t.Run("usage probe migration preserves due work", func(t *testing.T) {
 				now := GetDBTimestamp()

@@ -131,10 +131,10 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 
 ### Backend Rules
 
-**relaykit module independence:** The `relaykit/` Go module MUST remain independently buildable.
+**relaykit and pluginkit module independence:** Both modules must build independently.
 
-- Code under `relaykit/` MUST NOT import or depend on packages from the root `new-api` module, or rely on root-only configuration, generated files, or workspace wiring.
-- Any change affecting `relaykit/` or its public APIs MUST be verified with `cd relaykit && GOWORK=off go build ./...`; a successful root-module build is not sufficient.
+- Neither module may depend on the root `new-api` module, root-only configuration, generated files, or workspace wiring. `pluginkit/` may depend on `relaykit/` and receives host settings through `pluginkit.Configure`.
+- Verify changes to either module or its public API with `GOWORK=off go build ./...` inside the affected module.
 
 **JSON package:** All JSON marshal/unmarshal operations MUST use the wrapper functions in `common/json.go`:
 

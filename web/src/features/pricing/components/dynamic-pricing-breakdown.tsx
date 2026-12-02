@@ -51,6 +51,10 @@ import { compileBillingExpression } from '../lib/billing-expression/parser'
 import { imageTokenPriceLabel } from '../lib/image-token-price-display'
 import { isBreakdownTierMatched } from '../lib/breakdown-tier-match'
 import {
+  getCachePriceLabels,
+  getTierCachePricingMode,
+} from '../lib/cache-pricing'
+import {
   formatTaskUsageUnitPrice,
   type DynamicPriceLabelKind,
   type DynamicPriceOptions,
@@ -67,8 +71,9 @@ import { tiersFromBillingDisplay, taskTiersFromBillingDisplay, ruleGroupsFromBil
 
 type DynamicPricingBreakdownProps = {
   imageGeneration?: boolean
- billingDisplay?: BillingDisplayProjection
- priceMultiplier?: number
+  billingDisplay?: BillingDisplayProjection
+  priceMultiplier?: number
+  modelName?: string
   billingExpr: string | null | undefined
   /**
    * Label of the tier that fired for the current request. When provided,
@@ -107,6 +112,7 @@ type BreakdownPriceField = {
   unit: BillingUsageUnit | 'request' | 'token' | 'image'
   unitLabel?: string | Record<string, string>
   showTokenUnit?: boolean
+  showZero?: boolean
   value: (tier: BreakdownTier) => number
 }
 
@@ -293,6 +299,7 @@ function nextOccurrenceKey(
 
 function NativePricingBreakdown({
   imageGeneration = false,
+  modelName,
   billingExpr,
   billingDisplay,
   priceMultiplier = 1,
@@ -421,27 +428,32 @@ function NativePricingBreakdown({
       }
       return fields
     }
+    const cacheMode = getTierCachePricingMode(
+      tiers.filter((tier): tier is ParsedTier => !isTaskBreakdownTier(tier)),
+      modelName
+    )
     const fields: BreakdownPriceField[] = BILLING_PRICING_VARS.filter(
       (variable) => {
         return tiers.some(
           (tier) =>
             !isTaskBreakdownTier(tier) &&
-            Number(tier[variable.field as string as keyof ParsedTier] || 0) > 0
+            typeof tier[variable.field as keyof ParsedTier] === 'number'
         )
       }
     ).map((variable, index) => ({
       id: variable.field ?? `price-${index}`,
-      label: imageTokenPriceLabel(variable.key, variable.shortLabel, imageGeneration, {
+      label: imageTokenPriceLabel(variable.key, getCachePriceLabels(variable, cacheMode).shortLabel, imageGeneration, {
         imagePrice: tiers.every((tier) => !isTaskBreakdownTier(tier) && typeof tier.imagePrice === 'number') ? (tiers[0] as ParsedTier)?.imagePrice : undefined,
         imageCachePrice: tiers.every((tier) => !isTaskBreakdownTier(tier) && typeof tier.imageCachePrice === 'number') ? (tiers[0] as ParsedTier)?.imageCachePrice : undefined,
         imageOutputPrice: (tiers.find((tier) => !isTaskBreakdownTier(tier) && typeof tier.imageOutputPrice === 'number') as ParsedTier | undefined)?.imageOutputPrice,
       }),
       labelKind: 'i18n' as const,
       unit: 'token',
+      showZero: true,
       value: (tier: BreakdownTier) =>
         isTaskBreakdownTier(tier)
-          ? 0
-          : Number(tier[variable.field as string as keyof ParsedTier] || 0),
+          ? Number.NaN
+          : Number(tier[variable.field as keyof ParsedTier]),
     }))
     if (
       tiers.some(
@@ -576,7 +588,8 @@ function NativePricingBreakdown({
                             )}
                           >
                             {value > 0 ||
-                            ((field.unit === 'request' ||
+                            ((field.showZero ||
+                              field.unit === 'request' ||
                               field.unit === 'image') &&
                               Number.isFinite(value))
                               ? formatBreakdownPrice(
@@ -695,7 +708,9 @@ function NativePricingBreakdown({
                 cell: (tier: BreakdownTier) => {
                   const value = field.value(tier)
                   return value > 0 ||
-                    ((field.unit === 'request' || field.unit === 'image') &&
+                    ((field.showZero ||
+                      field.unit === 'request' ||
+                      field.unit === 'image') &&
                       Number.isFinite(value)) ? (
                     <span className={cn(!compact && 'font-semibold')}>
                       {formatBreakdownPrice(
@@ -775,6 +790,20 @@ function NativePricingBreakdown({
 }
 
 export function DynamicPricingBreakdown(props: DynamicPricingBreakdownProps) {
-if(props.billingDisplay !== undefined && !props.usageSchema) return <TokenBillingBreakdown imageGeneration={props.imageGeneration} expression={props.billingExpr || ''} projection={props.billingDisplay} multiplier={props.priceMultiplier ?? 1} compact={props.compact ?? false} matchedTier={props.matchedTierLabel} traces={props.requestRules} priceOptions={props.taskPriceOptions} />
-return <NativePricingBreakdown {...props} />
+  if (props.billingDisplay !== undefined && !props.usageSchema) {
+    return (
+      <TokenBillingBreakdown
+        modelName={props.modelName}
+        imageGeneration={props.imageGeneration}
+        expression={props.billingExpr || ''}
+        projection={props.billingDisplay}
+        multiplier={props.priceMultiplier ?? 1}
+        compact={props.compact ?? false}
+        matchedTier={props.matchedTierLabel}
+        traces={props.requestRules}
+        priceOptions={props.taskPriceOptions}
+      />
+    )
+  }
+  return <NativePricingBreakdown {...props} />
 }

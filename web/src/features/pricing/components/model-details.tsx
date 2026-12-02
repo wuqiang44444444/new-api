@@ -64,8 +64,9 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import { usePricingData } from '../hooks/use-pricing-data'
-import type { ParsedTaskTier } from '../lib/billing-expr'
+import type { ParsedTaskTier, ParsedTier } from '../lib/billing-expr'
 import { formatBillingCondition } from '../lib/billing-expression/condition-display'
+import { getTierCachePricingMode } from '../lib/cache-pricing'
 import {
   formatTaskUsageUnitPrice,
   getDynamicPriceEntries,
@@ -966,10 +967,19 @@ function getDynamicPriceFields(
   tiers: DynamicPricingTier[],
   options: DynamicPriceOptions
 ) {
+  const cachePricingMode = getTierCachePricingMode(
+    tiers.filter((tier): tier is ParsedTier => !('unitPrices' in tier)),
+    options.modelName
+  )
   return [
     ...new Map(
       tiers
-        .flatMap((tier) => getDynamicPriceEntries(tier, options))
+        .flatMap((tier) =>
+          getDynamicPriceEntries(tier, {
+            ...options,
+            cachePricingMode,
+          })
+        )
         .map((entry) => [entry.field, entry])
     ).values(),
   ]
@@ -1190,6 +1200,7 @@ function ProviderGroupPricingSection(
     )
     const priceFields = getDynamicPriceFields(dynamicTiers, {
       imageGeneration: props.model.supported_endpoint_types?.includes('image-generation'),
+      modelName: props.model.model_name,
       tokenUnit: props.tokenUnit,
       showRechargePrice,
       priceRate: props.priceRate,
@@ -1204,6 +1215,7 @@ function ProviderGroupPricingSection(
           group,
           getDynamicFormattedPricesByTier(dynamicTiers, {
             imageGeneration: props.model.supported_endpoint_types?.includes('image-generation'),
+            modelName: props.model.model_name,
             tokenUnit: props.tokenUnit,
             showRechargePrice,
             priceRate: props.priceRate,
@@ -1559,6 +1571,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             {isDynamic && !simpleTaskPricing && (
               <DynamicPricingBreakdown
                 imageGeneration={baseModel.supported_endpoint_types?.includes('image-generation')}
+                modelName={baseModel.model_name}
                 billingExpr={baseModel.billing_expr}
                 usageSchema={baseModel.billing_usage_schema}
                 taskPriceOptions={{

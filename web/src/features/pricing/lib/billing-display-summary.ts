@@ -1,6 +1,9 @@
 import type { PricingModel } from '../types'
+import type { ParsedTier } from './billing-expr'
+import { getTierCachePricingMode } from './cache-pricing'
 import type { DynamicPricingTier, DynamicPriceEntry, DynamicPriceOptions, DynamicPricingSummary } from './dynamic-price'
 import { taskScenarioTiersFromBillingDisplay, tokenScenarioTiersFromBillingDisplay } from './billing-display'
+
 export function getProjectedPricingSummary(
   model: PricingModel,
   options: DynamicPriceOptions,
@@ -16,7 +19,6 @@ export function getProjectedPricingSummary(
 ): DynamicPricingSummary | null {
   const { tiers, isTaskUsage } = context
   const tier = isTaskUsage ? (tiers.at(-1) ?? null) : (tiers[0] ?? null)
-  const entryOptions = { ...options, usageSchema: model.billing_usage_schema }
   // 倍率场景已经覆盖实际分支，不再混入未乘倍率的底价；固定附加费也参与范围。
   const scenarios = isTaskUsage
     ? taskScenarioTiersFromBillingDisplay(model.billing_display)
@@ -25,6 +27,13 @@ export function getProjectedPricingSummary(
     scenarios.length > 0 ? [] : [...tiers]
   for (const scenario of scenarios) {
     rangeTiers.push(...scenario.tiers)
+  }
+  const entryOptions = {
+    ...options,
+    usageSchema: model.billing_usage_schema,
+    cachePricingMode: isTaskUsage
+      ? undefined
+      : getTierCachePricingMode(rangeTiers as ParsedTier[], model.model_name),
   }
   const entriesByTier = rangeTiers.map(
     (tier) =>

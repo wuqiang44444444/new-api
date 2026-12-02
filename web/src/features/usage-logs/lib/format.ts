@@ -26,6 +26,10 @@ import {
   normalizeTierLabel,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
+import {
+  getCachePriceLabels,
+  getTierCachePricingMode,
+} from '@/features/pricing/lib/cache-pricing'
 import { translateServerText } from '@/lib/server-error-message'
 import { imageTokenPriceLabel } from '@/features/pricing/lib/image-token-price-display'
 
@@ -347,7 +351,8 @@ export function hasAnyCacheTokens(
 }
 
 export function getTieredBillingSummary(
-  other: LogOtherData | null
+  other: LogOtherData | null,
+  modelName?: string
 ): TieredBillingSummary | null {
   if (!other || other.billing_mode !== 'tiered_expr') return null
   // 单价解释只信任后端随日志附加的冻结表达式投影；本地不再正则猜价。
@@ -414,16 +419,24 @@ export function getTieredBillingSummary(
   if (conditionResultsUnavailable) {
     return { tiers, tier, conditionResultsUnavailable, priceEntries: [] }
   }
+  const cacheTokensPresent = hasAnyCacheTokens(other)
+  const cacheMode = getTierCachePricingMode(tiers, modelName)
+
   const priceEntries: TieredBillingSummary['priceEntries'] = []
   for (const v of BILLING_PRICING_VARS) {
-    if (!v.field) continue
+    if (!v.field || (v.group === 'cache' && !cacheTokensPresent)) continue
     const raw = tier[v.field as keyof ParsedTier]
     const price = Number(raw)
     if (Number.isFinite(price) && price >= 0) {
       priceEntries.push({
         field: v.field,
-        shortLabel: imageTokenPriceLabel(v.key, v.shortLabel,
-          other.request_path === '/v1/images/generations' || other.request_path === '/v1/images/edits', tier),
+        shortLabel: imageTokenPriceLabel(
+          v.key,
+          getCachePriceLabels(v, cacheMode).shortLabel,
+          other.request_path === '/v1/images/generations' ||
+            other.request_path === '/v1/images/edits',
+          tier
+        ),
         price,
         unit: 'token',
       })

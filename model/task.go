@@ -180,10 +180,8 @@ type TaskPrivateData struct {
 	VideoDraftRequested  bool   `json:"video_draft_requested,omitempty"`
 	VideoDraftSourceID   string `json:"video_draft_source_id,omitempty"`
 	VideoDraftCreatePath string `json:"video_draft_create_path,omitempty"`
-	// ResultDiscarded marks an immediate terminal result whose submit route
-	// declared retainResult: false. The upstream snapshot was never written
-	// and every retrieval surface treats the task as not found. The zero
-	// value keeps historical rows retained and retrievable.
+	// ResultDiscarded marks an immediate result delivered inline by openai_image
+	// or a route with retainResult: false. Retrieval treats the task as missing.
 	ResultDiscarded bool `json:"result_discarded,omitempty"`
 	// CredentialAccount is the account of the plugin credential that
 	// submitted the task, which polls the task and fetches its content.
@@ -292,6 +290,11 @@ func (p *TaskPrivateData) Scan(val any) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
+	if p.ResultDiscarded {
+		// A plugin can return the inline image itself as the result URL.
+		// The submit presenter and report still have the in-memory result.
+		p.ResultURL = ""
+	}
 	if reflect.DeepEqual(p, TaskPrivateData{}) {
 		return nil, nil
 	}
@@ -464,8 +467,7 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
-	err := DB.Where("progress != ?", "100%").
-		Where("status NOT IN ?", TerminalTaskStatuses()).
+	err := DB.Where("status NOT IN ?", TerminalTaskStatuses()).
 		// 显式图片执行类型由图片 worker 按自身排队/执行预算处理，
 		// 通用超时退款扫描不得提前释放其资金（NULL 安全谓词兼容历史空值）。
 		Where("client_protocol IS NULL OR client_protocol <> ?", TaskClientProtocolImageOpenAIV1).
@@ -497,7 +499,6 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 func HasUnfinishedSyncTasks() bool {
 	var id int64
 	err := DB.Model(&Task{}).
-		Where("(progress < ? OR progress > ?)", "100%", "100%").
 		Where("status NOT IN ?", TerminalTaskStatuses()).
 		Where("client_protocol IS NULL OR client_protocol <> ?", TaskClientProtocolImageOpenAIV1).
 		Where("platform <> ?", constant.TaskPlatformAzureBatch).
