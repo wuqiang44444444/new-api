@@ -501,5 +501,5 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage) error {
 
 func MigrateDailyReports(db *gorm.DB) error {
 	return db.AutoMigrate(&usageReportDay{}, &usageReportDayRow{}, &usageReportRank{}, &dailyReportRetry{}, &dailyReportExportReference{}, &dailyReportStage{}, &dailyReportPayloadPart{},
-		&billingReportHead{}, &billingReportGeneration{}, &billingReportCustomerDay{}, &billingReportUpstreamDay{}, &billingReportLine{}, &billingReportRebuild{}, &billingReportSourceCursor{}, &UpstreamUsageReceipt{})
+		&billingReportHead{}, &billingReportGeneration{}, &billingReportCustomerDay{}, &billingReportUpstreamDay{}, &billingReportLine{}, &billingReportRebuild{}, &billingReportSourceCursor{}, &UpstreamUsageReceipt{}, &UpstreamUsageBinding{})
 }

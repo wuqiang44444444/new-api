@@ -121,8 +121,8 @@ func (row *CustomerExportRow) FreezeStatementInputTokens(other map[string]any, r
 	}
 	meter := nativeImageBillingMeter(other, admin)
 	priced := row.frozenImagePricingTokens()
-	var image *int64
-	if row.InputTokens == recordedInput {
+	image, _ := geminiImageInput(other, admin, inputTotal, recordedInput)
+	if image == nil && row.InputTokens == recordedInput {
 		measured := historicalImageInput(other, admin, meter, inputTotal)
 		if equalImageUsageCount(measured, priced.InputImageTokens) {
 			image = measured
@@ -188,6 +188,13 @@ func statementPreservesInputUsage(prior, current CustomerExportRow) bool {
 		current.CacheWriteTokens != prior.CacheWriteTokens ||
 		current.OutputTokens != prior.OutputTokens {
 		return false
+	}
+	if split := prior.CustomerInputTokenBreakdown; split != nil {
+		next := current.StatementInputTokenBreakdown()
+		if split.InputTextTokens != nil && !equalImageUsageCount(split.InputTextTokens, next.InputTextTokens) ||
+			split.InputImageTokens != nil && !equalImageUsageCount(split.InputImageTokens, next.InputImageTokens) {
+			return false
+		}
 	}
 	if prior.CacheWrites == nil {
 		return true

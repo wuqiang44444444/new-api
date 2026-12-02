@@ -277,12 +277,13 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 			return err
 		}
 	}
+	cancellations := upstream.coverage.cancellations.leaves()
 	for key, item := range upstream.items {
 		p := projections[key.channelId]
 		p.Leaves = append(p.Leaves, billingReportUpstreamLeaf{RecordedOriginalBasis: true, Model: key.model, Mode: key.mode, Fallback: key.fallback, Usage: item.Usage, Quality: item.DataQuality,
 			Reasons: item.EstimateReasons, Models: item.customerModels, Original: item.originalQuota, Reference: item.referenceQuota, Known: item.originalQuotaKnown,
 			Complete: item.originalComplete, TestRows: item.testMoneyRows, MoneyRows: item.moneyRows, SettlementRows: item.settlementRows, Basis: bases[key],
-			UnitPrices: &item.unitPrices})
+			UnitPrices: &item.unitPrices, Cancellations: cancellations[key]})
 	}
 	for key, bucket := range upstream.taskCache.buckets {
 		p := projections[key.item.channelId]

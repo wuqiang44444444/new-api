@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
-import type { UpstreamUsageTokens } from '../types'
+import type { UpstreamCancellationDetail, UpstreamUsageTokens } from '../types'
 import { formatStatementUsage } from '../upstream-statement-utils'
 
 export function UpstreamConfirmedUsage(props: {
@@ -8,14 +8,8 @@ export function UpstreamConfirmedUsage(props: {
   delta?: UpstreamUsageTokens
   count?: number
   total?: number
-  receipt?: {
-    cache_creation_5m_tokens?: number
-    cache_creation_30m_tokens?: number
-    cache_creation_1h_tokens?: number
-    cache_creation_12h_tokens?: number
-    image_input_tokens?: number
-    image_output_tokens?: number
-  }
+  local?: UpstreamUsageTokens
+  receipt?: UpstreamCancellationDetail['receipt']
 }) {
   const { t, i18n } = useTranslation()
   const final = props.final
@@ -51,7 +45,17 @@ export function UpstreamConfirmedUsage(props: {
             const delta = props.delta?.[key]
             return (
               <div key={key}>
-                {label} {format(final[key])}
+                {label}{' '}
+                {props.local && (
+                  <>
+                    {t('Recorded locally')}{' '}
+                    {props.local[key] == null
+                      ? t('Not recorded')
+                      : format(props.local[key])}{' '}
+                    · {t('Upstream')}{' '}
+                  </>
+                )}
+                {final[key] == null ? t('Not recorded') : format(final[key])}
                 {delta != null && (
                   <>
                     {' '}

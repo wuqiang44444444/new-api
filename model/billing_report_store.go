@@ -20,7 +20,7 @@ type billingReportHead struct {
 }
 
 // CustomerBillingDetailProjectionVersion versions frozen detail separately from monetary replay and CSV.
-const CustomerBillingDetailProjectionVersion = 1
+const CustomerBillingDetailProjectionVersion = 3
 
 type billingReportGeneration struct {
 	OriginalReplayVersion   int
@@ -219,6 +219,16 @@ func (report *BillingReportManifest) ids() []string {
 		ids = append(ids, row.ID)
 	}
 	return ids
+}
+
+// HasCurrentDetailProjection checks the frozen source of a new export.
+func (report *BillingReportManifest) HasCurrentDetailProjection() bool {
+	for _, day := range report.generations {
+		if day.DetailProjectionVersion != CustomerBillingDetailProjectionVersion {
+			return false
+		}
+	}
+	return true
 }
 
 func (report *BillingReportManifest) lines(ctx context.Context) *gorm.DB {

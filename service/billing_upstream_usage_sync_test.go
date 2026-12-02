@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -85,13 +86,13 @@ func TestSub2APIUsageReconciliationForClaudeChannel(t *testing.T) {
 	createLog("rotated-key", "old-call", "old-key")
 
 	scope := model.UpstreamBillingDetailFilter{Start: 1761955300, End: 1761955500, ChannelIds: []int{channelID}}
-	result, err := ReviewUpstreamCancellations(context.Background(), scope, 1, false)
+	result, err := ReviewUpstreamCancellations(context.Background(), scope, 1, false, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 104, result.Total)
 	assert.Equal(t, 102, result.Eligible)
 	assert.Equal(t, "candidate", result.Capability)
 	assert.Empty(t, requested)
-	result, err = ReviewUpstreamCancellations(context.Background(), scope, 1, true)
+	result, err = ReviewUpstreamCancellations(context.Background(), scope, 1, true, 1)
 	require.NoError(t, err)
 	require.Len(t, requested, 2)
 	assert.Len(t, requested[0], 100)
@@ -103,7 +104,7 @@ func TestSub2APIUsageReconciliationForClaudeChannel(t *testing.T) {
 	assert.True(t, result.RebuildPending)
 	assert.Equal(t, map[string]int{"credential_unavailable": 1, "missing_call_id": 1, "not_found": 1, "invalid_response": 1}, result.Reasons)
 
-	result, err = ReviewUpstreamCancellations(context.Background(), scope, 1, true)
+	result, err = ReviewUpstreamCancellations(context.Background(), scope, 1, true, 1)
 	require.NoError(t, err)
 	require.Len(t, requested, 3)
 	assert.ElementsMatch(t, []string{"missing-upstream", "invalid-tokens"}, requested[2])
@@ -131,4 +132,51 @@ func TestSub2APIUsageReconciliationForClaudeChannel(t *testing.T) {
 	assert.Equal(t, "4", values["pending"])
 	assert.Equal(t, "8000", values["final_output"])
 	assert.Equal(t, "4000", values["delta_output"])
+
+	assert.Equal(t, 100, result.Unpublished)
+	assert.Len(t, result.Receipts, 20)
+	var historical model.Log
+	require.NoError(t, model.DB.Where("request_id = ?", "no-id").Take(&historical).Error)
+	date := time.Unix(historical.CreatedAt, 0).In(model.UsageAnalyticsZone()).Format(time.DateOnly)
+	period, err := model.ResolveUsageAnalyticsPeriod("day", date, common.GetTimestamp())
+	require.NoError(t, err)
+	require.NoError(t, model.BuildBillingReportDay(context.Background(), period.StartTimestamp, "export-fixture", "runner", nil, nil))
+	pinned, _, err := model.ResolveBillingReport(context.Background(), period.StartTimestamp, period.EndTimestamp-1, "")
+	require.NoError(t, err)
+	scope.URLKey = server.URL
+	mapping := HistoricalUpstreamUsageBindingRequest{
+		Evidence: "supplier_mapping", EvidenceRef: "supplier-ticket/23",
+		Bindings: []HistoricalUpstreamUsageBinding{{LogID: int64(historical.Id), RequestID: "wrong-local-request", CallID: "historical-provider-call"}},
+	}
+	_, err = BindHistoricalUpstreamUsage(pinned, scope, 1, mapping)
+	require.Error(t, err)
+	mapping.Bindings[0].RequestID = historical.RequestId
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Update("base_url", "https://different.example").Error)
+	_, err = BindHistoricalUpstreamUsage(pinned, scope, 1, mapping)
+	require.Error(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Update("base_url", server.URL).Error)
+	bound, err := BindHistoricalUpstreamUsage(pinned, scope, 1, mapping)
+	require.NoError(t, err)
+	require.Equal(t, 1, bound)
+	bound, err = BindHistoricalUpstreamUsage(pinned, scope, 1, mapping)
+	require.NoError(t, err)
+	assert.Zero(t, bound)
+	conflict := mapping
+	conflict.Bindings = []HistoricalUpstreamUsageBinding{{LogID: int64(historical.Id), RequestID: historical.RequestId, CallID: "different-call"}}
+	_, err = BindHistoricalUpstreamUsage(pinned, scope, 1, conflict)
+	require.Error(t, err)
+
+	result, err = ReviewUpstreamCancellations(context.Background(), scope, 1, true, 1)
+	require.NoError(t, err)
+	require.Len(t, requested, 4)
+	assert.Contains(t, requested[3], "historical-provider-call")
+	assert.Equal(t, 1, result.NewlySynced)
+	assert.Equal(t, 100, result.Published)
+	assert.Equal(t, 1, result.Unpublished)
+	assert.Len(t, result.Receipts, 1)
+	var current model.Log
+	require.NoError(t, model.DB.First(&current, historical.Id).Error)
+	assert.Equal(t, historical.Other, current.Other)
+	assert.Equal(t, historical.CompletionTokens, current.CompletionTokens)
+
 }

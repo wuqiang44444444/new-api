@@ -78,6 +78,36 @@ func TestLateLogExpandsPendingBillingUpgradeToBothReports(t *testing.T) {
 	assert.Zero(t, pending)
 }
 
+func TestLateLogsQueuePreviouslyUnpublishedDayOutsideLookback(t *testing.T) {
+	db, day, _ := setupBillingReportTest(t)
+	ctx := t.Context()
+	today := day + 120*billingReportDaySeconds
+	require.NoError(t, db.Create(&[]billingReportSourceCursor{
+		{ID: 1, UpperLogID: 3000},
+		{ID: billingReportReplayCursorID, OriginalReplayVersion: CustomerOriginalReplayVersion,
+			DetailProjectionVersion: CustomerBillingDetailProjectionVersion},
+	}).Error)
+	require.NoError(t, db.Create(&[]Log{
+		{Id: 1, CreatedAt: day - 1, Type: LogTypeConsume},
+		{Id: 3001, CreatedAt: day + 1, Type: LogTypeConsume},
+		{Id: 3002, CreatedAt: today - 2*billingReportDaySeconds, Type: LogTypeConsume},
+	}).Error)
+
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	var queued []billingReportRebuild
+	require.NoError(t, db.Find(&queued).Error)
+	require.Len(t, queued, 1)
+	assert.Equal(t, day, queued[0].Start)
+
+	next, _, due, usageOnly, err := NextDailyReportDay(ctx, today, today)
+	require.NoError(t, err)
+	require.True(t, due)
+	require.Equal(t, day, next)
+	scopes, err := DailyReportScopes(ctx, next, today, today, usageOnly)
+	require.NoError(t, err)
+	assert.Equal(t, []DailyReportScope{{Start: day, Kind: DailyReportBilling}, {Start: day, Kind: DailyReportUsage}}, scopes)
+}
+
 func TestCustomerOriginalReplayDiscoverySchedulesOldDatesAutomatically(t *testing.T) {
 	db, today, _ := setupBillingReportTest(t)
 	ctx := context.Background()

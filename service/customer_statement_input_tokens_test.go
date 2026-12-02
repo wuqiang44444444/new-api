@@ -76,6 +76,8 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 		"conflict":                {"4604", "", ""},
 		"legacy-no-cache-proof":   {"1000", "", "700"},
 		"legacy-zero-cache-write": {"1000", "300", "700"},
+		"legacy-gemini-responses": {"200", "", "60"},
+		"current-gemini-native":   {"200", "120", "80"},
 	}
 	var conflicting map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(imageBillingMeterFixture(t, "/v1/images/edits", 182, 4422), &conflicting))
@@ -110,6 +112,27 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 		logs = append(logs, model.Log{UserId: 42, CreatedAt: start + 6 + int64(i), RequestId: id,
 			ModelName: "legacy-image", Type: model.LogTypeConsume, Quota: 1750, PromptTokens: 1000, CompletionTokens: 50, Other: string(raw)})
 	}
+	currentGemini := model.NewLogOther()
+	canonicalMetadata := &dto.GeminiUsageMetadata{PromptTokenCount: 200, PromptTokensDetails: []dto.GeminiPromptTokensDetails{
+		{Modality: "TEXT", TokenCount: 120}, {Modality: "IMAGE", TokenCount: 80},
+	}}
+	const nativePath = "/v1beta/models/deployment:streamGenerateContent"
+	for key, value := range map[string]any{
+		"request_path": nativePath, "usage_semantic": "gemini", "billing_unit": "token",
+		"cache_tokens": 24, "image": true, "image_ratio": 1,
+	} {
+		currentGemini.SetPublic(key, value)
+	}
+	currentGemini.SetAdmin("usage_billing_path", "billing-usage-gemini")
+	currentGemini.SetAdmin("image_billing_input_tokens", 80)
+	appendGeminiTextInputEvidence(currentGemini, &dto.Usage{BillingUsage: dto.NewGeminiChatBillingUsage(canonicalMetadata)}, nativePath)
+	logs = append(logs,
+		model.Log{UserId: 42, CreatedAt: start + 8, RequestId: "legacy-gemini-responses", ModelName: "legacy-gemini-responses",
+			Type: model.LogTypeConsume, Quota: 300, PromptTokens: 200, CompletionTokens: 20,
+			Other: `{"request_path":"/v1/responses","usage_semantic":"gemini","billing_unit":"token","cache_tokens":24,"image":true,"image_ratio":1,"image_output":60,"admin_info":{"usage_billing_path":"billing-usage-gemini"}}`},
+		model.Log{UserId: 42, CreatedAt: start + 9, RequestId: "current-gemini-native", ModelName: "current-gemini-native",
+			Type: model.LogTypeConsume, Quota: 200, PromptTokens: 200, CompletionTokens: 20, Other: currentGemini.JSONString()},
+	)
 	require.NoError(t, db.Create(&logs).Error)
 	prepareDailyReportExportTest(t)
 	const taskID, runner = "export-fixture", "runner"
@@ -133,6 +156,10 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 	require.NoError(t, db.Table("usage_report_days").Where("start = ?", start).Update("meter_version", 11).Error)
 	rawHead := fmt.Sprintf(`{"Start":%d,"Generation":%q,"MeterVersion":11}`, start, oldUsage[0].Generation)
 	require.NoError(t, db.Table("usage_report_day_rows").Where("generation = ? AND user_id = -1", oldUsage[0].Generation).Update("payload", rawHead).Error)
+	require.NoError(t, db.Table("daily_report_retries").Create(map[string]any{
+		"start": start, "kind": model.DailyReportUsage, "release_version": 13,
+		"coverage_issue": true, "failure_reason": "coverage", "retry_at": now.Add(24 * time.Hour).Unix(),
+	}).Error)
 	require.NoError(t, db.Table("billing_report_source_cursors").Create(map[string]any{
 		"id": 2, "original_replay_version": model.CustomerOriginalReplayVersion, "replay_before": 0,
 	}).Error)
@@ -177,10 +204,14 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 	assert.Equal(t, want, pageValues)
 	assert.Contains(t, pagePrices["edit"], model.BillingUnitPrice{Label: "Image In", Unit: "token", Price: 4, Basis: 1000000})
 	assert.Empty(t, pagePrices["partial"])
-	assert.EqualValues(t, 22396, page.Quota)
+	assert.EqualValues(t, 22896, page.Quota)
 	assert.Equal(t, oldPage.Quota, page.Quota)
 
 	request := CustomerExportRequest{JobType: model.CustomerExportJobTypeStatementDetails, StartTimestamp: start, EndTimestamp: start + 86400, ReportVersion: report.Version}
+	staleRequest := request
+	staleRequest.ReportVersion = oldReport.Version
+	_, err = SubmitCustomerExportJob(42, 42, staleRequest)
+	require.ErrorIs(t, err, ErrCustomerExportInvalidRequest)
 	job, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
 	filters, err := job.DecodeFilters()
@@ -197,8 +228,8 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 	require.Equal(t, model.CustomerExportJobStatusSucceeded, finished.Status, finished.ErrorCode)
 	artifact := finished.DecodeArtifact()
 	require.NotNil(t, artifact)
-	require.Len(t, artifact.Files, 4)
-	assert.EqualValues(t, 22396, artifact.StatementTotals.Net)
+	require.Len(t, artifact.Files, 5)
+	assert.EqualValues(t, 22896, artifact.StatementTotals.Net)
 
 	csvValues := make(map[string][3]string)
 	for _, file := range artifact.Files {
@@ -230,6 +261,12 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 	assert.EqualValues(t, 1400, usage.Total.TokenDetails["image_input"])
 	assert.EqualValues(t, 100, usage.Total.TokenDetails["image_output"])
 	assert.EqualValues(t, 3500, usage.Total.NetQuota)
+	for modelName, imageTokens := range map[string]int64{"legacy-gemini-responses": 60, "current-gemini-native": 80} {
+		chatUsage, _, err := model.GetPublishedUsageCustomerByBillingMode(t.Context(), period, 42, modelName)
+		require.NoError(t, err)
+		assert.Equal(t, imageTokens, chatUsage.Total.TokenDetails["image_input"])
+		assert.NotContains(t, chatUsage.Total.TokenDetails, "image_output")
+	}
 	usageJob, err := SubmitUsageAnalyticsExport(42, UsageAnalyticsExportRequest{
 		View: "self", Period: "day", Date: period.Date, ModelName: "legacy-image", ReportDays: usageReport.References,
 	})

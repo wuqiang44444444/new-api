@@ -183,7 +183,7 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 	}
 	if scope.Kind == DailyReportBilling && stage.HistoricalSource == dailyReportSourceDetails {
 		if err := refreshHistoricalBillingInput(ctx, db, &stage, taskID, runnerID); err != nil {
-			return false, err
+			return false, recordDailyReportCoverageIssue(ctx, stage, err)
 		}
 		if err := rebuildMissingHistoricalBillingCustomers(ctx, db, stage.Generation); err != nil {
 			return false, err

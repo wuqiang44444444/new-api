@@ -557,6 +557,9 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		other.SetPublic("image", true)
 		other.SetPublic("image_ratio", summary.ImageRatio)
 		other.SetAdmin("image_billing_input_tokens", summary.ImageTokens)
+		if ctx.Request != nil && ctx.Request.URL != nil {
+			appendGeminiTextInputEvidence(other, originUsage, ctx.Request.URL.Path)
+		}
 	}
 	appendToolSurchargeLogInfo(other, summary.ToolSurchargeItems)
 	if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {

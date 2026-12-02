@@ -12,7 +12,7 @@ import (
 const UsageReportTaskType = "usage_report_day"
 
 const (
-	usageReportMeterVersion = 12
+	usageReportMeterVersion = 14
 	// Version 4 was the first to distinguish frozen billing tokens from telemetry.
 	frozenBillingTokenMeterVersion = 4
 	imageEvidenceUsageMeterVersion = 12
@@ -107,6 +107,17 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 		return err
 	}
 	opts := usageViewOptions{WantCustomer: true, WantUpstream: true, LogUpper: &upper}
+	var priorHead usageReportDay
+	if retained == nil {
+		if err := db.Select("generation", "meter_version", "historical_source", "upper_log_id", "source_rows").
+			Where("start = ?", period.StartTimestamp).Limit(1).Find(&priorHead).Error; err != nil {
+			return err
+		}
+		if priorHead.MeterVersion >= 10 && priorHead.MeterVersion < usageReportMeterVersion &&
+			priorHead.HistoricalSource == "" && priorHead.UpperLogID > 0 {
+			opts.upgradeFromLogID = priorHead.UpperLogID
+		}
+	}
 	incomplete, err := dailyReportKnownLogCleanup(ctx, db, period.StartTimestamp)
 	if err != nil {
 		return err
@@ -123,7 +134,7 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 		if !agg.crossDayImageRefund || agg.scannedLogRows != 0 {
 			return errRetainedUsageEvidenceInsufficient
 		}
-		if err := verifyRetainedUsageCoverage(ctx, db, retained.Generation, agg, false); err != nil {
+		if err := verifyRetainedUsageCoverage(ctx, db, retained.Generation, agg, 0); err != nil {
 			return err
 		}
 		// The retained day had no in-day log input. The candidate preserves
@@ -131,23 +142,14 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 		incomplete = retained.Incomplete
 	}
 
-	// Rebuilds with the same retained source set must reconcile to the old
-	// financial and usage facts before advancing the public pointer.
-	if retained == nil {
-		var prior usageReportDay
-		if err := db.WithContext(ctx).Where("start = ?", period.StartTimestamp).Limit(1).Find(&prior).Error; err != nil {
-			return err
-		}
-		if prior.MeterVersion >= 10 && prior.MeterVersion < imageEvidenceUsageMeterVersion &&
-			prior.HistoricalSource == "" && prior.UpperLogID > 0 && prior.SourceRows == agg.scannedLogRows {
-			if err := verifyRetainedUsageCoverage(ctx, db, prior.Generation, agg, true); err != nil {
-				if errors.Is(err, errRetainedUsageEvidenceInsufficient) {
-					return recordDailyReportCoverageIssue(ctx, dailyReportStage{
-						Start: period.StartTimestamp, Kind: DailyReportUsage, SourceRows: agg.scannedLogRows,
-					}, errDailyReportCoverageDecreased)
-				}
-				return err
+	if opts.upgradeFromLogID != 0 {
+		if err := verifyUsageMeterUpgrade(ctx, db, priorHead, agg); err != nil {
+			if errors.Is(err, errRetainedUsageEvidenceInsufficient) {
+				return recordDailyReportCoverageIssue(ctx, dailyReportStage{
+					Start: period.StartTimestamp, Kind: DailyReportUsage, SourceRows: agg.scannedLogRows,
+				}, errDailyReportCoverageDecreased)
 			}
+			return err
 		}
 	}
 
@@ -208,7 +210,8 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 		return err
 	}
 	var priorData usageReportDayData
-	if retained != nil && prior.Generation != retained.Generation {
+	if (retained != nil && prior.Generation != retained.Generation) ||
+		(retained == nil && prior.Generation != priorHead.Generation) {
 		return errDailyReportSourceChanged
 	}
 	if prior.DetailGeneration != "" {

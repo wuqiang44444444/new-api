@@ -13,7 +13,8 @@ import (
 )
 
 type billingReportUpstreamLeaf struct {
-	UnitPrices            *billingUnitPriceSet `json:",omitempty"`
+	Cancellations         []upstreamCancellationFact `json:",omitempty"`
+	UnitPrices            *billingUnitPriceSet       `json:",omitempty"`
 	RecordedOriginalBasis bool
 	Model                 string
 	Mode                  string
@@ -143,6 +144,7 @@ func (report *BillingReportManifest) upstreamRows(ctx context.Context, channelID
 
 func mergeBillingReportUpstream(rows []billingReportUpstreamProjection, discounts map[int]ProviderChannelBillingDiscount) (map[providerBillingSummaryKey]*ProviderBillingPlatformSummary, error) {
 	items := make(map[providerBillingSummaryKey]*ProviderBillingPlatformSummary)
+	cancellations := make(upstreamCancellationFacts)
 	taskCache := newUpstreamTaskCacheTracker()
 	recovered := make(map[upstreamRecoveredSecondsKey]billingRecoveredSeconds)
 	for _, p := range rows {
@@ -155,6 +157,9 @@ func mergeBillingReportUpstream(rows []billingReportUpstreamProjection, discount
 				items[key] = item
 			}
 			accumulateProviderBillingUsage(&item.Usage, leaf.Usage)
+			for _, cancellation := range leaf.Cancellations {
+				cancellations.observe(key, cancellation)
+			}
 			if leaf.UnitPrices != nil {
 				item.unitPrices.merge(*leaf.UnitPrices, false)
 			} else if leaf.Usage.Requests > 0 || leaf.TestRows > 0 || leaf.SettlementRows > 0 {
@@ -231,6 +236,7 @@ func mergeBillingReportUpstream(rows []billingReportUpstreamProjection, discount
 		}
 	}
 	taskCache.flushInto(items)
+	cancellations.apply(items)
 	return items, nil
 }
 

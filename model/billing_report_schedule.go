@@ -185,16 +185,21 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 			return err
 		}
 		if head.Generation == "" {
-			continue
+			// Recent missing days already belong to the normal scheduler.
+			if start >= today-dailyReportLookbackSeconds {
+				continue
+			}
+		} else {
+			var included int64
+			if err := db.Model(&billingReportLine{}).Where("generation = ? AND source_id IN ?", head.Generation, ids).Count(&included).Error; err != nil {
+				return err
+			}
+			if included == int64(len(ids)) {
+				continue
+			}
 		}
-		var included int64
-		if err := db.Model(&billingReportLine{}).Where("generation = ? AND source_id IN ?", head.Generation, ids).Count(&included).Error; err != nil {
-			return err
-		}
-		if included < int64(len(ids)) {
-			dirty = append(dirty, billingReportRebuild{Start: start, RequestedAt: requestedAt})
-			dirtyDates = append(dirtyDates, start)
-		}
+		dirty = append(dirty, billingReportRebuild{Start: start, RequestedAt: requestedAt})
+		dirtyDates = append(dirtyDates, start)
 	}
 	if len(logs) == 2000 {
 		upper = logs[len(logs)-1].ID

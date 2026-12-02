@@ -211,7 +211,7 @@ func projectUpstreamBillingDetail(log Log, fact billingReconciliationLog, parsed
 		}
 	}
 	upstreamBillingDetailRowFacts(&item, fact, parsed, includeRootFields)
-	item.Cancellation = projectUpstreamCancellation(log, item)
+	item.Cancellation = projectUpstreamCancellation(log, item, parsed)
 	return item
 }
 

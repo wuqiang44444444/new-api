@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const billingReportCheckpointVersion = billingReportReleaseVersion<<8 | 2
+const billingReportCheckpointVersion = billingReportReleaseVersion<<8 | 3
 
 type billingReportCheckpoint struct {
 	stage          dailyReportStage

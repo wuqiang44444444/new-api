@@ -71,6 +71,10 @@ func refreshHistoricalBillingInput(ctx context.Context, db *gorm.DB, stage *dail
 			}
 			next := detail.Export.CustomerInputTokenBreakdown
 			if prior != nil {
+				if prior.InputTextTokens != nil && next.InputTextTokens != nil && !equalImageUsageCount(prior.InputTextTokens, next.InputTextTokens) ||
+					prior.InputImageTokens != nil && next.InputImageTokens != nil && !equalImageUsageCount(prior.InputImageTokens, next.InputImageTokens) {
+					return errDailyReportCoverageDecreased
+				}
 				if prior.InputTextTokens != nil {
 					next.InputTextTokens = prior.InputTextTokens
 				}

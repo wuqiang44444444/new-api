@@ -7,14 +7,16 @@ import (
 	"gorm.io/gorm"
 )
 
+const dailyReportLookbackSeconds = 90 * billingReportDaySeconds
+
 func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, requestedAt int64, due bool, usageOnly bool, err error) {
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	var usage []usageReportDay
 	var billing []billingReportHead
-	if err := db.Where("start BETWEEN ? AND ?", today-90*86400, today-86400).Find(&usage).Error; err != nil {
+	if err := db.Where("start BETWEEN ? AND ?", today-dailyReportLookbackSeconds, today-86400).Find(&usage).Error; err != nil {
 		return 0, 0, false, false, err
 	}
-	if err := db.Where("start BETWEEN ? AND ?", today-90*86400, today-86400).Find(&billing).Error; err != nil {
+	if err := db.Where("start BETWEEN ? AND ?", today-dailyReportLookbackSeconds, today-86400).Find(&billing).Error; err != nil {
 		return 0, 0, false, false, err
 	}
 	retry, err := dailyReportRetryDates(ctx, "", now)
@@ -126,7 +128,7 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, 0, false, false, err
 	}
-	for day := yesterday - 86400; day >= today-90*86400; day -= 86400 {
+	for day := yesterday - 86400; day >= today-dailyReportLookbackSeconds; day -= 86400 {
 		if !retry[day] && published[day] < day+billingReportDaySeconds+dailyReportCloseDelay {
 			return day, 0, true, false, nil
 		}

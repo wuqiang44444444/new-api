@@ -549,6 +549,7 @@ func scanProviderBillingURLPlatformItems(ctx context.Context, startTimestamp, en
 		err = build.coverage.flush(ctx, build.items)
 	}
 	build.taskCache.flushInto(build.items)
+	build.coverage.cancellations.apply(build.items)
 	return build.items, err
 }
 

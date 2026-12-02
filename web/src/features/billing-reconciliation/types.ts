@@ -244,10 +244,24 @@ export type ProviderDiscount = {
 }
 
 export type UpstreamUsageTokens = {
-  input_tokens: number
-  output_tokens: number
-  cache_read_tokens: number
-  cache_write_tokens: number
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+}
+
+export type UpstreamCancellationDetail = {
+  local: UpstreamUsageTokens
+  confirmed?: UpstreamUsageTokens
+  delta?: UpstreamUsageTokens
+  receipt?: {
+    cache_creation_5m_tokens?: number
+    cache_creation_30m_tokens?: number
+    cache_creation_1h_tokens?: number
+    cache_creation_12h_tokens?: number
+    image_input_tokens?: number
+    image_output_tokens?: number
+  }
 }
 
 export type ProviderUsage = BillingImageTotals & {
@@ -359,18 +373,7 @@ export type UpstreamDetailEvent =
   | 'channel_test'
 
 export type UpstreamDetailItem = {
-  cancellation?: {
-    confirmed?: UpstreamUsageTokens
-    delta?: UpstreamUsageTokens
-    receipt?: {
-      cache_creation_5m_tokens?: number
-      cache_creation_30m_tokens?: number
-      cache_creation_1h_tokens?: number
-      cache_creation_12h_tokens?: number
-      image_input_tokens?: number
-      image_output_tokens?: number
-    }
-  }
+  cancellation?: UpstreamCancellationDetail
   unit_prices?: BillingUnitPrice[]
   billable_image_count?: number
   billable_image_missing?: boolean

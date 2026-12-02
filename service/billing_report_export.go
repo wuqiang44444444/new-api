@@ -15,6 +15,9 @@ func freezeBillingExportReport(ctx context.Context, filters *model.CustomerExpor
 	if err != nil {
 		return ctx, err
 	}
+	if !report.HasCurrentDetailProjection() {
+		return ctx, fmt.Errorf("%w: billing report version is unavailable", ErrCustomerExportInvalidRequest)
+	}
 	filters.BillingReportVersion = report.Version
 	filters.BillingReportCoverage = &model.BillingExportCoverage{
 		PublishedDays: report.PublishedDays, ExpectedDays: report.ExpectedDays,

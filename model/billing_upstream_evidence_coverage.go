@@ -26,6 +26,7 @@ type upstreamRecoveredSecondsKey struct {
 }
 
 type upstreamEvidenceCoverage struct {
+	cancellations        upstreamCancellationFacts
 	rows                 []UpstreamBillingDetailItem
 	keys                 []providerBillingSummaryKey
 	recovered            map[upstreamRecoveredSecondsKey]billingRecoveredSeconds
@@ -56,7 +57,12 @@ func (coverage *upstreamEvidenceCoverage) flush(ctx context.Context, items map[p
 		return err
 	}
 	for i, row := range coverage.rows {
-		accumulateUpstreamCancellation(&items[coverage.keys[i]].Usage.Cancellation, upstreamCancellationTotal(row.Cancellation))
+		if row.Cancellation != nil {
+			if coverage.cancellations == nil {
+				coverage.cancellations = make(upstreamCancellationFacts)
+			}
+			coverage.cancellations.observe(coverage.keys[i], upstreamCancellationFact{row.RequestId, row.RowId, *row.Cancellation})
+		}
 		if row.Event == "call" || row.Event == "task_call" || row.Event == "channel_test" {
 			prices := row.UnitPrices
 			if row.nativeRatioPrices {

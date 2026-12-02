@@ -43,14 +43,14 @@ func upstreamCancellationExportColumns(base []reconciliationCSVColumn, version i
 	return billingUnitPriceColumns(columns, billingUnitPriceExportFieldVersion)
 }
 
-func setUpstreamUsageCSV(values map[string]string, prefix string, usage *model.UpstreamUsageTokens) {
+func setUpstreamUsageCSV(values map[string]string, prefix string, usage *model.UpstreamUsageMeters) {
 	if usage == nil {
 		return
 	}
-	values[prefix+"_input"] = strconv.FormatInt(usage.InputTokens, 10)
-	values[prefix+"_output"] = strconv.FormatInt(usage.OutputTokens, 10)
-	values[prefix+"_cache_read"] = strconv.FormatInt(usage.CacheReadTokens, 10)
-	values[prefix+"_cache_write"] = strconv.FormatInt(usage.CacheWriteTokens, 10)
+	values[prefix+"_input"] = csvOptionalCount(usage.InputTokens)
+	values[prefix+"_output"] = csvOptionalCount(usage.OutputTokens)
+	values[prefix+"_cache_read"] = csvOptionalCount(usage.CacheReadTokens)
+	values[prefix+"_cache_write"] = csvOptionalCount(usage.CacheWriteTokens)
 }
 
 func setUpstreamCancellationDetailCSV(values map[string]string, language string, detail *model.UpstreamCancellationDetail) {

@@ -38,6 +38,9 @@ type usageViewOptions struct {
 	WantUpstream bool
 	WantOverview bool
 	LogUpper     *int64
+
+	upgradeFromLogID int64
+	priorTaskQuota   map[int64]int
 }
 
 type usageCustomerKey struct {
@@ -137,10 +140,12 @@ type usageAggregation struct {
 	errorRows           []usageLogRow
 	logUpper            int64
 	scannedLogRows      int64
+	sourceLogMaxID      int64
 	logRevision         int64
 	taskByIdentity      map[string]*usageTaskRecord
 	crossDayImageRefund bool
 	imageDeliveries     map[usageSyncImageIdentity]struct{}
+	lateTaskRefunds     []usageLateTaskRefund
 }
 
 type usageTaskRecord struct {
@@ -348,6 +353,7 @@ func (agg *usageAggregation) scanLogs(ctx context.Context) error {
 		}
 		agg.scannedLogRows += int64(len(batch))
 		for _, item := range batch {
+			agg.sourceLogMaxID = max(agg.sourceLogMaxID, item.ID)
 			agg.logRevision += item.TupleRevision
 			if err := agg.consumeLogRow(ctx, usageLogRow{id: item.ID, fact: item.Fact}, bundle); err != nil {
 				return err
@@ -469,7 +475,7 @@ func usageRowTokens(row usageLogRow, m *UsageAnalyticsMetrics) {
 			m.ImageCountMissingRows++
 			m.ActualImageCountMissingRows++
 		}
-		if applicable {
+		if applicable || len(row.imageTokenDetails) != 0 {
 			m.noteMissingImageTokens()
 		}
 	}
@@ -864,6 +870,9 @@ func (agg *usageAggregation) loadTasks(ctx context.Context) error {
 			break
 		}
 		for i := range batch {
+			if quota, ok := agg.opts.priorTaskQuota[batch[i].RowID]; ok {
+				batch[i].Quota = quota
+			}
 			agg.tasks = append(agg.tasks, batch[i])
 		}
 		lastID = batch[len(batch)-1].RowID
@@ -947,6 +956,10 @@ func (agg *usageAggregation) loadDeliveryLogs(ctx context.Context) error {
 			task := requestToTask[row.RequestId]
 			if task == nil || row.UserId != task.UserID {
 				continue
+			}
+			agg.sourceLogMaxID = max(agg.sourceLogMaxID, int64(row.Id))
+			if agg.opts.upgradeFromLogID > 0 && int64(row.Id) > agg.opts.upgradeFromLogID && row.Type == LogTypeRefund {
+				agg.lateTaskRefunds = append(agg.lateTaskRefunds, usageLateTaskRefund{task: task, log: row.Log})
 			}
 			fact := upstreamBillingLogFact(row.Log, row.GroupName)
 			parsed := parseBillingReconciliationLog(fact)

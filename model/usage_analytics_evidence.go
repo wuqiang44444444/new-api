@@ -55,6 +55,7 @@ func (agg *usageAggregation) applyFinalErrors(ctx context.Context) error {
 		for _, row := range batch {
 			if row.fact.RequestId != "" {
 				final := outcomes[usageTaskIdentity(row.fact.UserId, row.fact.RequestId)]
+				agg.sourceLogMaxID = max(agg.sourceLogMaxID, final.LastID)
 				if final.Consumed > 0 || final.LastID != row.id {
 					continue
 				}

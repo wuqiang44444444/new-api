@@ -231,6 +231,7 @@ func (row billingReportLine) upstreamDetail(root bool) (UpstreamBillingDetailIte
 		return reportDetail.UpstreamBillingDetailItem, err
 	}
 	item := reportDetail.UpstreamBillingDetailItem
+	item.Cancellation.restoreMeterEvidence(item.DataQuality)
 	if !reportDetail.UnitPriceEvidence {
 		item.UnitPrices = nil
 	}

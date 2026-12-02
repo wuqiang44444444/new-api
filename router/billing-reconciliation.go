@@ -51,6 +51,7 @@ func registerBillingReconciliationRoutes(apiRouter *gin.RouterGroup) {
 		adminRoute.GET("/upstream-details", controller.GetAdminUpstreamBillingDetails)
 		adminRoute.GET("/upstream-cancellations", controller.GetAdminUpstreamCancellations)
 		adminRoute.POST("/upstream-cancellations/sync", controller.PostAdminUpstreamCancellationSync)
+		adminRoute.POST("/upstream-cancellations/bindings", middleware.RootAuth(), controller.PostRootUpstreamCancellationBindings)
 		adminRoute.POST("/upstream-exports", controller.CreateAdminUpstreamExport)
 		adminRoute.PUT("/upstream-discounts", controller.PutAdminProviderBillingDiscount)
 		adminRoute.POST("/upstream-discounts/initialize", controller.PostAdminProviderChannelDiscountInit)

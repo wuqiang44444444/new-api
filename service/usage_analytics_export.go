@@ -406,7 +406,7 @@ func ResubmitUsageAnalyticsExport(actorID int, sourceJobID string, selfOnly bool
 	if len(filters.UsageReportDays) == 0 {
 		return nil, errCustomerExportFormatChanged
 	}
-	if _, err = model.FreezeUsageReportReferences(context.Background(), period, filters.UsageReportDays); err != nil {
+	if _, err = model.FreezeUsageReportExport(context.Background(), period, filters.UsageReportDays); err != nil {
 		return nil, err
 	}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {

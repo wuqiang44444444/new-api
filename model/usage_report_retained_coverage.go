@@ -35,12 +35,14 @@ type retainedUsageKey struct {
 	fallback             bool
 }
 
-func verifyRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous string, agg *usageAggregation, validateMediaUpgrade bool) error {
+// sameSourceVersion is zero for retained-task recovery and otherwise is the
+// previous meter version of a rebuild over the same raw source boundary.
+func verifyRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous string, agg *usageAggregation, sameSourceVersion int) error {
 	candidate := make(map[retainedUsageKey]*usageMetricsAcc)
 	// Retained task refund recovery may reclassify billing mode. A media-only
 	// upgrade of identical raw sources must preserve that dimension too.
 	billingMode := func(mode string) string {
-		if validateMediaUpgrade {
+		if sameSourceVersion != 0 {
 			return mode
 		}
 		return ""
@@ -93,7 +95,7 @@ func verifyRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous stri
 				mergeRetainedUsage(prior, retainedUsageKey{channel: leaf.Channel, model: leaf.Model, fallback: leaf.Fallback, mode: billingMode(leaf.Mode)}, leaf.Metrics.accumulator())
 			}
 			for key, older := range prior {
-				if !coversRetainedUsage(candidate[key], older, validateMediaUpgrade) {
+				if !coversRetainedUsage(candidate[key], older, sameSourceVersion) {
 					return errRetainedUsageEvidenceInsufficient
 				}
 				delete(candidate, key)
@@ -116,7 +118,7 @@ func mergeRetainedUsage(totals map[retainedUsageKey]*usageMetricsAcc, key retain
 	totals[key].merge(metrics)
 }
 
-func coversRetainedUsage(next, prior *usageMetricsAcc, validateMediaUpgrade bool) bool {
+func coversRetainedUsage(next, prior *usageMetricsAcc, sameSourceVersion int) bool {
 	if next == nil {
 		return false
 	}
@@ -143,7 +145,7 @@ func coversRetainedUsage(next, prior *usageMetricsAcc, validateMediaUpgrade bool
 		(prior.secondsKnown && (!next.secondsKnown || next.seconds.LessThan(prior.seconds))) {
 		return false
 	}
-	if validateMediaUpgrade {
+	if sameSourceVersion != 0 {
 		if old.RowsMissingTokens == 0 && (current.InputTokens != old.InputTokens || current.OutputTokens != old.OutputTokens ||
 			current.CacheReadTokens != old.CacheReadTokens || current.CacheWriteTokens != old.CacheWriteTokens) {
 			return false
@@ -153,7 +155,7 @@ func coversRetainedUsage(next, prior *usageMetricsAcc, validateMediaUpgrade bool
 		}
 	}
 	for meter, count := range old.TokenDetails {
-		if validateMediaUpgrade && meter == "image_output" {
+		if sameSourceVersion != 0 && sameSourceVersion < imageEvidenceUsageMeterVersion && meter == "image_output" {
 			count = max(0, count-current.legacyImageInputAsOutput)
 		}
 		if current.TokenDetails[meter] < count {

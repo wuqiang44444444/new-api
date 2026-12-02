@@ -52,10 +52,13 @@ func historicalImageInput(other, admin, meter map[string]any, inputTotal *int64)
 	return image
 }
 
-func imageUsageEvidence(other map[string]any, inputTotal, outputTotal *int64) (input, output imageModalityUsage) {
+func imageUsageEvidence(other map[string]any, inputTotal, outputTotal, geminiImage *int64) (input, output imageModalityUsage) {
 	admin, _ := other["admin_info"].(map[string]any)
 	meter := nativeImageBillingMeter(other, admin)
 	imageIn := historicalImageInput(other, admin, meter, inputTotal)
+	if geminiImage != nil {
+		imageIn = geminiImage
+	}
 	imageOut := customerStatementDirectInputCount(meter["img_o"])
 	if imageOut == nil || *imageOut == 0 || outputTotal == nil || *imageOut > *outputTotal {
 		imageOut = nil
@@ -178,7 +181,7 @@ func (pieces *usageTaskPieces) applyStoredImageUsage(image *TaskImageExecutionDa
 		return err
 	}
 	other := map[string]any{"admin_info": map[string]any{"image_token_usage": details}}
-	input, output := imageUsageEvidence(other, &pieces.input, &pieces.output)
+	input, output := imageUsageEvidence(other, &pieces.input, &pieces.output, nil)
 	if evidence.ImageInput != nil || evidence.InvalidImageInput || len(details) == 0 {
 		pieces.observeImageTokens("image_input", input.Image)
 	}
@@ -213,8 +216,10 @@ func usageImageTokenDetails(row usageLogRow) (map[string]int64, int64) {
 	}
 	path := billingBreakdownString(row.other["request_path"])
 	adminHasDirect := bytes.Contains(row.other["admin_info"], []byte(`"image_token_usage"`))
+	geminiImageEvidence := IsGeminiImageUsagePath(path) && (len(row.other["image_output"]) != 0 ||
+		bytes.Contains(row.other["admin_info"], []byte(`"image_billing_input_tokens"`)))
 	if !adminHasDirect && len(row.other["image_token_usage"]) == 0 &&
-		len(row.other["image_input"]) == 0 && !(nativeImageRequest(path) && len(row.other["billing_tokens"]) != 0) {
+		len(row.other["image_input"]) == 0 && !geminiImageEvidence && !(nativeImageRequest(path) && len(row.other["billing_tokens"]) != 0) {
 		return nil, 0
 	}
 	var other map[string]any
@@ -225,7 +230,9 @@ func usageImageTokenDetails(row usageLogRow) (map[string]int64, int64) {
 	if !row.parsed.inputTokensUnavailable {
 		inputTotal = &row.parsed.inputTokens
 	}
-	input, output := imageUsageEvidence(other, inputTotal, &row.parsed.outputTokens)
+	admin, _ := other["admin_info"].(map[string]any)
+	geminiImage, legacyGemini := geminiImageInput(other, admin, inputTotal, row.parsed.recordedInputTokens)
+	input, output := imageUsageEvidence(other, inputTotal, &row.parsed.outputTokens, geminiImage)
 	details := make(map[string]int64, 2)
 	if input.Image != nil {
 		details["image_input"] = *input.Image
@@ -240,8 +247,9 @@ func usageImageTokenDetails(row usageLogRow) (map[string]int64, int64) {
 	// The prior usage writer summed this top-level value as output.
 	// Only subtract amounts whose legacy input origin is corroborated.
 	var mislabelled int64
-	admin, _ := other["admin_info"].(map[string]any)
-	if len(row.other["image_output"]) != 0 && admin["image_billing_input_tokens"] == nil {
+	if legacyGemini {
+		mislabelled = *geminiImage
+	} else if len(row.other["image_output"]) != 0 && admin["image_billing_input_tokens"] == nil {
 		meter := nativeImageBillingMeter(other, admin)
 		if count := historicalImageInput(other, admin, meter, inputTotal); count != nil {
 			mislabelled = *count

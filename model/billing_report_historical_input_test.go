@@ -66,3 +66,43 @@ func TestHistoricalStatementPreservesAllChargesAndUsesSurvivingInputEvidence(t *
 		assert.Equal(t, common.GetPointer(int64(70)), row.StatementInputTokenBreakdown().InputImageTokens)
 	}
 }
+
+func TestHistoricalStatementInputConflictDefersDateAndLetsNextDateRun(t *testing.T) {
+	db, start, _ := setupBillingReportTest(t)
+	logs := []Log{
+		{UserId: 7, ChannelId: 4, Type: LogTypeConsume, Quota: 10, PromptTokens: 100, CompletionTokens: 9,
+			CreatedAt: start + 1, RequestId: "conflict", ModelName: "image",
+			Other: `{"billing_unit":"token","image_token_usage":{"image_input":70}}`},
+		{UserId: 7, ChannelId: 4, Type: LogTypeConsume, Quota: 10, PromptTokens: 100,
+			CreatedAt: start + 2, RequestId: "pruned", ModelName: "image"},
+	}
+	require.NoError(t, db.Create(&logs).Error)
+	require.NoError(t, BuildBillingReportDay(t.Context(), start, "billing-test", "runner", nil, func(_ *Log, row *CustomerExportRow) {
+		if row.RequestId == "conflict" {
+			row.CustomerInputTokenBreakdown = &CustomerInputTokenBreakdown{InputImageTokens: common.GetPointer(int64(60))}
+		}
+	}))
+	var old billingReportHead
+	require.NoError(t, db.Where("start = ?", start).Take(&old).Error)
+	require.NoError(t, db.Model(&billingReportGeneration{}).Where("id = ?", old.Generation).Update("detail_projection_version", 1).Error)
+	require.NoError(t, db.Delete(&logs[1]).Error)
+	_, err := MigrateHistoricalDailyReport(t.Context(), DailyReportScope{Start: start, Kind: DailyReportBilling}, "billing-test", "runner")
+	require.ErrorIs(t, err, errDailyReportCoverageDecreased)
+
+	var current billingReportHead
+	require.NoError(t, db.Where("start = ?", start).Take(&current).Error)
+	assert.Equal(t, old.Generation, current.Generation)
+	var retry dailyReportRetry
+	require.NoError(t, db.Where("start = ? AND kind = ?", start, DailyReportBilling).Take(&retry).Error)
+	assert.True(t, retry.CoverageIssue)
+	assert.Greater(t, retry.RetryAt, common.GetTimestamp())
+	next := start + billingReportDaySeconds
+	require.NoError(t, db.Create(&[]billingReportRebuild{
+		{Start: start, RequestedAt: 1}, {Start: next, RequestedAt: 2},
+	}).Error)
+	today := start + 4*billingReportDaySeconds
+	selected, _, due, _, err := NextDailyReportDay(t.Context(), today, today+1)
+	require.NoError(t, err)
+	assert.True(t, due)
+	assert.Equal(t, next, selected)
+}

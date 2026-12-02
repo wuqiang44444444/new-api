@@ -36,7 +36,7 @@ func CaptureUpstreamUsageCall(c *gin.Context, req *http.Request, info *relaycomm
 		return
 	}
 	c.Set(model.UpstreamUsageCallContextKey, model.UpstreamUsageCall{
-		ID: strings.TrimSpace(values[0]), Scope: model.UpstreamUsageCredentialScope(base, key),
+		ID: strings.TrimSpace(values[0]), Scope: model.UpstreamUsageCredentialScope(base, key), Version: 2,
 	})
 }
 
