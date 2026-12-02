@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
@@ -116,12 +115,12 @@ func readCustomerStatementVersionExportPage(ctx context.Context, db *gorm.DB, us
 		"token_name": filters.TokenName, "customer_model": filters.ModelName, "billing_mode": filters.BillingMode, "request_id": filters.RequestId,
 	})
 	var lines []BillingStatementVersionLine
-	if err := query.Select("sequence", "facts", "log_type", "quota").Order(order).Find(&lines).Error; err != nil {
+	if err := query.Select("sequence", "facts", "log_type", "quota", "input_tokens").Order(order).Find(&lines).Error; err != nil {
 		return page, err
 	}
 	for _, line := range lines {
-		var row CustomerExportRow
-		if err := common.UnmarshalJsonStr(line.Facts, &row); err != nil {
+		row, err := line.CustomerFacts()
+		if err != nil {
 			return page, err
 		}
 		amount, err := customerExportEventCharge(row, line.LogType)

@@ -78,12 +78,14 @@ func runDailyReport(ctx context.Context, task *model.SystemTask, runnerID string
 		}
 		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
-		kinds := []string{model.DailyReportUsage}
-		if !usageOnly || len(scopes) > 1 {
-			kinds = append(kinds, model.DailyReportBilling)
+		if len(scopes) == 0 {
+			scopes = []model.DailyReportScope{{Start: start, Kind: model.DailyReportUsage}}
+			if !usageOnly {
+				scopes = append(scopes, model.DailyReportScope{Start: start, Kind: model.DailyReportBilling})
+			}
 		}
-		for _, kind := range kinds {
-			if deferErr := model.DeferDailyReportDate(waitCtx, start, kind, err); deferErr != nil {
+		for _, scope := range scopes {
+			if deferErr := model.DeferDailyReportDate(waitCtx, scope.Start, scope.Kind, err); deferErr != nil {
 				common.SysError("daily report retry could not be recorded: " + deferErr.Error())
 			}
 		}

@@ -1,3 +1,4 @@
+import type { BillingImageTotals } from '@/features/usage-analytics/types'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { BillingImageTotals } from '@/features/usage-analytics/types'
+import type { BillingUnitPrice } from '@/features/usage-logs/types'
 
 export type BillingSection = 'customer' | 'upstream'
 export type BillingDimension = 'api_key' | 'channel'
@@ -153,6 +154,7 @@ export type BillingDiscountCombination = {
 }
 
 export type CustomerModelSummary = {
+  unit_prices?: BillingUnitPrice[]
   discount_quota?: number
   estimate_reasons?: string[]
   model_name: string
@@ -169,6 +171,7 @@ export type CustomerModelSummary = {
 }
 
 type CustomerGroupSummary = {
+  unit_prices?: BillingUnitPrice[]
   estimate_reasons?: string[]
   id: number
   name: string
@@ -197,6 +200,7 @@ export type CustomerStatement = {
 }
 
 export type CustomerStatementListItem = {
+  unit_prices?: BillingUnitPrice[]
   billing_version?: { version_number: number; confirmed_at: number }
   money_usd?: StatementListMoney
   user_id: number
@@ -239,7 +243,20 @@ export type ProviderDiscount = {
   source_period?: number
 }
 
+export type UpstreamUsageTokens = {
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+}
+
 export type ProviderUsage = BillingImageTotals & {
+  cancellation?: {
+    requests: number
+    confirmed: number
+    final?: UpstreamUsageTokens
+    delta?: UpstreamUsageTokens
+  }
   completed_images?: number
   seconds?: string | null
   seconds_unavailable_rows?: number
@@ -254,6 +271,7 @@ export type ProviderUsage = BillingImageTotals & {
 // 渠道行直接展开模型：渠道父行携带当月综合系数；discount 为 null 表示
 // 当月待确认（迁移冲突），绝不表示系数 1。
 export type ProviderUrlChannelGroupSummary = {
+  unit_prices?: BillingUnitPrice[]
   known_original_amount?: number
   known_reference_amount?: number
   channel_id: number
@@ -275,6 +293,7 @@ export type ProviderUrlChannelGroupSummary = {
 
 // 渠道 × 上游模型 × 计费方式的叶子行；fallback 身份与计费方式不混行。
 export type ProviderUrlChannelModelSummary = {
+  unit_prices?: BillingUnitPrice[]
   known_original_amount?: number
   known_reference_amount?: number
   usage_only?: boolean
@@ -340,6 +359,19 @@ export type UpstreamDetailEvent =
   | 'channel_test'
 
 export type UpstreamDetailItem = {
+  cancellation?: {
+    confirmed?: UpstreamUsageTokens
+    delta?: UpstreamUsageTokens
+    receipt?: {
+      cache_creation_5m_tokens?: number
+      cache_creation_30m_tokens?: number
+      cache_creation_1h_tokens?: number
+      cache_creation_12h_tokens?: number
+      image_input_tokens?: number
+      image_output_tokens?: number
+    }
+  }
+  unit_prices?: BillingUnitPrice[]
   billable_image_count?: number
   billable_image_missing?: boolean
   completed_image_count?: number

@@ -114,19 +114,20 @@ func AcquireBillingStatementCorrectionDraft(ctx context.Context, userId int, per
 		}
 		now := nowSeconds()
 		d := BillingStatementVersion{
-			ParserVersion:     BillingStatementParserVersion,
-			DraftPublicId:     "bsv_" + common.GetRandomString(24),
-			MonthId:           m.ID,
-			UserId:            userId,
-			PeriodStart:       periodStart,
-			Timezone:          timezone,
-			CorrectsVersionId: &correctsVersionId,
-			Status:            BillingStatementVersionQueued,
-			PublicReason:      publicReason,
-			InternalNote:      internalNote,
-			CreatedBy:         createdBy,
-			CreatedAt:         now,
-			UpdatedAt:         now,
+			ParserVersion:           BillingStatementParserVersion,
+			DetailProjectionVersion: CustomerBillingDetailProjectionVersion,
+			DraftPublicId:           "bsv_" + common.GetRandomString(24),
+			MonthId:                 m.ID,
+			UserId:                  userId,
+			PeriodStart:             periodStart,
+			Timezone:                timezone,
+			CorrectsVersionId:       &correctsVersionId,
+			Status:                  BillingStatementVersionQueued,
+			PublicReason:            publicReason,
+			InternalNote:            internalNote,
+			CreatedBy:               createdBy,
+			CreatedAt:               now,
+			UpdatedAt:               now,
 		}
 		if len(generation) > 0 {
 			if err := queueBillingStatementGenerationTx(tx, &d, generation[0]); err != nil {

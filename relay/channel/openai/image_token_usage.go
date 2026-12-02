@@ -16,12 +16,22 @@ func recordImageTokenUsage(usage *dto.Usage, body []byte) {
 	if usage.OutputTokensDetails != nil {
 		outputPath = "usage.output_tokens_details"
 	}
-	textInput, imageInput := reportedImageTokenDetails(gjson.GetBytes(body, inputPath), usage.PromptTokens)
-	textOutput, imageOutput := reportedImageTokenDetails(gjson.GetBytes(body, outputPath), usage.CompletionTokens)
-	if textInput != nil || imageInput != nil || textOutput != nil || imageOutput != nil {
+	inputDetails := gjson.GetBytes(body, inputPath)
+	textInput, imageInput := reportedImageTokenDetails(inputDetails, usage.PromptTokens)
+	outputDetails := gjson.GetBytes(body, outputPath)
+	textOutput, imageOutput := reportedImageTokenDetails(outputDetails, usage.CompletionTokens)
+	// Preserve the presence of invalid input evidence so a customer statement
+	// cannot substitute historical pricing quantities for a conflicting report.
+	inputReported := inputDetails.Get("text_tokens").Exists() || inputDetails.Get("image_tokens").Exists()
+	if inputReported || outputDetails.Get("text_tokens").Exists() || outputDetails.Get("image_tokens").Exists() {
 		usage.ImageTokenUsage = &dto.ImageTokenUsage{
 			TextInput: textInput, ImageInput: imageInput,
 			TextOutput: textOutput, ImageOutput: imageOutput,
+			InputDetailsReported: inputReported,
+			InvalidTextInput:     textInput == nil && inputDetails.Get("text_tokens").Exists(),
+			InvalidImageInput:    imageInput == nil && inputDetails.Get("image_tokens").Exists(),
+			InvalidTextOutput:    textOutput == nil && outputDetails.Get("text_tokens").Exists(),
+			InvalidImageOutput:   imageOutput == nil && outputDetails.Get("image_tokens").Exists(),
 		}
 	}
 }

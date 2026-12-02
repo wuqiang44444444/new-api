@@ -29,7 +29,7 @@ func (a *TaskAdaptor) prepareDraft(c *gin.Context, info *relaycommon.RelayInfo, 
 	case dto.VideoUpstreamProtocolViduModelArkV3, dto.VideoUpstreamProtocolFunCloudModelArkV3,
 		dto.VideoUpstreamProtocolMoxingModelArkV1, dto.VideoUpstreamProtocolModelArkV3Volcengine,
 		dto.VideoUpstreamProtocolModelArkV3BytePlus, dto.VideoUpstreamProtocolNexhinaModelArkV3,
-		dto.VideoUpstreamProtocolArkMediaV1:
+		dto.VideoUpstreamProtocolArkMediaV1, dto.VideoUpstreamProtocolJDCloudModelArkV3:
 	default:
 		return service.TaskErrorWrapperLocal(errors.New("draft operation is not supported by this video protocol"), "unsupported_parameter", http.StatusBadRequest)
 	}
@@ -123,6 +123,9 @@ func (a *TaskAdaptor) finishDraftFinalConversion(c *gin.Context, info *relaycomm
 	}
 	path, _ := object["createPath"].(string)
 	query, _ := object["queryPath"].(string)
+	if a.protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		path, query = a.protocol.TransportPaths(upstreamModel)
+	}
 	if err := dto.ValidateVideoUpstreamURL(a.baseURL, path, query); err != nil {
 		return nil, err
 	}

@@ -39,6 +39,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	}
 	info.BillingImageCount = nil
 	info.CompletedImageCount = 0
+	info.ReportedImageCount = nil
 	info.ImageRequestCount = 0
 
 	imageReq, ok := info.Request.(*dto.ImageRequest)

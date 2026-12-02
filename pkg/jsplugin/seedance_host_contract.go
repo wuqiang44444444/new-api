@@ -19,6 +19,7 @@ func SeedanceHostContract() SeedanceExtensionContract {
 			{Name: "funcloud_modelark_v3", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 			{Name: "synlink_video_v1", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 			{Name: "modelark_v3_cmcc", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
+			{Name: "jdcloud_modelark_v3", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 			{Name: "tokensave_media_task_v1", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 			{Name: "moxing_modelark_media_v1", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 			{Name: "ark_media_v1", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},

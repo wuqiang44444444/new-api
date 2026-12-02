@@ -90,6 +90,42 @@ it('shows per-image pricing on published bill items without the source expressio
   ).toHaveTextContent(/1 image × .*\/image = /)
 })
 
+it('shows a verified image refund with its original mode and zero billable images', () => {
+  show(
+    {
+      billing_facts: {
+        billing_mode: 'per_image',
+        image_task_fully_refunded: true,
+        billable_image_count: 0,
+        recorded_original: '0',
+        image_precharge: { quota: 7508, image_count: 1, unit_price_usd: 0.15 },
+      },
+      billing_explanation: { lines: [] },
+    },
+    2,
+    0
+  )
+  expect(screen.getByText('Customer-refunded task hold')).toBeVisible()
+  expect(screen.getByText('Precharge calculation')).toBeVisible()
+  expect(
+    screen.getByText('Estimated image count').nextElementSibling
+  ).toHaveTextContent(/^1$/)
+  expect(screen.getByText('Price per image')).toBeVisible()
+  expect(
+    screen.getByText('Precharged amount').nextElementSibling
+  ).toHaveTextContent(formatLogQuota(7508))
+  expect(screen.getByText('Billing Mode').nextElementSibling).toHaveTextContent(
+    'Per image'
+  )
+  expect(
+    screen.getByText('Billable image count').nextElementSibling
+  ).toHaveTextContent(/^0$/)
+  expect(screen.getByText('List price').nextElementSibling).toHaveTextContent(
+    formatLogQuota(0)
+  )
+  expect(screen.queryByText('Cannot calculate')).toBeNull()
+})
+
 it('shows the billing period and token-hour price for a storage charge', () => {
   show({
     billing_event: 'cache_storage',

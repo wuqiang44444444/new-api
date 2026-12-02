@@ -1,3 +1,20 @@
+import { useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
+import { ReportCard } from '@/components/report-card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,23 +33,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { ErrorState } from '@/components/error-state'
-import { LoadingState } from '@/components/loading-state'
-import { ReportCard } from '@/components/report-card'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
 
 import { billingModeLabel } from '../lib'
 import type { UpstreamUrlModelRow } from '../types'
@@ -143,6 +144,7 @@ export function UpstreamUrlModels(props: {
                 <TableHead scope='col'>{t('Channel')}</TableHead>
                 <TableHead scope='col'>{t('Provider model')}</TableHead>
                 <TableHead scope='col'>{t('Billing mode')}</TableHead>
+                <TableHead scope='col'>{t('Unit price')}</TableHead>
                 <TableHead scope='col' className='text-right'>
                   {t('Requests')}
                 </TableHead>
@@ -233,6 +235,9 @@ function UpstreamUrlModelTableRow(props: {
         {upstreamModelLabel(row)}
       </TableCell>
       <TableCell>{t(billingModeLabel(row.billing_mode))}</TableCell>
+      <TableCell>
+        <BillingUnitPriceValues prices={row.unit_prices} summary />
+      </TableCell>
       <UsageCell value={row.usage.requests} />
       <TableCell>
         <UpstreamUsageValues

@@ -192,7 +192,6 @@ var consumeLogUsage = [][2]string{
 	{"audio_input", "audioInput"},
 	{"audio_output", "audioOutput"},
 	{"audio_input_token_count", "audioInputTokenCount"},
-	{"image_output", "imageOutput"},
 	{"image_cache_tokens", "imageCacheTokens"},
 	{"image_count", "imageCount"},
 }
@@ -310,6 +309,11 @@ func Report(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInf
 			case int, int32, int64, float64:
 				usage[names[1]] = value
 			}
+		}
+		admin, _ := other["admin_info"].(map[string]any)
+		switch value := model.ImageBillingInputEvidence(other, admin).(type) {
+		case int, int32, int64, float64:
+			usage["imageOutput"] = value
 		}
 		job.record.Usage = usage
 		job.record.Cost.Quota = params.Quota

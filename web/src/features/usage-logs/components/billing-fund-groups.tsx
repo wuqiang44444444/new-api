@@ -72,6 +72,7 @@ export function BillingFundGroupTable(props: {
         <TableRow>
           <TableHead>{t('Day')}</TableHead>
           <TableHead>{t('Model')}</TableHead>
+          <TableHead>{t('Unit price')}</TableHead>
           <TableHead>{t('Net amount')}</TableHead>
           <TableHead>
             <span className='sr-only'>{t('View details')}</span>
@@ -83,6 +84,7 @@ export function BillingFundGroupTable(props: {
           <TableRow key={row.key}>
             <TableCell>{row.date}</TableCell>
             <TableCell>{row.model_name}</TableCell>
+            <TableCell>{t('See statement details')}</TableCell>
             <TableCell className='tabular-nums'>
               {props.formatAmount(row.net_quota)}
             </TableCell>

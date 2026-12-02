@@ -19,7 +19,7 @@ func TestUsageAnalyticsStreamOutcomesInAllExports(t *testing.T) {
 		{UserId: 42, TokenId: 991, ChannelId: 991, CreatedAt: period.StartTimestamp + 1, Type: model.LogTypeConsume, Quota: 100, ModelName: "chat", Other: `{"contract_applicable":false,"group_ratio":1,"model_ratio":1,"stream_status":{"status":"error","end_reason":"client_gone"}}`},
 		{UserId: 42, TokenId: 991, ChannelId: 991, CreatedAt: period.StartTimestamp + 86401, Type: model.LogTypeConsume, Quota: 200, ModelName: "chat", Other: `{"contract_applicable":false,"group_ratio":1,"model_ratio":1,"stream_status":{"status":"error","end_reason":"eof","errors":["response_failed"]}}`},
 	}).Error)
-	filters := model.CustomerExportFilters{StartTimestamp: period.StartTimestamp, EndTimestamp: period.EndTimestamp, Timezone: model.UsageAnalyticsTimezone, Language: "en", UsageExportGrain: "period", QuotaPerUnit: 100, CurrencyRate: 1}
+	filters := model.CustomerExportFilters{FieldVersion: usageAnalyticsExportFieldVersion, StartTimestamp: period.StartTimestamp, EndTimestamp: period.EndTimestamp, Timezone: model.UsageAnalyticsTimezone, Language: "en", UsageExportGrain: "period", QuotaPerUnit: 100, CurrencyRate: 1}
 	filters.UsageReportDays = freezeUsageExportTestDays(t, period, 2)
 	for _, view := range []string{"customer", "upstream", "customers"} {
 		t.Run(view, func(t *testing.T) {

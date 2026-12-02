@@ -11,11 +11,7 @@ import (
 )
 
 func findAvailableAzureStatementExport(ctx context.Context, store *azureBlobArtifactStore, actorID, targetID int, filters model.CustomerExportFilters, reuse model.CustomerExportReuse) (*model.CustomerExportJob, error) {
-	legacy := filters
-	legacy.FieldVersion = dailyBillingExportFieldVersion
-	smallParts := legacy
-	smallParts.StatementPartLimits = nil
-	jobs, err := model.CompletedStatementExportCandidates(ctx, actorID, targetID, []model.CustomerExportFilters{filters, legacy, smallParts}, reuse)
+	jobs, err := model.CompletedStatementExportCandidates(ctx, actorID, targetID, []model.CustomerExportFilters{filters}, reuse)
 	if err != nil {
 		return nil, err
 	}

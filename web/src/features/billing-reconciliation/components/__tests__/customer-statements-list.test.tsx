@@ -209,6 +209,9 @@ it('separates settled prices from precharge flows for the randy statement', asyn
   ])
   const row = screen.getByRole('row', { name: /randy/ })
   const cells = within(row).getAllByRole('cell')
+  expect(
+    within(row).getByRole('cell', { name: 'See statement details' })
+  ).toBeVisible()
   expect(cells.slice(2, 7).map((cell) => cell.textContent)).toEqual([
     '$1,912.128588',
     '$248.576716',
@@ -374,7 +377,9 @@ it('defaults to the latest complete day and submits only its frozen version', as
       drawer.getByText('Latest complete day available to export')
     ).toBeVisible()
 
-    expect(within(date).getByRole('option', { name: /In Progress/ })).toBeDisabled()
+    expect(
+      within(date).getByRole('option', { name: /In Progress/ })
+    ).toBeDisabled()
     expect(
       within(date).getByRole('option', { name: /No billing records/ })
     ).toBeDisabled()

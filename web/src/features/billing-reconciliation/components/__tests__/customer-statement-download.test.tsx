@@ -568,6 +568,14 @@ it('keeps the API key summary total for the full bill when model billing is filt
     ...group,
     id: 5,
     name: 'key-b',
+    unit_prices: [
+      {
+        label: 'Model Price',
+        unit: 'request',
+        unit_price_usd: 2,
+        unit_price_quantity: 1,
+      },
+    ],
     models: [{ ...group.models[0], model_name: 'public-b' }],
   })
   envelope.result.summary = { ...usage, requests: 4, net_quota: -160 }
@@ -579,12 +587,14 @@ it('keeps the API key summary total for the full bill when model billing is filt
     screen.getByRole('table', { name: 'Billing by API Key' })
   )
   const row = summary.getByRole('row', { name: /key-b/ })
+  expect(within(row).getByText('Model Price 2 USD / 1 request')).toBeVisible()
   await userEvent.click(within(row).getByRole('cell', { name: '2' }))
 
   const total = within(summary.getByRole('row', { name: /^Total/ }))
   expect(total.getByRole('rowheader', { name: 'Total' })).toBeVisible()
   expect(total.getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
     '4',
+    '',
     '-$0.0004',
     '-$0.00008',
     '-$0.00032',

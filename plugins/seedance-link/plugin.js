@@ -537,7 +537,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.6.4",
+  version: "1.6.6",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -551,9 +551,30 @@ export const meta = {
     "tokensave_media_task_v1",
     "moxing_modelark_media_v1",
     "modelark_v3_cmcc",
+    "jdcloud_modelark_v3",
   ],
   channelConfiguration: {
     videos: [
+      {
+        protocol: "jdcloud_modelark_v3",
+        label: "JD Cloud ModelArk V3",
+        models: [],
+        modelPolicy: "configured",
+        defaultModelMetadata: {
+          ...OFFICIAL_DEFAULT_METADATA,
+          resolutions: [],
+          freeResolution: true,
+          suggestedResolutions: ["480p", "720p", "1080p"],
+          allowCameraFixed: false,
+          fullModelArk: false,
+          outputFormats: ["mp4", "mov"],
+          modelArkFields: ["return_last_frame", "execution_expires_after", "tools"],
+          allowPriority: true,
+          deleteVideo: false,
+        },
+        assetProtocols: ["none"],
+        defaultAssetProtocol: "none",
+      },
       {
         protocol: "vidu_modelark_v3", label: "Vidu Drama ModelArk V3",
         models: Object.keys(VIDU_MODEL_METADATA), modelMetadata: VIDU_MODEL_METADATA,
@@ -833,6 +854,13 @@ function rejectUnsupportedFields(request) {
 // ---------------------------------------------------------------------------
 
 export const seedance = {
+  jdcloud_modelark_v3: {
+    buildCreate(input) {
+      return { body: draftFinalVideoBody(input) || { ...input.request, model: input.providerModel }, probe: {} };
+    },
+    parseCreateResponse: parseJDCloudVideoCreateResponse,
+    parseTaskObservation: parseOfficialVideoTask,
+  },
   vidu_modelark_v3: { buildCreate: buildViduVideoCreate, parseCreateResponse: parseOfficialVideoCreateResponse, parseTaskObservation: parseOfficialVideoTask },
   funcloud_modelark_v3: { buildCreate: buildFunCloudVideoCreate, parseCreateResponse: parseFunCloudVideoCreate, parseTaskObservation: parseFunCloudVideoTask },
   synlink_video_v1: { buildCreate: buildSynlinkVideoCreate, parseCreateResponse: parseSynlinkVideoCreate, parseTaskObservation: parseSynlinkVideoTask },
@@ -1315,6 +1343,13 @@ function buildOfficialVideoCreate(input) {
 }
 function parseOfficialVideoCreateResponse(input) {
   const response = JSON.parse(input.body);
+  return { id: strictOptionalString(response, "id") };
+}
+function parseJDCloudVideoCreateResponse(input) {
+  const response = JSON.parse(input.body);
+  if (!response || response.error != null || response.result != null || response.data != null) {
+    throw new Error("invalid gateway task acceptance");
+  }
   return { id: strictOptionalString(response, "id") };
 }
 // Keep JSON number spelling for integer usage fields: 1.0 and 1e0 were not

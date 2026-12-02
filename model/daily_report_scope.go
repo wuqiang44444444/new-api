@@ -24,8 +24,43 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 		return nil, err
 	}
 	set := map[DailyReportScope]bool{{Start: start, Kind: DailyReportUsage}: true}
+	var automatic billingReportRebuild
+	if err := db.Where("start = ? AND original_replay_version > 0", start).Limit(1).Find(&automatic).Error; err != nil {
+		return nil, err
+	}
 	if !usageOnly {
 		set[DailyReportScope{Start: start, Kind: DailyReportBilling}] = true
+		if automatic.RequestedAt > 0 && automatic.DetailProjectionVersion == CustomerBillingDetailProjectionVersion &&
+			start < today-billingReportDaySeconds {
+			var current int64
+			if err := db.Model(&usageReportDay{}).Where("start = ? AND meter_version = ? AND incomplete = ? AND as_of >= ?",
+				start, usageReportMeterVersion, false, start+billingReportDaySeconds+dailyReportCloseDelay).Count(&current).Error; err != nil {
+				return nil, err
+			}
+			if current > 0 {
+				delete(set, DailyReportScope{Start: start, Kind: DailyReportUsage})
+			} else {
+				if err := db.Table("billing_report_heads AS h").Joins("JOIN billing_report_generations g ON g.id = h.generation").
+					Where("h.start = ? AND g.original_replay_version = ? AND g.detail_projection_version = ? AND g.incomplete = ? AND h.as_of >= ?",
+						start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion, false, start+billingReportDaySeconds+dailyReportCloseDelay).
+					Count(&current).Error; err != nil {
+					return nil, err
+				}
+				if current > 0 {
+					delete(set, DailyReportScope{Start: start, Kind: DailyReportBilling})
+				}
+			}
+		}
+	} else {
+		var stale int64
+		if err := db.Table("billing_report_heads AS h").Joins("JOIN billing_report_generations g ON g.id = h.generation").
+			Where("h.start = ? AND "+staleBillingReportGeneration, start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion).
+			Count(&stale).Error; err != nil {
+			return nil, err
+		}
+		if stale > 0 {
+			set[DailyReportScope{Start: start, Kind: DailyReportBilling}] = true
+		}
 	}
 	scopes := make([]DailyReportScope, 0, len(set))
 	checked := make(map[DailyReportScope]bool)

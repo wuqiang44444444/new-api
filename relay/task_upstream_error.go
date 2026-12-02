@@ -5,9 +5,12 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/task/seedance"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 )
 
@@ -54,6 +57,10 @@ func parseTaskUpstreamHTTPError(statusCode int, body []byte, info *relaycommon.R
 
 	if message, ok := detail["message"].(string); ok {
 		message = strings.Join(strings.Fields(message), " ")
+		if info != nil && info.ChannelMeta != nil && info.ChannelType == constant.ChannelTypeSeedanceLink &&
+			info.ChannelOtherSettings.VideoUpstreamProtocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
+			message = seedance.JDCloudVideoErrorMessage(message)
+		}
 		originModel, upstreamModel := "", ""
 		if info != nil && info.TaskRelayInfo != nil && model.IsLinkVideoTaskClientProtocol(info.TaskRelayInfo.ClientProtocol) {
 			originModel, upstreamModel = info.OriginModelName, info.UpstreamModelName

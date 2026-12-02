@@ -77,7 +77,7 @@ func TestUsageExportRunnerUsesCurrentFormatForQueuedOlderJob(t *testing.T) {
 	require.Equal(t, model.CustomerExportJobStatusSucceeded, finished.Status, finished.ErrorCode)
 	upgraded, err := finished.DecodeFilters()
 	require.NoError(t, err)
-	assert.Equal(t, usageAnalyticsExportFieldVersion, upgraded.FieldVersion)
+	assert.Equal(t, priorUsageAnalyticsExportFieldVersion, upgraded.FieldVersion)
 	assert.Equal(t, "zh", upgraded.Language)
 	artifact := finished.DecodeArtifact()
 	require.NotNil(t, artifact)
@@ -86,7 +86,7 @@ func TestUsageExportRunnerUsesCurrentFormatForQueuedOlderJob(t *testing.T) {
 	rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
 	require.NoError(t, err)
 	require.NotEmpty(t, rows)
-	assert.Equal(t, csvLabels("zh", filters.Currency, usageCSVColumns("self", "")), rows[0])
+	assert.Equal(t, csvLabels("zh", filters.Currency, usageCSVColumns("self", "", priorUsageAnalyticsExportFieldVersion)), rows[0])
 }
 
 func TestUsageExportMonthAggregatesPublishedDaysAndRegenerates(t *testing.T) {

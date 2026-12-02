@@ -41,8 +41,8 @@ func SubmitCustomerStatementsExport(ctx context.Context, actorID int, request Cu
 			filters.BillingDate == "" || filters.BillingReportCoverage == nil {
 			return nil, ErrCustomerExportInvalidRequest
 		}
-		filters.FieldVersion = customerStatementDayExportFieldVersion
 		filters.Language = billingExportLanguage
+		filters.FieldVersion = customerExportFormatVersion(source.JobType)
 		reportCtx, _, err = model.ResolveBillingReport(ctx, filters.StartTimestamp, filters.EndTimestamp-1, filters.BillingReportVersion)
 		if err != nil {
 			return nil, err
@@ -154,6 +154,9 @@ func writeCustomerStatementsCSV(ctx context.Context, workDir string, filters mod
 		csvText(csvLang, "Total returns (USD)", "总退回（USD）"), csvText(csvLang, "Original amount (USD)", "原价（USD）"),
 		csvText(csvLang, "Savings (USD)", "优惠（USD）"), csvText(csvLang, "Requests", "请求数"),
 		csvText(csvLang, "Statement version", "账单版本"), csvText(csvLang, "Reconciliation notes", "对账说明")}
+	if filters.FieldVersion == billingUnitPriceExportFieldVersion {
+		writer.header = append(writer.header, csvText(csvLang, "Unit price", "单价"))
+	}
 	coverage := csvReportCoverage(csvLang, filters.BillingReportCoverage)
 	quotaPerUnit := decimal.NewFromFloat(filters.QuotaPerUnit)
 	for _, item := range items {
@@ -204,6 +207,9 @@ func writeCustomerStatementsCSV(ctx context.Context, workDir string, filters mod
 		record := []string{
 			period, strconv.Itoa(item.UserId), exportCsvCellGuard(name), net, gross, returns, original, savings,
 			strconv.FormatInt(item.Usage.Requests, 10), version, csvNotes(coverageNote, quality, csvMissingOriginal(csvLang, original)),
+		}
+		if filters.FieldVersion == billingUnitPriceExportFieldVersion {
+			record = append(record, csvStatementSummaryUnitPrice(csvLang, item.UnitPrices))
 		}
 		if err := writer.AppendRecord(record); err != nil {
 			return nil, nil, 0, err

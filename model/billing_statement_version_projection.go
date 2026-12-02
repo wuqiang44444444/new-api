@@ -56,6 +56,7 @@ func ReadBillingStatementProjection(v *BillingStatementVersion, dimension string
 	result.OriginalQuota = nil
 	result.DiscountQuota = nil
 	result.DiscountCombinations = nil
+	var statementPrices billingUnitPriceSet
 	for _, group := range source.Groups {
 		if groupID != nil && group.Id != int64(*groupID) {
 			continue
@@ -65,6 +66,7 @@ func ReadBillingStatementProjection(v *BillingStatementVersion, dimension string
 		next.Usage = BillingReconciliationUsage{}
 		next.OriginalQuota = nil
 		next.DiscountQuota = nil
+		var groupPrices billingUnitPriceSet
 		for _, item := range group.Models {
 			if (modelName != "" && item.ModelName != modelName) || (billingMode != "" && item.BillingMode != billingMode) {
 				continue
@@ -81,6 +83,7 @@ func ReadBillingStatementProjection(v *BillingStatementVersion, dimension string
 				item.originalQuota = exact
 			}
 			next.Models = append(next.Models, item)
+			groupPrices.merge(billingUnitPriceSet{Prices: item.UnitPrices}, item.Usage.Requests > 0 || item.Usage.GrossQuota > 0)
 			accumulateBillingReconciliationUsage(&next.Usage, item.Usage)
 			accumulateBillingReconciliationQuality(&result.DataQuality, item.DataQuality)
 		}
@@ -89,6 +92,8 @@ func ReadBillingStatementProjection(v *BillingStatementVersion, dimension string
 		}
 		finalizeBillingReconciliationUsage(&next.Usage)
 		finalizeBillingReconciliationOriginalQuota(&next)
+		next.UnitPrices = groupPrices.Prices
+		statementPrices.merge(groupPrices, false)
 		result.Groups = append(result.Groups, next)
 		accumulateBillingReconciliationUsage(&result.Summary, next.Usage)
 	}
@@ -110,6 +115,7 @@ func ReadBillingStatementProjection(v *BillingStatementVersion, dimension string
 		result.DiscountCombinations = nil
 	}
 	finalizeBillingReconciliationUsage(&result.Summary)
+	result.UnitPrices = statementPrices.Prices
 	finalizeBillingCustomerStatementOriginalQuota(&result)
 	finalizeBillingReconciliationQuality(&result.DataQuality)
 	return &result, nil

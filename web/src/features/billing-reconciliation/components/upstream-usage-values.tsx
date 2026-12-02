@@ -23,6 +23,7 @@ import {
   cacheMeterUnavailableLabel,
   formatStatementUsage,
 } from '../upstream-statement-utils'
+import { UpstreamConfirmedUsage } from './upstream-confirmed-usage'
 
 type UpstreamUsageProps = {
   usage: ProviderUsage
@@ -76,11 +77,11 @@ function useUpstreamUsageMetrics(
       usage.test_billable_image_missing_rows,
     ],
   ] as const) {
-    if (count || missing) {
+    if (count != null || missing) {
       metrics.push({
         label,
-        value: count ? format(count) : t('Not recorded'),
-        knownSubtotal: !!count && !!missing,
+        value: count != null ? format(count) : t('Not recorded'),
+        knownSubtotal: count != null && !!missing,
       })
     }
   }
@@ -127,9 +128,24 @@ export function UpstreamTotalMetric(props: UsageMetric) {
 
 export function UpstreamUsageTotalMetrics(props: UpstreamUsageProps) {
   const { metrics } = useUpstreamUsageMetrics(props, false)
-  return metrics.map((metric) => (
-    <UpstreamTotalMetric key={metric.label} {...metric} />
-  ))
+  const usage = props.usage.cancellation
+  return (
+    <>
+      {metrics.map((metric) => (
+        <UpstreamTotalMetric key={metric.label} {...metric} />
+      ))}
+      {usage && (
+        <div className='col-span-full'>
+          <UpstreamConfirmedUsage
+            final={usage.final}
+            delta={usage.delta}
+            count={usage.confirmed}
+            total={usage.requests}
+          />
+        </div>
+      )}
+    </>
+  )
 }
 
 export function UpstreamUsageValues(
@@ -152,6 +168,14 @@ export function UpstreamUsageValues(
           )}
         </div>
       ))}
+      {usage.cancellation && (
+        <UpstreamConfirmedUsage
+          final={usage.cancellation.final}
+          delta={usage.cancellation.delta}
+          count={usage.cancellation.confirmed}
+          total={usage.cancellation.requests}
+        />
+      )}
       {props.showCache && tokenBilling && (
         <details>
           <summary className='text-muted-foreground focus-visible:ring-ring w-fit cursor-pointer rounded-sm focus-visible:ring-2'>

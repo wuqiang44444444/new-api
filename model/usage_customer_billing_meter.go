@@ -141,6 +141,14 @@ func customerUsageTierMetersForTask(expression, tier string) uint8 {
 }
 
 func customerUsageTaskMeter(task *usageTaskRecord, pieces *usageTaskPieces, settled bool) (string, int64, bool) {
+	if settled && pieces.imageTaskFullyRefunded {
+		if pieces.billableImageApplicable {
+			return customerUsagePerImage, 0, true
+		}
+		if pieces.billingMode != "" {
+			return pieces.billingMode, 0, false
+		}
+	}
 	if !settled || task.Status != TaskStatusSuccess {
 		return BillingReconciliationModeUnknown, 0, false
 	}
@@ -247,7 +255,7 @@ func setCustomerUsageMeter(metrics *UsageAnalyticsMetrics, mode string, imageCou
 	metrics.InputTokens, metrics.OutputTokens = 0, 0
 	metrics.CacheReadTokens, metrics.CacheWriteTokens = 0, 0
 	metrics.RowsMissingTokens = 0
-	metrics.TokenDetails = nil
+	metrics.retainObservedImageTokens()
 	metrics.ImageCountKnown = imageKnown
 	if imageKnown {
 		metrics.ImageCount = imageCount

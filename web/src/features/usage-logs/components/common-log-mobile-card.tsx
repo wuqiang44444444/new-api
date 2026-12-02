@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import { flexRender, type Cell } from '@tanstack/react-table'
 import { ChevronRight, KeyRound } from 'lucide-react'
 import { useState } from 'react'
@@ -38,7 +20,27 @@ import {
   isDisplayableLogType,
   isTimingLogType,
 } from '../lib/utils'
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { BillingUnitPriceValues } from './billing-unit-price-values'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
+import { StatementInputTokenSplit } from './statement-input-token-split'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
 import { useUsageLogsContext } from './usage-logs-provider'
 
@@ -133,10 +135,15 @@ export function CommonLogMobileCard<TData>(props: {
       (other?.cache_creation_tokens_1h || 0) ||
     other?.cache_creation_tokens ||
     0
+  const facts = other?.billing_facts
+  const statement = facts?.input_token_usage !== undefined ? facts : undefined
+  const inputTokens = statement?.input_tokens ?? log.prompt_tokens
   const showTokens =
     displayable &&
     props.cells.has('prompt_tokens') &&
-    (log.prompt_tokens > 0 ||
+    (inputTokens > 0 ||
+      statement?.input_tokens_unavailable ||
+      statement?.input_token_usage ||
       log.completion_tokens > 0 ||
       cacheRead > 0 ||
       cacheWrite > 0)
@@ -288,12 +295,20 @@ export function CommonLogMobileCard<TData>(props: {
             )}
         </div>
       )}
+      {props.cells.has('billing_unit_price') && (
+        <div className='text-muted-foreground text-xs'>
+          {t('Unit price')}
+          <BillingUnitPriceValues prices={other?.billing_unit_prices} />
+        </div>
+      )}
       {showTokens && (
         <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]'>
           <span>
             {t('Input')}{' '}
             <span className='text-foreground tabular-nums'>
-              {log.prompt_tokens.toLocaleString()}
+              {statement?.input_tokens_unavailable
+                ? t('Not recorded')
+                : inputTokens.toLocaleString()}
             </span>
           </span>
           <span>
@@ -302,6 +317,11 @@ export function CommonLogMobileCard<TData>(props: {
               {log.completion_tokens.toLocaleString()}
             </span>
           </span>
+          {statement?.input_token_usage && (
+            <div className='basis-full'>
+              <StatementInputTokenSplit facts={statement} />
+            </div>
+          )}
           {cacheRead > 0 && (
             <span>
               {t('Cache')} ↓ {cacheRead.toLocaleString()}

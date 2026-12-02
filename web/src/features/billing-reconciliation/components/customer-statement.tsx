@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import {
   Activity01Icon,
   ArrowLeft01Icon,
@@ -73,6 +55,25 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
 import { useResultPage } from '@/hooks/use-result-page'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
@@ -673,6 +674,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
                           <TableHead className='text-right'>
                             {t('Requests')}
                           </TableHead>
+                          <TableHead>{t('Unit price')}</TableHead>
                           <TableHead className='text-right'>
                             {t('List price')}
                           </TableHead>
@@ -801,6 +803,12 @@ function CustomerStatementBody(props: CustomerStatementProps) {
                               </TableCell>
                               <TableCell className='text-right'>
                                 {formatInteger(group.usage.requests)}
+                              </TableCell>
+                              <TableCell>
+                                <BillingUnitPriceValues
+                                  prices={group.unit_prices}
+                                  summary
+                                />
                               </TableCell>
                               <TableCell className='text-right'>
                                 {statementAmountCell(
@@ -1115,7 +1123,7 @@ function PagedChannelModels(props: {
         .map(props.renderRow)}
       {paging.total > 0 && (
         <TableRow>
-          <TableCell colSpan={6}>
+          <TableCell colSpan={7}>
             <BillingPagination
               {...paging}
               label={`${t('Model billing')} · ${props.label}`}
@@ -1291,6 +1299,9 @@ function CustomerModelRow(props: {
       )}
       <TableCell className='text-right'>
         {formatInteger(usage.requests)}
+      </TableCell>
+      <TableCell>
+        <BillingUnitPriceValues prices={props.model.unit_prices} summary />
       </TableCell>
       {props.apiKey && <CustomerModelDiscounts model={props.model} />}
       {props.showPriceColumns !== false && (

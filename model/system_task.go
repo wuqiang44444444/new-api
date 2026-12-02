@@ -132,7 +132,7 @@ func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, err
 		State:     stateText,
 	}
 
-	if err := DB.Create(task).Error; err != nil {
+	if err := insertActiveSystemTask(DB, task); err != nil {
 		return nil, err
 	}
 	return task, nil

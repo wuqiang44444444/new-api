@@ -153,7 +153,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		return taskErr
 	}
 	if (a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 || a.protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 ||
-		a.protocol == dto.VideoUpstreamProtocolModelArkV3CMCC) &&
+		a.protocol == dto.VideoUpstreamProtocolModelArkV3CMCC || a.protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3) &&
 		billing_setting.GetBillingMode(info.OriginModelName) != billing_setting.BillingModeTieredExpr {
 		return service.TaskErrorWrapperLocal(
 			fmt.Errorf("customer model %s requires tiered_expr billing", info.OriginModelName),
@@ -299,6 +299,7 @@ func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key str
 		// Nexhina lists HTTP 404 without promising that an accepted task is permanently gone.
 		missing := resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone
 		if (missing && task.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolNexhinaModelArkV3) ||
+			task.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 ||
 			profile == dto.VideoUpstreamProfileThirdPartySynlinkVideoV1 || profile == dto.VideoUpstreamProfileThirdPartyViduModelArkV3 {
 			_, _ = io.Copy(io.Discard, resp.Body) // Preserve the existing protected response evidence tee.
 			_ = resp.Body.Close()

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  flexRender,
   getCoreRowModel,
   useReactTable,
   type VisibilityState,
@@ -60,8 +61,15 @@ function Fixture(props: {
   visibility?: VisibilityState
   logs?: UsageLog[]
   loading?: boolean
+  desktopTokens?: boolean
+  statementBilling?: boolean
 }) {
-  const columns = useCommonLogsColumns(props.admin ?? true, false)
+  const columns = useCommonLogsColumns(
+    props.admin ?? true,
+    false,
+    false,
+    props.statementBilling
+  )
   const context = useUsageLogsContext()
   const table = useReactTable({
     data: props.logs ?? [log],
@@ -74,6 +82,20 @@ function Fixture(props: {
       <button type='button' onClick={() => context.setSensitiveVisible(false)}>
         Hide sensitive data
       </button>
+      {props.desktopTokens && (
+        <section aria-label='Desktop tokens'>
+          {table.getRowModel().rows.map((row) =>
+            row
+              .getVisibleCells()
+              .filter((cell) => cell.column.id === 'prompt_tokens')
+              .map((cell) => (
+                <div key={cell.id}>
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </div>
+              ))
+          )}
+        </section>
+      )}
       <UsageLogsMobileList
         table={table}
         logCategory='common'
@@ -96,6 +118,29 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
     </QueryClientProvider>
   )
 }
+
+it('shows the recorded unit price on billing events on mobile', () => {
+  renderLogs({
+    statementBilling: true,
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({
+          billing_unit_prices: [
+            {
+              label: 'Input',
+              unit: 'token',
+              unit_price_usd: 0,
+              unit_price_quantity: 1000000,
+            },
+          ],
+        }),
+      },
+    ],
+  })
+  expect(screen.getByText('Unit price')).toBeVisible()
+  expect(screen.getByText(/Input 0 USD.*1,000,000/)).toBeVisible()
+})
 
 it('shows model mismatch evidence when tapping the mobile model badge', async () => {
   const user = userEvent.setup()
@@ -336,4 +381,64 @@ it('shows loading placeholders without displaying stale log fields', () => {
   expect(
     screen.queryByRole('button', { name: /^Model:/ })
   ).not.toBeInTheDocument()
+})
+
+it('uses the statement total and modality counts in the desktop cell and mobile card', () => {
+  renderLogs({
+    desktopTokens: true,
+    logs: [
+      {
+        ...log,
+        prompt_tokens: 999,
+        other: JSON.stringify({
+          billing_facts: {
+            input_token_usage: true,
+            input_tokens: 407,
+            input_tokens_unavailable: false,
+            input_text_tokens: 407,
+            input_image_tokens: 0,
+          },
+        }),
+      },
+    ],
+  })
+  const desktop = within(screen.getByRole('region', { name: 'Desktop tokens' }))
+  expect(desktop.getByText('407 / 800')).toBeVisible()
+  expect(
+    desktop.getByText('Text Input Tokens 407 · Image Input Tokens 0')
+  ).toBeVisible()
+  expect(
+    screen.getAllByText('Text Input Tokens 407 · Image Input Tokens 0')
+  ).toHaveLength(2)
+  expect(screen.queryByText('999')).toBeNull()
+})
+
+it('shows an unavailable split with a dash and keeps confirmed zero numeric', () => {
+  renderLogs({
+    desktopTokens: true,
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({
+          billing_facts: {
+            input_token_usage: true,
+            input_tokens: 407,
+            input_tokens_unavailable: false,
+            input_text_tokens: null,
+            input_image_tokens: 0,
+          },
+        }),
+      },
+    ],
+  })
+  const explanation =
+    'Input total is recorded but the breakdown cannot be verified'
+  const splits = screen.getAllByTitle(explanation)
+  expect(splits).toHaveLength(2)
+  for (const split of splits) {
+    expect(split).toHaveTextContent(
+      'Text Input Tokens — · Image Input Tokens 0'
+    )
+    expect(split).not.toHaveTextContent('Not recorded')
+  }
 })

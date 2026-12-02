@@ -40,7 +40,7 @@ func CreateEvidenceCleanupSystemTask(targetTimestamp int64, payload any) (*Syste
 	taskType := SystemTaskTypeTaskRequestEvidenceRetention
 	task := &SystemTask{TaskID: taskID, Type: taskType, Status: SystemTaskStatusPending, ActiveKey: &taskType, Payload: payloadText}
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(task).Error; err != nil {
+		if err := insertActiveSystemTask(tx, task); err != nil {
 			return err
 		}
 		return tx.Model(&TaskRequestEvidence{}).

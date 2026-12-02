@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 
@@ -35,6 +36,7 @@ func TestAppendBillingStatementSnapshotIsAdminOnlyAndFrozen(t *testing.T) {
 	assert.Equal(t, "0.5", snapshot["contract_discount"])
 	assert.Equal(t, 4, snapshot["contract_version"])
 	assert.Equal(t, 2.0, snapshot["completion_ratio"])
+	assert.Equal(t, common.QuotaPerUnit, snapshot["quota_per_unit"])
 
 }
 

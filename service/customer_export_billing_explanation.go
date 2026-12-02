@@ -8,16 +8,20 @@ import (
 // Export only the shared customer-safe explanation, never raw log metadata.
 // Each ledger event stays one CSV row even when it has several price components.
 func attachCustomerExportBillingExplanation(log *model.Log, row *model.CustomerExportRow, quotaPerUnit float64) {
+	var other map[string]any
+	defer func() { row.FreezeStatementInputTokens(other, int64(log.PromptTokens)) }()
 	row.ExplanationStatus = "not_applicable"
-	if log.Type != model.LogTypeConsume || (row.RequestCount == 0 && row.BillingMode != model.ArkCacheBillingMode) {
+	if row.ImageTaskFullyRefunded || log.Type != model.LogTypeConsume || (row.RequestCount == 0 && row.BillingMode != model.ArkCacheBillingMode) {
 		return
 	}
 	row.ExplanationStatus = "unavailable"
-	var other map[string]any
 	if common.UnmarshalJsonStr(log.Other, &other) != nil {
 		return
 	}
 	row.MatchedTier, _ = other["matched_tier"].(string)
+	if row.SettlementQuotaPerUnit > 0 {
+		quotaPerUnit = row.SettlementQuotaPerUnit
+	}
 	lines := customerBillingLines(log, other, *row, quotaPerUnit)
 	if len(lines) == 0 {
 		return
@@ -41,7 +45,11 @@ func attachCustomerExportBillingExplanation(log *model.Log, row *model.CustomerE
 	row.BillingLineItems = string(raw)
 	row.ExplanationStatus = "available"
 	row.PriceConversionBasis = "recorded_usd_price"
-	if row.BillingMode == model.BillingReconciliationModeToken && other["expr_b64"] == nil {
-		row.PriceConversionBasis = "frozen_quota_conversion"
+	if expression, _ := other["expr_b64"].(string); row.BillingMode == model.BillingReconciliationModeToken && expression == "" {
+		if row.SettlementQuotaPerUnit > 0 {
+			row.PriceConversionBasis = "settlement_quota_conversion"
+		} else {
+			row.PriceConversionBasis = "frozen_quota_conversion"
+		}
 	}
 }

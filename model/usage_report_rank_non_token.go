@@ -11,14 +11,16 @@ import (
 // UsageReportNonToken holds independent units from the same frozen report as the rank.
 type UsageReportNonToken struct {
 	BillingImageTotals
-	BillingTokensApplicable bool             `json:"billing_tokens_applicable,omitempty"`
-	BillingMeterUnknownRows int64            `json:"billing_meter_unknown_rows,omitempty"`
-	ImageCount              int64            `json:"image_count"`
-	ImageCountKnown         bool             `json:"image_count_known,omitempty"`
-	ImageCountMissingRows   int64            `json:"image_count_missing_rows,omitempty"`
-	Seconds                 *decimal.Decimal `json:"seconds,omitempty"`
-	SecondsMissingRows      int64            `json:"seconds_missing_rows,omitempty"`
-	SecondsValueMissingRows int64            `json:"seconds_value_missing_rows,omitempty"`
+	BillingTokensApplicable     bool             `json:"billing_tokens_applicable,omitempty"`
+	BillingMeterUnknownRows     int64            `json:"billing_meter_unknown_rows,omitempty"`
+	ImageCount                  int64            `json:"image_count"`
+	ImageCountKnown             bool             `json:"image_count_known,omitempty"`
+	ActualImageCount            *int64           `json:"actual_image_count,omitempty"`
+	ActualImageCountMissingRows int64            `json:"actual_image_count_missing_rows,omitempty"`
+	ImageCountMissingRows       int64            `json:"image_count_missing_rows,omitempty"`
+	Seconds                     *decimal.Decimal `json:"seconds,omitempty"`
+	SecondsMissingRows          int64            `json:"seconds_missing_rows,omitempty"`
+	SecondsValueMissingRows     int64            `json:"seconds_value_missing_rows,omitempty"`
 }
 
 func usageReportNonToken(metrics UsageAnalyticsMetrics) *UsageReportNonToken {
@@ -27,6 +29,7 @@ func usageReportNonToken(metrics UsageAnalyticsMetrics) *UsageReportNonToken {
 		BillingTokensApplicable: metrics.BillingTokensApplicable, BillingMeterUnknownRows: metrics.BillingMeterUnknownRows,
 		ImageCount: metrics.ImageCount, ImageCountKnown: metrics.ImageCountKnown,
 		ImageCountMissingRows: metrics.ImageCountMissingRows, Seconds: metrics.Seconds,
+		ActualImageCount: metrics.ActualImageCount, ActualImageCountMissingRows: metrics.ActualImageCountMissingRows,
 		SecondsMissingRows: metrics.SecondsMissingRows, SecondsValueMissingRows: metrics.SecondsValueMissingRows,
 	}
 }
@@ -38,6 +41,14 @@ func (m *UsageReportNonToken) merge(day *UsageReportNonToken) {
 	m.ImageCount += day.ImageCount
 	m.ImageCountKnown = m.ImageCountKnown || day.ImageCountKnown
 	m.ImageCountMissingRows += day.ImageCountMissingRows
+	if day.ActualImageCount != nil {
+		count := *day.ActualImageCount
+		if m.ActualImageCount != nil {
+			count += *m.ActualImageCount
+		}
+		m.ActualImageCount = &count
+	}
+	m.ActualImageCountMissingRows += day.ActualImageCountMissingRows
 	m.SecondsMissingRows += day.SecondsMissingRows
 	m.SecondsValueMissingRows += day.SecondsValueMissingRows
 	if day.Seconds != nil {

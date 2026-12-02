@@ -94,6 +94,7 @@ export function CustomerModelBilling(props: {
                   <TableHead>{t('Model')}</TableHead>
                   <TableHead>{t('API Key')}</TableHead>
                   <TableHead className='text-right'>{t('Requests')}</TableHead>
+                  <TableHead>{t('Unit price')}</TableHead>
                   <TableHead className='text-right'>
                     {t('Contract discount')}
                   </TableHead>
@@ -125,7 +126,7 @@ export function CustomerModelBilling(props: {
                     {t('Total')}
                   </TableHead>
                   <TableCell className='text-right'>{props.requests}</TableCell>
-                  <TableCell colSpan={2} />
+                  <TableCell colSpan={3} />
                   {props.showPriceColumns && (
                     <>
                       <TableCell className='text-right'>

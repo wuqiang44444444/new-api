@@ -196,19 +196,23 @@ func usageReportMailBody(day string, meta model.PublishedUsageReport, usage mode
 	rows = nil
 	if usage.BillingTokensApplicable || usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.RowsMissingTokens != 0 {
 		rows = append(rows,
-			[2]string{"输入 Token / Input tokens", usageMailMeter(count(usage.InputTokens), usage.RowsMissingTokens)},
-			[2]string{"输出 Token / Output tokens", usageMailMeter(count(usage.OutputTokens), usage.RowsMissingTokens)},
+			[2]string{"输入 Token / Input tokens", usageMailMeter(count(usage.InputTokens), usage.RowsMissingTokens, usage.InputTokens != 0)},
+			[2]string{"输出 Token / Output tokens", usageMailMeter(count(usage.OutputTokens), usage.RowsMissingTokens, usage.OutputTokens != 0)},
 		)
 	}
-	if usage.BillableImages != 0 || usage.BillableImageMissingRows != 0 {
-		rows = append(rows, [2]string{"计费张数 / Billable images", usageMailMeter(count(usage.BillableImages), usage.BillableImageMissingRows)})
+	if usage.BillableImages != nil || usage.BillableImageMissingRows != 0 {
+		images := "0"
+		if usage.BillableImages != nil {
+			images = count(*usage.BillableImages)
+		}
+		rows = append(rows, [2]string{"计费张数 / Billable images", usageMailMeter(images, usage.BillableImageMissingRows, usage.BillableImages != nil)})
 	}
 	if usage.Seconds != nil || usage.SecondsMissingRows != 0 {
 		seconds := "0"
 		if usage.Seconds != nil {
 			seconds = usage.Seconds.String()
 		}
-		rows = append(rows, [2]string{"秒数 / Seconds", usageMailMeter(seconds, usage.SecondsMissingRows)})
+		rows = append(rows, [2]string{"秒数 / Seconds", usageMailMeter(seconds, usage.SecondsMissingRows, seconds != "0")})
 	}
 	if len(rows) > 0 {
 		body.WriteString(`<h3 style="margin:18px 0 0;font-size:15px">计量 / Usage meters</h3>`)
@@ -238,11 +242,11 @@ func writeUsageMailPeriod(body *strings.Builder, day string, meta model.Publishe
 	}
 }
 
-func usageMailMeter(value string, missing int64) string {
+func usageMailMeter(value string, missing int64, known bool) string {
 	if missing == 0 {
 		return value
 	}
-	if value == "0" {
+	if !known {
 		return "未记录 / Unavailable"
 	}
 	return value + "（已知小计 / Known subtotal）"

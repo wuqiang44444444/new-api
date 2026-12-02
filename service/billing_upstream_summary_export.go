@@ -20,7 +20,8 @@ func executeUpstreamSummaryExport(ctx context.Context, job *model.CustomerExport
 	}
 	defer writer.Cleanup()
 	language := filters.Language
-	writer.header = csvLabels(language, filters.Currency, upstreamSummaryColumns)
+	columns := upstreamCancellationExportColumns(upstreamSummaryColumns, filters.FieldVersion, true)
+	writer.header = csvLabels(language, filters.Currency, columns)
 	coverage := csvReportCoverage(language, filters.BillingReportCoverage)
 	scope := customerExportScopeColumns{QuotaPerUnit: filters.QuotaPerUnit, Currency: filters.Currency, CurrencyRate: filters.CurrencyRate, GeneratedAt: common.GetTimestamp()}
 	progress := model.CustomerExportProgress{}
@@ -67,7 +68,7 @@ func executeUpstreamSummaryExport(ctx context.Context, job *model.CustomerExport
 			"known_reference_amount": amounts[2], "requests": strconv.FormatInt(usage.Requests, 10),
 			"calls": strconv.FormatInt(usage.BillableCalls, 10), "input": strconv.FormatInt(usage.InputTokens, 10),
 			"output": strconv.FormatInt(usage.OutputTokens, 10), "cache_read": strconv.FormatInt(usage.CacheReadTokens, 10),
-			"images": positiveBillingMeterCSV(usage.BillableImages), "test_images": positiveBillingMeterCSV(usage.TestBillableImages),
+			"images": csvOptionalCount(usage.BillableImages), "test_images": positiveBillingMeterCSV(usage.TestBillableImages),
 			"completed": positiveBillingMeterCSV(usage.CompletedImages),
 		}
 		var quality string
@@ -91,7 +92,9 @@ func executeUpstreamSummaryExport(ctx context.Context, job *model.CustomerExport
 		values["notes"] = csvNotes(coverage, quality, cacheNote, customerExportEstimateReasons(language, row.EstimateReasons),
 			csvCountNote(language, usage.SecondsUnavailableRows, "%d records missing billable seconds", "%d 笔缺少计费秒数"),
 			csvCountNote(language, usage.BillableImageMissingRows, "%d records missing billable images", "%d 笔缺少计费张数"))
-		if err := writer.AppendRecord(csvProjection(upstreamSummaryColumns, values)); err != nil {
+		setUpstreamCancellationSummaryCSV(values, usage.Cancellation)
+		values["unit_price"] = csvStatementSummaryUnitPrice(language, row.UnitPrices)
+		if err := writer.AppendRecord(csvProjection(columns, values)); err != nil {
 			return err
 		}
 		progress.Matched++

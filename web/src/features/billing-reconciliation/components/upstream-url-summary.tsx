@@ -1,3 +1,15 @@
+import { useTranslation } from 'react-i18next'
+
+import { ReportCard } from '@/components/report-card'
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,18 +28,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useTranslation } from 'react-i18next'
-
-import { ReportCard } from '@/components/report-card'
-import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
 import { toIntlLocale } from '@/i18n/languages'
 
 import { formatCustomerStatementQuota } from '../lib'
@@ -140,6 +141,7 @@ export function UpstreamUrlSummaryTable(props: {
             </Button>
           </TableHead>
           <TableHead scope='col'>{t('Usage')}</TableHead>
+          <TableHead scope='col'>{t('Unit price')}</TableHead>
           <TableHead
             scope='col'
             className='text-right'
@@ -198,6 +200,9 @@ export function UpstreamUrlSummaryTable(props: {
                 usage={row.usage}
                 quality={row.data_quality}
               />
+            </TableCell>
+            <TableCell>
+              <BillingUnitPriceValues prices={row.unit_prices} summary />
             </TableCell>
             <AmountCell
               value={row.original_amount}

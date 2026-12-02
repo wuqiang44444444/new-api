@@ -46,7 +46,7 @@ func TestBillingStatementCSVCompleteAcrossBatches(t *testing.T) {
 				}
 				require.NoError(t, db.Create(&batch).Error)
 			}
-			file, err := writeBillingStatementVersionDetailCsv(context.Background(), v)
+			file, err := writeBillingStatementVersionDetailCsv(context.Background(), v, customerStatementExportFieldVersion)
 			require.NoError(t, err)
 			require.NotNil(t, file)
 			assert.EqualValues(t, count, file.lineCount)
@@ -85,7 +85,7 @@ func TestBillingStatementCSVCompleteAcrossBatches(t *testing.T) {
 			assert.True(t, decimal.NewFromInt(gross-refund).Div(decimal.NewFromInt(1000000)).Equal(total), "CSV net amount must match the frozen detail")
 			// 汇总证明不符时禁止输出成功文件。
 			v.Integrity = `{"rows":0,"gross":0,"refund":0}`
-			_, err = writeBillingStatementVersionDetailCsv(context.Background(), v)
+			_, err = writeBillingStatementVersionDetailCsv(context.Background(), v, customerStatementExportFieldVersion)
 			assert.Error(t, err)
 		})
 	}

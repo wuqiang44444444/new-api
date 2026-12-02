@@ -165,7 +165,7 @@ func historicalStatementCall(call *ast.CallNode, name string, arguments int) boo
 }
 
 func historicalStatementImageTokens(facts customerExportFacts, semantic string) (int64, bool) {
-	raw := facts.other["image_output"]
+	raw := facts.imageBillingInputRaw()
 	marker := facts.other["image"]
 	if len(raw) != 0 || len(marker) != 0 {
 		tokens, ok := billingBreakdownNonNegativeInt(raw)

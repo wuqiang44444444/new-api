@@ -23,6 +23,9 @@ type CustomerOriginalReplayInventory struct {
 	Replayable     int64            `json:"replayable"`
 	Unavailable    map[string]int64 `json:"unavailable,omitempty"`
 	EnqueueRebuild bool             `json:"enqueue_rebuild"`
+
+	ImageFullRefundsByMode    map[string]int64 `json:"image_full_refunds_by_mode,omitempty"`
+	ImageFullRefundUsageDates map[string]int64 `json:"image_full_refund_usage_dates,omitempty"`
 }
 
 // OpenCustomerOriginalReplayInventory opens sources without running gateway
@@ -131,13 +134,23 @@ func InspectCustomerOriginalReplay(ctx context.Context, date time.Time, userID i
 	var sourceRows int64
 	policy := BillingStatementReadPolicy{UpperLogID: &out.UpperLogID, ReadOnlySource: true, BatchTimeout: 5 * time.Second}
 	err = scanUpstreamBillingFacts(bounded, UpstreamBillingDetailFilter{Start: start, End: date.AddDate(0, 0, 1).Unix() - 1},
-		policy, func(log Log, fact billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
+		policy, func(log Log, _ billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
 			sourceRows++
 			if log.UserId <= 0 || parsed.isChannelTest || (userID > 0 && log.UserId != userID) {
 				return nil
 			}
-			if err := resolveCustomerOriginalReplay(bounded, fact, &parsed); err != nil {
-				return err
+			if finishTime := parsed.imageRefundTaskFinishTime; finishTime != nil {
+				if out.ImageFullRefundsByMode == nil {
+					out.ImageFullRefundsByMode = make(map[string]int64)
+				}
+				out.ImageFullRefundsByMode[parsed.billingMode]++
+				if *finishTime > 0 {
+					if out.ImageFullRefundUsageDates == nil {
+						out.ImageFullRefundUsageDates = make(map[string]int64)
+					}
+					finishDay := time.Unix(*finishTime, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
+					out.ImageFullRefundUsageDates[finishDay]++
+				}
 			}
 			switch {
 			case parsed.replayedOriginalQuota != nil && !parsed.unavailable && !parsed.fundingAdjustmentFailed:

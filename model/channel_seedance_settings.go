@@ -41,6 +41,10 @@ func validateSeedanceChannelSettingsTx(tx *gorm.DB, channel *Channel, settings *
 	if err := dto.ValidateVideoUpstreamProtocol(settings.VideoUpstreamProtocol); err != nil {
 		return err
 	}
+	if settings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 &&
+		(channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "") {
+		return fmt.Errorf("JD Cloud ModelArk requires a base URL")
+	}
 	if settings.AssetUpstreamProtocol == "" {
 		settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolNone
 	}

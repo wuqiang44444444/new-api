@@ -583,6 +583,7 @@ func doRequestWithSender(c *gin.Context, req *http.Request, info *common.RelayIn
 	clienterrlog.WrapUpstreamRequest(c.Request.Context(), req)
 	req = service.AttachTaskCreateTransportProbe(c, req, &relayClient)
 	resp, err := send(&relayClient, req)
+	service.CaptureUpstreamUsageCall(c, req, info, resp)
 	service.RecordChannelAlertRelayHTTP(c, info, resp, err)
 	service.ObserveImageHTTPExchange(c.Request.Context(), req, resp, err, "generation")
 	if err != nil {

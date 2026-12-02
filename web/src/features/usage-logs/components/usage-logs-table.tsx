@@ -500,7 +500,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     logCategory,
     isAdmin,
     isRoot,
-    showBillingSource
+    showBillingSource,
+    billingMode
   )
   const isLoadingData =
     (numberedLogs && (!statusReady || isPlaceholderData)) ||

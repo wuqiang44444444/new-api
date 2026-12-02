@@ -33,7 +33,7 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	if err != nil {
 		return err
 	}
-	generation := billingReportGeneration{OriginalReplayVersion: CustomerOriginalReplayVersion, ID: common.GetUUID(), Start: start, AsOf: now, UpperLogID: upper}
+	generation := billingReportGeneration{OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion, ID: common.GetUUID(), Start: start, AsOf: now, UpperLogID: upper}
 	generation.Incomplete, err = dailyReportKnownLogCleanup(ctx, db, start)
 	if err != nil {
 		return err
@@ -157,7 +157,7 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 		line.EvidenceTags = billingReportEvidenceTags(detail)
 		rootTask := detail.UpstreamTaskId
 		detail.UpstreamTaskId = ""
-		raw, err := common.Marshal(detail)
+		raw, err := common.Marshal(billingReportUpstreamLine{detail, true})
 		if err != nil {
 			return err
 		}
@@ -231,9 +231,6 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 				c = newBillingReportCustomerBuild()
 				customers[log.UserId] = c
 			}
-			if err := c.observe(fact, parsed, int64(log.Id)); err != nil {
-				return err
-			}
 			line.FundGroup = billingStatementFundIdentity(log, parsed)
 			export := buildCustomerExportRow(customerBillingLogScanRow(&log), fact, parsed)
 			if export.RequestId != log.RequestId {
@@ -241,6 +238,10 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 			}
 			if explain != nil {
 				explain(&log, &export)
+			}
+			parsed.unitPrices = export.summaryUnitPrices()
+			if err := c.observe(fact, parsed, int64(log.Id)); err != nil {
+				return err
 			}
 			record := billingReportCustomerLine{Export: export, UseTime: log.UseTime, IsStream: log.IsStream, RecordedInput: parsed.recordedInputTokens}
 			raw, err := common.Marshal(record)
@@ -280,7 +281,8 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 		p := projections[key.channelId]
 		p.Leaves = append(p.Leaves, billingReportUpstreamLeaf{RecordedOriginalBasis: true, Model: key.model, Mode: key.mode, Fallback: key.fallback, Usage: item.Usage, Quality: item.DataQuality,
 			Reasons: item.EstimateReasons, Models: item.customerModels, Original: item.originalQuota, Reference: item.referenceQuota, Known: item.originalQuotaKnown,
-			Complete: item.originalComplete, TestRows: item.testMoneyRows, MoneyRows: item.moneyRows, SettlementRows: item.settlementRows, Basis: bases[key]})
+			Complete: item.originalComplete, TestRows: item.testMoneyRows, MoneyRows: item.moneyRows, SettlementRows: item.settlementRows, Basis: bases[key],
+			UnitPrices: &item.unitPrices})
 	}
 	for key, bucket := range upstream.taskCache.buckets {
 		p := projections[key.item.channelId]
@@ -332,7 +334,7 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	if err := gate(ctx); err != nil {
 		return err
 	}
-	stage := dailyReportStage{OriginalReplayVersion: generation.OriginalReplayVersion, Start: start, Kind: DailyReportBilling, Generation: generation.ID,
+	stage := dailyReportStage{OriginalReplayVersion: generation.OriginalReplayVersion, DetailProjectionVersion: generation.DetailProjectionVersion, Start: start, Kind: DailyReportBilling, Generation: generation.ID,
 		Previous: prior.Generation, AsOf: now, UpperLogID: upper, SourceRows: coverage.Rows, SourceRevision: coverage.Revision, Dependencies: dependencies,
 		IssueRows: &issueRows, IssueRowsGeneration: generation.ID, Incomplete: generation.Incomplete}
 	if prior.Generation == "" && generation.Incomplete && coverage.Rows == 0 {

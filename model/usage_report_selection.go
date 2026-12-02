@@ -39,7 +39,8 @@ func selectUsageReportDays(ctx context.Context, period UsageAnalyticsPeriod, ref
 		if !ok || day.Future {
 			continue
 		}
-		if head.MeterVersion != usageReportMeterVersion || head.HistoricalSource == dailyReportSourceMissing {
+		legacyPinned := len(refs) != 0 && head.MeterVersion == imageEvidenceUsageMeterVersion-1
+		if (head.MeterVersion != usageReportMeterVersion && !legacyPinned) || head.HistoricalSource == dailyReportSourceMissing {
 			if len(refs) != 0 {
 				return nil, meta, common.NewMessage("Usage report version is unavailable")
 			}
@@ -84,7 +85,7 @@ func FreezeUsageReportExport(ctx context.Context, period UsageAnalyticsPeriod, r
 			return current, common.NewMessage("Usage report version is unavailable")
 		}
 		for i, ref := range frozen {
-			if ref.Start != current.References[i].Start {
+			if ref.Start != current.References[i].Start || selectedHeads[i].MeterVersion != usageReportMeterVersion {
 				return current, common.NewMessage("Usage report version is unavailable")
 			}
 		}

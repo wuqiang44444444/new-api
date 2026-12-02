@@ -37,11 +37,14 @@ type UsageReportRankItem struct {
 }
 
 type UsageReportRankTokenUsage struct {
-	InputTokens      int64            `json:"input_tokens"`
-	OutputTokens     int64            `json:"output_tokens"`
-	CacheReadTokens  int64            `json:"cache_read_tokens"`
-	CacheWriteTokens int64            `json:"cache_write_tokens"`
-	TokenDetails     map[string]int64 `json:"token_details,omitempty"`
+	InputTokens                    int64            `json:"input_tokens"`
+	OutputTokens                   int64            `json:"output_tokens"`
+	CacheReadTokens                int64            `json:"cache_read_tokens"`
+	CacheWriteTokens               int64            `json:"cache_write_tokens"`
+	TokenDetails                   map[string]int64 `json:"token_details,omitempty"`
+	ImageInputMissingRows          int64            `json:"image_input_missing_rows,omitempty"`
+	ImageOutputMissingRows         int64            `json:"image_output_missing_rows,omitempty"`
+	HistoricalImageCoverageUnknown bool             `json:"historical_image_coverage_unknown,omitempty"`
 }
 
 type UsageReportRankPage struct {
@@ -101,7 +104,9 @@ func usageReportCustomerRankItem(key usageReportModelKey, metrics UsageAnalytics
 		item.NonToken.ImageCountKnown = false
 		item.NonToken.ImageCountMissingRows = 0
 	default:
-		item.NonToken = &UsageReportNonToken{}
+		item.NonToken = &UsageReportNonToken{
+			ActualImageCount: metrics.ActualImageCount, ActualImageCountMissingRows: metrics.ActualImageCountMissingRows,
+		}
 	}
 	return item
 }

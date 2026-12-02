@@ -1,9 +1,10 @@
 package openai
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestImageTaskUsagePreservesMissingAndExplicitZeroEvidence(t *testing.T) {
@@ -50,4 +51,13 @@ func TestImageTaskUsageOutputDetailsPriorityNeverAddsDuplicates(t *testing.T) {
 	// 总量不重复相加：completion 保持 output_tokens 的覆盖语义。
 	assert.Equal(t, 100, usage.CompletionTokens)
 	assert.Equal(t, 110, usage.TotalTokens)
+}
+
+func TestImageTaskUsageDoesNotLoseConflictingInputEvidence(t *testing.T) {
+	usage, err := ImageTaskUsage(nil, []byte(`{"usage":{"input_tokens":1000,"output_tokens":20,"input_tokens_details":{"text_tokens":500,"image_tokens":700}}}`))
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.NotNil(t, usage.ImageTokenUsage, "present invalid evidence must not look like an omitted breakdown")
+	assert.Nil(t, usage.ImageTokenUsage.TextInput)
+	assert.Nil(t, usage.ImageTokenUsage.ImageInput)
 }

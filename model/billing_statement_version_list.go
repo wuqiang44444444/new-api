@@ -46,7 +46,7 @@ func frozenBillingStatementListItem(v BillingStatementVersion) (BillingCustomerS
 	if s.DataQuality == nil {
 		return BillingCustomerStatementListItem{}, ErrBillingStatementVersionConflict
 	}
-	item := BillingCustomerStatementListItem{UserId: v.UserId, Username: s.Username, DisplayName: s.DisplayName, Deleted: s.Deleted, Usage: s.Summary, OriginalQuota: s.OriginalQuota, DiscountQuota: s.DiscountQuota, DataQuality: s.DataQuality,
+	item := BillingCustomerStatementListItem{UserId: v.UserId, Username: s.Username, DisplayName: s.DisplayName, Deleted: s.Deleted, Usage: s.Summary, UnitPrices: s.UnitPrices, OriginalQuota: s.OriginalQuota, DiscountQuota: s.DiscountQuota, DataQuality: s.DataQuality,
 		BillingVersion: &BillingCustomerStatementListVersion{VersionNumber: v.VersionNumber, ConfirmedAt: v.ConfirmedAt}}
 	if !s.RecordedOriginalAmounts {
 		item.OriginalQuota, item.DiscountQuota = nil, nil

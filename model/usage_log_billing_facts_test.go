@@ -60,6 +60,14 @@ func TestUsageLogDetailShowsRecordedAndPublishedBillingAmounts(t *testing.T) {
 	_, missing := readDetail("missing")
 	assert.Empty(t, missing.RecordedOriginal)
 	assert.NotEmpty(t, missing.EstimateReasons)
+	require.NoError(t, db.Model(&billingReportGeneration{}).Where("start = ?", start).
+		Update("original_replay_version", CustomerOriginalReplayVersion-1).Error)
+	_, stale := readDetail("replay")
+	assert.False(t, stale.OriginalExact)
+	assert.Empty(t, stale.RecordedOriginal)
+	_, stillRecorded := readDetail("recorded-zero")
+	assert.True(t, stillRecorded.OriginalExact)
+	assert.Equal(t, "0", stillRecorded.RecordedOriginal)
 	_, err = GetLogCursorDetail(ctx, 8, refs["replay"])
 	require.Error(t, err)
 }

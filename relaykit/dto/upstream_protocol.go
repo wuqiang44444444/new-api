@@ -12,6 +12,7 @@ const (
 	VideoUpstreamProtocolViduModelArkV3       VideoUpstreamProtocol = "vidu_modelark_v3"
 	VideoUpstreamProtocolSynlinkVideoV1       VideoUpstreamProtocol = "synlink_video_v1"
 	VideoUpstreamProtocolNexhinaModelArkV3    VideoUpstreamProtocol = "nexhina_modelark_v3"
+	VideoUpstreamProtocolJDCloudModelArkV3    VideoUpstreamProtocol = "jdcloud_modelark_v3"
 	VideoUpstreamProtocolModelArkV3Volcengine VideoUpstreamProtocol = "modelark_v3_volcengine"
 	VideoUpstreamProtocolModelArkV3BytePlus   VideoUpstreamProtocol = "modelark_v3_byteplus"
 	VideoUpstreamProtocolModelArkV3CMCC       VideoUpstreamProtocol = "modelark_v3_cmcc"
@@ -28,7 +29,7 @@ const (
 func (p VideoUpstreamProtocol) IsValid() bool {
 	switch p {
 	case VideoUpstreamProtocolViduModelArkV3, VideoUpstreamProtocolSynlinkVideoV1, VideoUpstreamProtocolModelArkV3Volcengine,
-		VideoUpstreamProtocolNexhinaModelArkV3,
+		VideoUpstreamProtocolNexhinaModelArkV3, VideoUpstreamProtocolJDCloudModelArkV3,
 		VideoUpstreamProtocolModelArkV3BytePlus,
 		VideoUpstreamProtocolModelArkV3CMCC,
 		VideoUpstreamProtocolTokenSaveMediaTaskV1,
@@ -63,7 +64,7 @@ func (p VideoUpstreamProtocol) TransportProfile() VideoUpstreamProfile {
 		return VideoUpstreamProfileThirdPartyViduModelArkV3
 	case VideoUpstreamProtocolSynlinkVideoV1:
 		return VideoUpstreamProfileThirdPartySynlinkVideoV1
-	case VideoUpstreamProtocolModelArkV3Volcengine, VideoUpstreamProtocolNexhinaModelArkV3,
+	case VideoUpstreamProtocolModelArkV3Volcengine, VideoUpstreamProtocolNexhinaModelArkV3, VideoUpstreamProtocolJDCloudModelArkV3,
 		VideoUpstreamProtocolModelArkV3BytePlus,
 		VideoUpstreamProtocolModelArkV3CMCC:
 		return VideoUpstreamProfileOfficial
@@ -88,6 +89,8 @@ func (p VideoUpstreamProtocol) TransportPaths(providerModel string) (string, str
 	switch p {
 	case VideoUpstreamProtocolNexhinaModelArkV3:
 		return "/seedance/api/v3/contents/generations/tasks", "/seedance/api/v3/contents/generations/tasks/{task_id}"
+	case VideoUpstreamProtocolJDCloudModelArkV3:
+		return "/v1/task/contents/generations/tasks", "/v1/task/contents/generations/tasks/{task_id}"
 	case VideoUpstreamProtocolMoxingMediaTaskV1:
 		return "", "/v1/media/tasks/{task_id}"
 	case VideoUpstreamProtocolSynlinkVideoV1:

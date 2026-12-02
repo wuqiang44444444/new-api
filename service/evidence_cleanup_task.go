@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
@@ -34,11 +35,13 @@ func StartEvidenceCleanupTask(targetTimestamp int64, operatorUserID int) (*model
 		return active, false, err
 	}
 	task, err := model.CreateEvidenceCleanupSystemTask(targetTimestamp, payload)
-	if err != nil {
+	if errors.Is(err, model.ErrSystemTaskAlreadyActive) {
 		active, lookupErr := model.GetActiveSystemTask(model.SystemTaskTypeTaskRequestEvidenceRetention)
-		if lookupErr == nil && active != nil {
-			return active, false, nil
+		if lookupErr != nil || active != nil {
+			return active, false, lookupErr
 		}
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	notifySystemTaskRunner()

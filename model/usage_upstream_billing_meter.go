@@ -11,7 +11,7 @@ func setUpstreamUsageMeter(metrics *UsageAnalyticsMetrics, mode string, imageCou
 		metrics.InputTokens, metrics.OutputTokens = 0, 0
 		metrics.CacheReadTokens, metrics.CacheWriteTokens = 0, 0
 		metrics.RowsMissingTokens = 0
-		metrics.TokenDetails = nil
+		metrics.retainObservedImageTokens()
 	}
 	if mode == customerUsagePerImage {
 		var count *int64
@@ -35,7 +35,7 @@ func setUpstreamExpressionTokenMeter(metrics *UsageAnalyticsMetrics, replay *Fro
 	}
 	metrics.InputTokens, metrics.OutputTokens = 0, 0
 	metrics.CacheReadTokens, metrics.CacheWriteTokens = 0, 0
-	metrics.TokenDetails = nil
+	metrics.retainObservedImageTokens()
 	metrics.RowsMissingTokens = 0
 	if replay == nil || len(replay.TokenInputs) == 0 {
 		metrics.RowsMissingTokens = max(calls, 1)

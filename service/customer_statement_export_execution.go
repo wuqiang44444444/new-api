@@ -83,6 +83,13 @@ func newCustomerStatementExportPolicy() customerStatementExportPolicy {
 	}
 }
 
+func customerStatementUsesDailyParts(filters model.CustomerExportFilters) bool {
+	return filters.StatementPartLimits != nil &&
+		filters.EndTimestamp-filters.StartTimestamp == int64(24*time.Hour/time.Second) &&
+		(filters.FieldVersion == singleCustomerDayExportFieldVersion || filters.FieldVersion == statementInputTokenSplitFieldVersion ||
+			filters.FieldVersion == customerStatementDetailFieldVersion)
+}
+
 func customerStatementExportPartLimits(filters model.CustomerExportFilters, configuredRows int) (rows, bytes int) {
 	if limits := filters.StatementPartLimits; limits != nil {
 		rows, bytes = limits.Rows, limits.Bytes
@@ -179,7 +186,7 @@ func executeCustomerStatementExport(ctx context.Context, job *model.CustomerExpo
 		}
 		file := artifact.Files[len(artifact.Files)-1]
 		artifact.Files = artifact.Files[:len(artifact.Files)-1]
-		if filters.FieldVersion == singleCustomerDayExportFieldVersion {
+		if customerStatementUsesDailyParts(filters) {
 			// The old PUT may still complete. A replacement with different
 			// contents gets a different key; retain the old key for cleanup.
 			if !slices.Contains(artifact.ObsoleteKeys, file.ObjectKey) {
@@ -253,7 +260,7 @@ func writeCustomerStatementExportPart(ctx, readCtx context.Context, reportDB *go
 		return false, err
 	}
 	defer writer.Cleanup()
-	writer.useStatementDetails(filters.Language, filters.Currency)
+	writer.useStatementDetails(filters.Language, filters.Currency, filters.FieldVersion)
 	writer.prefix += "-" + time.Unix(filters.StartTimestamp, 0).In(billingExportTimezone()).Format(time.DateOnly) + "-" + time.Unix(filters.EndTimestamp-1, 0).In(billingExportTimezone()).Format(time.DateOnly)
 	if csvReportCoverage(filters.Language, filters.BillingReportCoverage) != "" {
 		writer.prefix += "-partial"
@@ -273,7 +280,7 @@ func writeCustomerStatementExportPart(ctx, readCtx context.Context, reportDB *go
 	var scanned int64
 	var eof, full bool
 	var lastDiskCheck = time.Now()
-	largeDailyPart := filters.FieldVersion == singleCustomerDayExportFieldVersion
+	largeDailyPart := customerStatementUsesDailyParts(filters)
 	for writer.totalLines < partLimit && (largeDailyPart || pending != nil || scanned < partLimit) && !eof && !full {
 		if pending == nil && policy.diskBudget != nil && time.Since(lastDiskCheck) >= 3*time.Second {
 			budget, err := policy.diskBudget(ctx, diskPath)

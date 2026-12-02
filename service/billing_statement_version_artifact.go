@@ -34,18 +34,19 @@ const (
 
 // stagedBillingStatementVersionFile 是待登记/上传的产物文件。
 type stagedBillingStatementVersionFile struct {
-	role      string
-	fileName  string
-	path      string
-	sizeBytes int64
-	lineCount int64
-	sha256    string
+	role          string
+	formatVersion int
+	fileName      string
+	path          string
+	sizeBytes     int64
+	lineCount     int64
+	sha256        string
 }
 
 // GenerateBillingStatementVersionArtifacts 从冻结事实生成基础产物：
 // 汇总 CSV 复用既有制表函数（不重新扫描来源），明细 CSV 直接写版本明细白名单。
 // 先登记 staged 清单，逐个上传成功后发布；上传失败保留 staged 引用交由清理。
-func GenerateBillingStatementVersionArtifacts(ctx context.Context, v *model.BillingStatementVersion) error {
+func GenerateBillingStatementVersionArtifacts(ctx context.Context, v *model.BillingStatementVersion, detailFormat int) error {
 	store, err := currentExportObjectStore()
 	if err != nil {
 		return err
@@ -57,7 +58,7 @@ func GenerateBillingStatementVersionArtifacts(ctx context.Context, v *model.Bill
 	workDir := filepath.Join(os.TempDir(), "billing-statement-version-"+v.DraftPublicId)
 	defer func() { _ = os.RemoveAll(workDir) }()
 
-	files, err := buildBillingStatementVersionArtifactFiles(ctx, workDir, v, statement)
+	files, err := buildBillingStatementVersionArtifactFiles(ctx, workDir, v, statement, detailFormat)
 	if err != nil {
 		return err
 	}
@@ -78,7 +79,7 @@ func GenerateBillingStatementVersionArtifacts(ctx context.Context, v *model.Bill
 			VersionId:      v.ID,
 			Role:           f.role,
 			Language:       v.Language,
-			FormatVersion:  customerStatementExportFieldVersion,
+			FormatVersion:  f.formatVersion,
 			ObjectKey:      model.BillingStatementNamespace + "/" + v.DraftPublicId + "/" + f.fileName,
 			FileName:       f.fileName,
 			SizeBytes:      f.sizeBytes,
@@ -122,8 +123,13 @@ func artifactMimeType(role string) string {
 }
 
 // buildBillingStatementVersionArtifactFiles 生成汇总与明细 CSV 临时文件并计算摘要。
-func buildBillingStatementVersionArtifactFiles(ctx context.Context, workDir string, v *model.BillingStatementVersion, statement *model.BillingCustomerStatement) ([]stagedBillingStatementVersionFile, error) {
+func buildBillingStatementVersionArtifactFiles(ctx context.Context, workDir string, v *model.BillingStatementVersion, statement *model.BillingCustomerStatement, detailFormat int) ([]stagedBillingStatementVersionFile, error) {
+	summaryFormat := customerStatementExportFieldVersion
+	if detailFormat == billingUnitPriceExportFieldVersion {
+		summaryFormat = billingUnitPriceExportFieldVersion
+	}
 	scope := customerExportScopeColumns{Language: v.Language,
+		fieldVersion: summaryFormat,
 		QuotaPerUnit: v.QuotaPerUnit, Currency: v.Currency, CurrencyRate: v.CurrencyRate,
 		JobID: v.DraftPublicId, ExportType: "billing_statement_version",
 		GeneratedAt: v.UpdatedAt, PeriodStart: v.PeriodStart, PeriodEnd: v.PeriodEndExclusive - 1,
@@ -136,11 +142,11 @@ func buildBillingStatementVersionArtifactFiles(ctx context.Context, workDir stri
 	}
 	for i, f := range exportFiles {
 		files = append(files, stagedBillingStatementVersionFile{
-			role: billingStatementVersionArtifactRoleSummary, fileName: f.FileName,
+			role: billingStatementVersionArtifactRoleSummary, formatVersion: summaryFormat, fileName: f.FileName,
 			path: paths[i], sizeBytes: f.SizeBytes, lineCount: f.LineCount, sha256: f.Sha256,
 		})
 	}
-	detail, err := writeBillingStatementVersionDetailCsv(ctx, v)
+	detail, err := writeBillingStatementVersionDetailCsv(ctx, v, detailFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +157,7 @@ func buildBillingStatementVersionArtifactFiles(ctx context.Context, workDir stri
 }
 
 // 从冻结的客户事实制表，复用原导出的金额换算、未知值、退款符号与 CSV 转义。
-func writeBillingStatementVersionDetailCsv(ctx context.Context, v *model.BillingStatementVersion) (*stagedBillingStatementVersionFile, error) {
+func writeBillingStatementVersionDetailCsv(ctx context.Context, v *model.BillingStatementVersion, fieldVersion int) (*stagedBillingStatementVersionFile, error) {
 	dir := filepath.Join(os.TempDir(), "billing-statement-version-"+v.DraftPublicId)
 	writer, err := newCustomerExportCsvWriter(dir, "statement-detail", customerExportTotalBytes)
 	if err != nil {
@@ -163,7 +169,7 @@ func writeBillingStatementVersionDetailCsv(ctx context.Context, v *model.Billing
 			writer.Cleanup()
 		}
 	}()
-	writer.useStatementDetails(v.Language, v.Currency)
+	writer.useStatementDetails(v.Language, v.Currency, fieldVersion)
 	if err := writer.ensureShard(); err != nil {
 		return nil, err
 	}
@@ -182,8 +188,8 @@ func writeBillingStatementVersionDetailCsv(ctx context.Context, v *model.Billing
 			break
 		}
 		for _, line := range lines {
-			var facts model.CustomerExportRow
-			if err := common.UnmarshalJsonStr(line.Facts, &facts); err != nil {
+			facts, err := line.CustomerFacts()
+			if err != nil {
 				return nil, err
 			}
 			if err := writer.AppendRow(facts, scope); err != nil {
@@ -216,7 +222,7 @@ func writeBillingStatementVersionDetailCsv(ctx context.Context, v *model.Billing
 		return nil, fmt.Errorf("statement CSV is incomplete")
 	}
 	success = true
-	return &stagedBillingStatementVersionFile{role: billingStatementVersionArtifactRoleDetail, fileName: files[0].FileName, path: paths[0], sizeBytes: files[0].SizeBytes, lineCount: count, sha256: files[0].Sha256}, nil
+	return &stagedBillingStatementVersionFile{role: billingStatementVersionArtifactRoleDetail, formatVersion: fieldVersion, fileName: files[0].FileName, path: paths[0], sizeBytes: files[0].SizeBytes, lineCount: count, sha256: files[0].Sha256}, nil
 }
 
 // FinalizeBillingStatementVersionArtifacts 确认提交后定稿产物（方案 12.2）：

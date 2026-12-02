@@ -189,11 +189,13 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 	}
 	state := LogCleanupState{}
 	task, err := model.CreateSystemTask(model.SystemTaskTypeLogCleanup, payload, state)
-	if err != nil {
+	if errors.Is(err, model.ErrSystemTaskAlreadyActive) {
 		activeTask, activeErr := model.GetActiveSystemTask(model.SystemTaskTypeLogCleanup)
-		if activeErr == nil && activeTask != nil {
-			return activeTask, nil
+		if activeErr != nil || activeTask != nil {
+			return activeTask, activeErr
 		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	notifySystemTaskRunner()
@@ -213,11 +215,13 @@ func EnqueueSystemTask(taskType string, payload any) (*model.SystemTask, bool, e
 	}
 
 	task, err := model.CreateSystemTask(taskType, payload, nil)
-	if err != nil {
+	if errors.Is(err, model.ErrSystemTaskAlreadyActive) {
 		activeTask, activeErr := model.GetActiveSystemTask(taskType)
-		if activeErr == nil && activeTask != nil {
-			return activeTask, false, nil
+		if activeErr != nil || activeTask != nil {
+			return activeTask, false, activeErr
 		}
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	notifySystemTaskRunner()
@@ -293,16 +297,8 @@ func runSystemTaskScheduler() {
 				continue // not due yet
 			}
 		}
-		if _, err := model.CreateSystemTask(scheduled.Type(), scheduled.NewPayload(), nil); err != nil {
-			activeTask, activeErr := model.GetActiveSystemTask(scheduled.Type())
-			if activeErr == nil && activeTask != nil {
-				continue
-			}
-			if activeErr != nil {
-				logger.LogWarn(context.Background(), common.LogText("system task scheduler active lookup failed: type=%s err=%v", scheduled.Type(), activeErr))
-			}
+		if _, err := model.CreateSystemTask(scheduled.Type(), scheduled.NewPayload(), nil); err != nil && !errors.Is(err, model.ErrSystemTaskAlreadyActive) {
 			logger.LogWarn(context.Background(), common.LogText("system task scheduler create failed: type=%s err=%v", scheduled.Type(), err))
-			continue
 		}
 	}
 }

@@ -33,6 +33,9 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 		{"TokenSave group permission", kitdto.VideoUpstreamProtocolTokenSaveMediaTaskV1, 403, `{"error":{"code":"group_model_permission_denied","message":"Model unavailable in current group"}}`, true},
 		{"official inactive key", kitdto.VideoUpstreamProtocolModelArkV3Volcengine, 401, `{"error":{"code":"AuthenticationError","message":"The API key status is not active."}}`, true},
 		{"CMCC invalid key", kitdto.VideoUpstreamProtocolModelArkV3CMCC, 403, `{"message":"api key is invalid"}`, true},
+		{"JD Cloud invalid parameter", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"error":{"code":"InvalidParameter","message":"frames is not supported for model doubao-seedance-2-5. Request id: jd-fixture-request","param":"frames","type":"BadRequest"}}`, true},
+		{"JD Cloud contradictory upstream ID", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"upstream_id":"cgt-fixture","error":{"code":"InvalidParameter","message":"frames is not supported","param":"frames","type":"BadRequest"}}`, false},
+		{"JD Cloud contradictory nested ID", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"error":{"task_id":"cgt-fixture","code":"InvalidParameter","message":"frames is not supported","param":"frames","type":"BadRequest"}}`, false},
 		{"conflicting task id retains hold", kitdto.VideoUpstreamProtocolTokenSaveMediaTaskV1, 403, `{"data":{"task_id":"provider-task-1"},"error":{"code":"group_model_permission_denied","message":"Model unavailable in current group"}}`, false},
 		{"unverified server error retains hold", kitdto.VideoUpstreamProtocolModelArkV3Volcengine, 503, `{"error":{"code":"AuthenticationError","message":"Unavailable"}}`, false},
 	} {
@@ -81,8 +84,16 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 				assert.Equal(t, model.TaskCreateAttemptSending, attempt.Status)
 				assert.Equal(t, model.TaskCreateAttemptBillingHeld, attempt.BillingHoldState)
 				assert.Equal(t, 700, attempt.HeldQuota)
-				_, err := io.Copy(io.Discard, r.Body)
+				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
+				if tc.protocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
+					assert.Equal(t, "/v1/task/contents/generations/tasks", r.URL.Path)
+					assert.Contains(t, string(body), `"model":"sdan-2.5-ry"`)
+					assert.Contains(t, string(body), `"frames":121`)
+					assert.Contains(t, string(body), `"camera_fixed":false`)
+					assert.Contains(t, string(body), `"seed":0`)
+					assert.Contains(t, string(body), `"tools":[]`)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
@@ -92,6 +103,9 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 			if tc.protocol == kitdto.VideoUpstreamProtocolModelArkV3CMCC {
 				providerModel = model.CMCCSeedance20ProviderModel
 			}
+			if tc.protocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
+				providerModel = "sdan-2.5-ry"
+			}
 			mapping, err := common.Marshal(map[string]string{"customer-video": providerModel})
 			require.NoError(t, err)
 			channel := model.Channel{Id: 8191, Type: constant.ChannelTypeSeedanceLink, Name: "rejection-fixture", Key: "provider-fixture-key", BaseURL: &server.URL, Status: common.ChannelStatusEnabled, Models: "customer-video", Group: "default", ModelMapping: common.GetPointer(string(mapping))}
@@ -100,7 +114,11 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 			engine := gin.New()
 			engine.POST("/api/v3/contents/generations/tasks", middleware.TokenAuth(), middleware.TaskClientProtocol("modelark_v3"), middleware.TaskCreateResponseContract(), middleware.ModelArkVideoCreateConvert(), middleware.ResolveSeedanceChannel(), RelayTask)
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", bytes.NewBufferString(`{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"duration":4,"resolution":"480p"}`))
+			input := `{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"duration":4,"resolution":"480p"}`
+			if tc.protocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
+				input = `{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"frames":121,"resolution":"480p","seed":0,"camera_fixed":false,"tools":[]}`
+			}
+			request := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", bytes.NewBufferString(input))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Authorization", "Bearer sk-"+token.Key)
 			engine.ServeHTTP(recorder, request)
@@ -121,6 +139,12 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 					assert.Contains(t, recorder.Body.String(), "upstream_auth_error")
 				}
 				assert.Equal(t, wantStatus, recorder.Code, recorder.Body.String())
+				if tc.protocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
+					assert.Contains(t, recorder.Body.String(), `"code":"InvalidParameter"`)
+					assert.Contains(t, recorder.Body.String(), "frames is not supported")
+					assert.NotContains(t, recorder.Body.String(), "doubao-seedance")
+					assert.NotContains(t, recorder.Body.String(), "jd-fixture-request")
+				}
 				assert.NotContains(t, recorder.Body.String(), "create_outcome_unknown")
 				assert.Equal(t, model.TaskCreateAttemptRejected, attempt.Status)
 				assert.Equal(t, model.TaskCreateAttemptBillingReleased, attempt.BillingHoldState)

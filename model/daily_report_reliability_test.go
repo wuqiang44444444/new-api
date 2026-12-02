@@ -238,7 +238,7 @@ func TestConfirmedVersionFundGroupsPreserveNetAndRawLines(t *testing.T) {
 			rows = append(rows, line)
 			return nil
 		}}
-		require.NoError(t, emitObservedFact(policy, fact, parsed, int64(i+1)))
+		require.NoError(t, emitObservedFact(policy, fact, &parsed, int64(i+1)))
 	}
 	rows = append(rows, BillingStatementVersionLine{VersionId: 1, Sequence: 4, CreatedAt: start + 1, Quota: 9, LogType: LogTypeConsume})
 	require.NoError(t, db.Create(&rows).Error)

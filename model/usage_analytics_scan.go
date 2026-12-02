@@ -80,9 +80,14 @@ type usageTaskPieces struct {
 	billableImageCount      *int64
 	billableImageApplicable bool
 	billableImageSourceID   int64
+	imageTaskFullyRefunded  bool
 	imageCount              int64
 	imageCountKnown         bool
 	imageCountMissing       bool
+	imageCountConflict      bool
+	actualImageCount        *int64
+	actualImageCountMissing bool
+	imageTokenConflicts     map[string]bool
 	seconds                 decimal.Decimal
 	secondsKnown            bool
 	missingTokens           int64
@@ -128,12 +133,14 @@ type usageAggregation struct {
 	tasks    []usageTaskRecord
 	// overflow marks that a projection exceeded its group cap; the whole
 	// query then fails closed instead of silently understating totals.
-	overflow       bool
-	errorRows      []usageLogRow
-	logUpper       int64
-	scannedLogRows int64
-	logRevision    int64
-	taskByIdentity map[string]*usageTaskRecord
+	overflow            bool
+	errorRows           []usageLogRow
+	logUpper            int64
+	scannedLogRows      int64
+	logRevision         int64
+	taskByIdentity      map[string]*usageTaskRecord
+	crossDayImageRefund bool
+	imageDeliveries     map[usageSyncImageIdentity]struct{}
 }
 
 type usageTaskRecord struct {
@@ -256,12 +263,20 @@ func (b *usageDiscountBundle) coefficientFor(timestamp int64, channelId int) (de
 	return record.Changes.valueAt(record.Discount, timestamp), record, true
 }
 
+type usageSyncImageIdentity struct {
+	user    int
+	request string
+}
+
 // usageLogRow 是一条已解析的日志事实。
 type usageLogRow struct {
-	id     int64
-	fact   billingReconciliationLog
-	parsed parsedBillingReconciliationLog
-	other  map[string]json.RawMessage
+	id                       int64
+	fact                     billingReconciliationLog
+	parsed                   parsedBillingReconciliationLog
+	other                    map[string]json.RawMessage
+	duplicateImageDelivery   bool
+	imageTokenDetails        map[string]int64
+	legacyImageInputAsOutput int64
 }
 
 func usageScanLogTypes(view usageViewOptions) []int {
@@ -410,6 +425,15 @@ func (agg *usageAggregation) consumeLogRow(ctx context.Context, row usageLogRow,
 		if row.parsed.billingMode == ArkCacheBillingMode {
 			calls = 0
 		}
+		if row.fact.RequestId != "" &&
+			(nativeImageRequest(billingBreakdownString(row.other["request_path"])) || len(row.other["completed_image_count"]) != 0) {
+			identity := usageSyncImageIdentity{row.fact.UserId, row.fact.RequestId}
+			if agg.imageDeliveries == nil {
+				agg.imageDeliveries = make(map[usageSyncImageIdentity]struct{})
+			}
+			_, row.duplicateImageDelivery = agg.imageDeliveries[identity]
+			agg.imageDeliveries[identity] = struct{}{}
+		}
 		agg.applyStandalone(row, bundle, calls, usageConsumeResult(row), isTest)
 	case LogTypeError:
 		agg.errorRows = append(agg.errorRows, row)
@@ -421,7 +445,7 @@ func (agg *usageAggregation) consumeLogRow(ctx context.Context, row usageLogRow,
 
 // usageRowTokens 累计已归一的 Token 和已确认的图片产出。
 func usageRowTokens(row usageLogRow, m *UsageAnalyticsMetrics) {
-	for _, key := range []string{"image_input", "image_output", "audio_input", "audio_output"} {
+	for _, key := range []string{"audio_input", "audio_output"} {
 		if count, known := billingBreakdownNonNegativeInt(row.other[key]); known {
 			mergeUsageTokenDetails(&m.TokenDetails, map[string]int64{key: count})
 		}
@@ -431,13 +455,22 @@ func usageRowTokens(row usageLogRow, m *UsageAnalyticsMetrics) {
 	m.CacheReadTokens += row.parsed.cacheReadTokens
 	m.CacheWriteTokens += row.parsed.cacheWrite.total
 	m.CacheWrites = mergeBillingCacheWrites(m.CacheWrites, row.parsed.cacheWrite.tiers, row.parsed.cacheWrite.total)
-	if row.fact.Type == LogTypeConsume {
+	if row.fact.Type == LogTypeConsume && !row.duplicateImageDelivery {
+		mergeUsageTokenDetails(&m.TokenDetails, row.imageTokenDetails)
+		m.legacyImageInputAsOutput += row.legacyImageInputAsOutput
 		completed := row.other["completed_image_count"]
-		if count, known := billingBreakdownNonNegativeInt(completed); known && count <= int64(dto.MaxImageN) {
-			m.ImageCount += count
-			m.ImageCountKnown = true
-		} else if len(completed) > 0 || row.parsed.hasImageCount || strings.HasPrefix(billingBreakdownString(row.other["request_path"]), "/v1/images/") {
+		applicable := len(completed) > 0 || row.parsed.hasImageCount ||
+			nativeImageRequest(billingBreakdownString(row.other["request_path"]))
+		if count, known := billingBreakdownNonNegativeInt(completed); known &&
+			count <= int64(dto.MaxImageN) && usageConsumeResult(row) == usageResultSuccess {
+			m.ImageCount, m.ImageCountKnown = count, true
+			m.ActualImageCount = &count
+		} else if applicable {
 			m.ImageCountMissingRows++
+			m.ActualImageCountMissingRows++
+		}
+		if applicable {
+			m.noteMissingImageTokens()
 		}
 	}
 }
@@ -519,6 +552,7 @@ func (agg *usageAggregation) appendTaskLogPiece(pieces *usageTaskPieces, row usa
 	// Range logs carry source IDs. Direct delivery evidence is merged after
 	// the range scan and keeps its existing precedence.
 	pieces.rowsSeen++
+	pieces.imageTaskFullyRefunded = pieces.imageTaskFullyRefunded || row.parsed.imageTaskFullyRefunded
 	if agg.opts.WantCustomer {
 		if pieces.discounts == nil {
 			pieces.discounts = newBillingDiscountCombinationAccumulator()
@@ -534,8 +568,15 @@ func (agg *usageAggregation) appendTaskLogPiece(pieces *usageTaskPieces, row usa
 		pieces.refund += max(int64(row.fact.Quota), 0)
 	}
 	var tokens UsageAnalyticsMetrics
+	row.imageTokenDetails, row.legacyImageInputAsOutput = usageImageTokenDetails(row)
 	usageRowTokens(row, &tokens)
-	mergeUsageTokenDetails(&pieces.tokenDetails, tokens.TokenDetails)
+	for key, value := range tokens.TokenDetails {
+		if key == "image_input" || key == "image_output" {
+			pieces.observeImageTokens(key, &value)
+		} else {
+			mergeUsageTokenDetails(&pieces.tokenDetails, map[string]int64{key: value})
+		}
+	}
 	pieces.input += tokens.InputTokens
 	pieces.output += tokens.OutputTokens
 	pieces.cacheRead += tokens.CacheReadTokens
@@ -547,8 +588,12 @@ func (agg *usageAggregation) appendTaskLogPiece(pieces *usageTaskPieces, row usa
 			pieces.billableImageCount, pieces.billableImageSourceID = row.parsed.billableImageCount, row.id
 		}
 	}
-	pieces.imageCount += tokens.ImageCount
-	pieces.imageCountKnown = pieces.imageCountKnown || tokens.ImageCountKnown
+	if tokens.ImageCountKnown {
+		if pieces.imageCountKnown && pieces.imageCount != tokens.ImageCount {
+			pieces.imageCountConflict = true
+		}
+		pieces.imageCount, pieces.imageCountKnown = tokens.ImageCount, true
+	}
 	pieces.imageCountMissing = pieces.imageCountMissing || tokens.ImageCountMissingRows > 0
 	if value, known, missing, _ := usageRowSeconds(row); known {
 		pieces.seconds = pieces.seconds.Add(value)
@@ -594,6 +639,9 @@ func (agg *usageAggregation) applyStandalone(row usageLogRow, bundle *usageDisco
 		return
 	}
 	mode, imageCount, imageKnown := customerUsageLogMeter(row)
+	if !row.duplicateImageDelivery {
+		row.imageTokenDetails, row.legacyImageInputAsOutput = usageImageTokenDetails(row)
+	}
 	if agg.opts.WantUpstream && row.fact.Type == LogTypeConsume && mode != ArkCacheBillingMode {
 		acc := agg.buildUpstreamStandalone(row, bundle, calls, result, isTest, mode, imageCount, imageKnown)
 		if acc != nil {
@@ -884,9 +932,13 @@ func (agg *usageAggregation) loadDeliveryLogs(ctx context.Context) error {
 			GroupName string
 		}
 		readCtx, cancel := withDailyReportReadDeadline(ctx)
-		err := usageReportLogDB(ctx).WithContext(readCtx).Model(&Log{}).
+		query := usageReportLogDB(ctx).WithContext(readCtx).Model(&Log{}).
 			Select("id, request_id, user_id, token_id, token_name, channel_id, model_name, type, created_at, prompt_tokens, completion_tokens, quota, content, other, "+billingStatementGroupSelect()).
-			Where("request_id IN ?", requestIDs[start:end]).Find(&logs).Error
+			Where("request_id IN ?", requestIDs[start:end])
+		if agg.opts.LogUpper != nil {
+			query = query.Where("id <= ?", *agg.opts.LogUpper)
+		}
+		err := query.Find(&logs).Error
 		cancel()
 		if err != nil {
 			return err
@@ -900,6 +952,11 @@ func (agg *usageAggregation) loadDeliveryLogs(ctx context.Context) error {
 			parsed := parseBillingReconciliationLog(fact)
 			if err := resolveCustomerOriginalReplay(ctx, fact, &parsed); err != nil {
 				return err
+			}
+			if parsed.imageTaskFullyRefunded && parsed.billingMode != BillingReconciliationModeUnknown &&
+				!task.DeliveryIncomplete && row.TokenId == task.PrivateData.TokenId && row.ChannelId == task.ChannelID &&
+				(row.CreatedAt < agg.period.StartTimestamp || row.CreatedAt >= agg.period.EndTimestamp) {
+				agg.crossDayImageRefund = true
 			}
 			var other map[string]json.RawMessage
 			if strings.TrimSpace(row.Other) != "" {
@@ -943,34 +1000,42 @@ func (agg *usageAggregation) applyTasks(ctx context.Context) error {
 			pieces.output = int64(image.Usage.CompletionTokens)
 			pieces.cacheRead = int64(image.Usage.PromptTokensDetails.CachedTokens)
 			pieces.missingTokens = 0
-			// Image usage details come from the durable provider usage snapshot.
-			if image.Usage.InputTokensDetails != nil {
-				if pieces.tokenDetails == nil {
-					pieces.tokenDetails = make(map[string]int64)
-				}
-				pieces.tokenDetails["image_input"] = int64(image.Usage.InputTokensDetails.ImageTokens)
-			}
-			if image.Usage.OutputTokensDetails != nil {
-				if pieces.tokenDetails == nil {
-					pieces.tokenDetails = make(map[string]int64)
-				}
-				pieces.tokenDetails["image_output"] = int64(image.Usage.OutputTokensDetails.ImageTokens)
+			if err := pieces.applyStoredImageUsage(image); err != nil {
+				return err
 			}
 		} else if task.PrivateData.AsyncBilling == nil && pieces.input == 0 && pieces.output == 0 && pieces.imageCount == 0 && !pieces.secondsKnown {
 			pieces.missingTokens = 1
 		}
+		if pieces.imageCountConflict {
+			pieces.imageCountKnown, pieces.imageCountMissing = false, true
+			pieces.imageCount = 0
+		}
+		if pieces.imageCountKnown {
+			pieces.actualImageCount = common.GetPointer(pieces.imageCount)
+		}
+		pieces.actualImageCountMissing = pieces.imageCountMissing && pieces.actualImageCount == nil
 		if image := task.PrivateData.ImageTask; image != nil {
 			if image.GenerationComplete {
 				count := image.ImageCount
 				if count == 0 {
 					count = len(image.ResultManifest)
 				}
+				if task.Status == TaskStatusSuccess && count <= dto.MaxImageN && count >= 0 {
+					if pieces.imageCountConflict || pieces.actualImageCount != nil && *pieces.actualImageCount != int64(count) {
+						pieces.actualImageCount = nil
+					} else {
+						pieces.actualImageCount = common.GetPointer(int64(count))
+					}
+				}
 				if count > 0 && count <= dto.MaxImageN {
+					// The upstream view has always included confirmed
+					// generation, even when result delivery later failed.
 					pieces.imageCount = int64(count)
 					pieces.imageCountKnown = true
 				}
 			}
 			pieces.imageCountMissing = !pieces.imageCountKnown && (pieces.imageCountMissing || task.Status == TaskStatusSuccess)
+			pieces.actualImageCountMissing = pieces.actualImageCount == nil && (pieces.actualImageCountMissing || task.Status == TaskStatusSuccess)
 		}
 		if pieces.missingTokens > 0 {
 			pieces.missingTokens = 1
@@ -1021,6 +1086,13 @@ func (agg *usageAggregation) applyTaskCustomer(task *usageTaskRecord, pieces *us
 		acc.m.ImageCountKnown = pieces.imageCountKnown
 		if pieces.imageCountMissing && !pieces.imageCountKnown {
 			acc.m.ImageCountMissingRows++
+		}
+		acc.m.ActualImageCount = pieces.actualImageCount
+		if pieces.actualImageCountMissing {
+			acc.m.ActualImageCountMissingRows++
+		}
+		if task.PrivateData.ImageTask != nil && result == usageResultSuccess {
+			acc.m.noteMissingImageTokens()
 		}
 		acc.m.RowsMissingTokens += pieces.missingTokens
 		acc.m.SecondsMissingRows += pieces.missingSeconds

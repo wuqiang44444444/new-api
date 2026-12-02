@@ -34,7 +34,9 @@ func replayNativeRatioOriginal(log billingReconciliationLog, facts customerExpor
 		}
 	}
 	cacheWrite, cacheWriteOK := historicalNativeMeter(facts, "cache_creation_tokens")
-	image, imageOK := historicalNativeMeter(facts, "image_output")
+	imageRaw := facts.imageBillingInputRaw()
+	image, imageOK := billingBreakdownNonNegativeInt(imageRaw)
+	imageOK = imageOK || len(imageRaw) == 0
 	audio, audioOK := historicalNativeMeter(facts, "audio_input_token_count")
 	if !cacheWriteOK || !imageOK || !audioOK {
 		return 0, BillingOriginalReplayMissingUsage

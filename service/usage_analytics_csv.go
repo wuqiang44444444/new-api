@@ -12,7 +12,7 @@ var usageCSVCallColumns = []reconciliationCSVColumn{
 	{"cancelled", "Cancelled", "取消"}, {"other", "Other", "其他终态"},
 }
 
-func usageCSVColumns(view, grain string) []reconciliationCSVColumn {
+func usageCSVColumns(view, grain string, version int) []reconciliationCSVColumn {
 	date := reconciliationCSVColumn{"date", "Date", "日期"}
 	if grain == "period" {
 		date.en, date.zh = "Period", "账期"
@@ -46,10 +46,17 @@ func usageCSVColumns(view, grain string) []reconciliationCSVColumn {
 	} else {
 		columns = append(columns, reconciliationCSVColumn{"images", "Images", "图片张数"})
 	}
+	if version >= usageAnalyticsExportFieldVersion {
+		if view != usageAnalyticsExportTypeUpstream {
+			columns = append(columns, reconciliationCSVColumn{"actual_images", "Completed images", "实际出图张数"})
+		}
+		columns = append(columns, reconciliationCSVColumn{"image_input", "Image input tokens", "图片输入 Token"},
+			reconciliationCSVColumn{"image_output", "Image output tokens", "图片输出 Token"})
+	}
 	return append(columns, reconciliationCSVColumn{"seconds", "Seconds", "秒数"}, reconciliationCSVColumn{"notes", "Data notes", "数据说明"})
 }
 
-func usageCSVMetricValues(metrics model.UsageAnalyticsMetrics, scope customerExportScopeColumns, upstream bool) map[string]string {
+func usageCSVMetricValues(metrics model.UsageAnalyticsMetrics, scope customerExportScopeColumns, upstream bool, version int) map[string]string {
 	lang := scope.Language
 	cacheCells, cacheNote := csvCacheWrites(lang, metrics.CacheWrites, metrics.CacheWriteTokens)
 	values := map[string]string{
@@ -74,7 +81,7 @@ func usageCSVMetricValues(metrics model.UsageAnalyticsMetrics, scope customerExp
 		if metrics.ImageCountKnown || metrics.ImageCount > 0 {
 			values["completed"] = strconv.FormatInt(metrics.ImageCount, 10)
 		}
-		values["images"] = positiveBillingMeterCSV(metrics.BillableImages)
+		values["images"] = csvOptionalCount(metrics.BillableImages)
 	} else if metrics.ImageCountKnown || metrics.ImageCount > 0 {
 		values["images"] = strconv.FormatInt(metrics.ImageCount, 10)
 	}
@@ -108,5 +115,21 @@ func usageCSVMetricValues(metrics model.UsageAnalyticsMetrics, scope customerExp
 		csvCountNote(lang, metrics.RowsMoneyPending, "%d records awaiting settlement", "%d 笔金额待更新"),
 		csvCountNote(lang, metrics.ImageCountMissingRows, "%d records missing images", "%d 笔缺少图片张数"),
 		csvCountNote(lang, metrics.SecondsMissingRows, "%d records missing seconds", "%d 笔缺少计费秒数"))
+	if version >= usageAnalyticsExportFieldVersion {
+		values["actual_images"] = csvOptionalCount(metrics.ActualImageCount)
+		for _, key := range []string{"image_input", "image_output"} {
+			if count, exists := metrics.TokenDetails[key]; exists {
+				values[key] = strconv.FormatInt(count, 10)
+			}
+		}
+		var historical string
+		if metrics.HistoricalImageCoverageUnknown {
+			historical = csvText(lang, "Historical image usage has incomplete evidence", "部分历史图片用量缺少有效证据")
+		}
+		values["notes"] = csvNotes(values["notes"], historical,
+			csvCountNote(lang, metrics.ActualImageCountMissingRows, "%d records missing completed image counts", "%d 笔缺少实际出图张数"),
+			csvCountNote(lang, metrics.ImageInputMissingRows, "%d records missing image input tokens", "%d 笔缺少图片输入 Token"),
+			csvCountNote(lang, metrics.ImageOutputMissingRows, "%d records missing image output tokens", "%d 笔缺少图片输出 Token"))
+	}
 	return values
 }

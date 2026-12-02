@@ -98,7 +98,7 @@ func (a *TaskAdaptor) ensureSeedanceCreateConversion(c *gin.Context, info *relay
 	}
 	providerRequest := service.HostedVideoProviderRequest(c, contract.ModelArk)
 	var sourceRequest any = providerRequest
-	if a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 || a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 || a.protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || seedanceOfficialUsageProtocol(a.protocol) || a.protocol == dto.VideoUpstreamProtocolArkMediaV1 {
+	if a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 || a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 || a.protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || (seedanceOfficialUsageProtocol(a.protocol) && a.protocol != dto.VideoUpstreamProtocolJDCloudModelArkV3) || a.protocol == dto.VideoUpstreamProtocolArkMediaV1 {
 		payload, err := modelArkPayload(providerRequest)
 		if err != nil {
 			return nil, err
@@ -178,8 +178,12 @@ func (a *TaskAdaptor) ensureSeedanceCreateConversion(c *gin.Context, info *relay
 	if decodeErr != nil {
 		return nil, decodeErr
 	}
-	if path, ok := result.(map[string]any)["createPath"].(string); ok {
-		query, _ := result.(map[string]any)["queryPath"].(string)
+	path, hasPath := result.(map[string]any)["createPath"].(string)
+	query, _ := result.(map[string]any)["queryPath"].(string)
+	if a.protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		path, query = a.protocol.TransportPaths(upstreamModel)
+	}
+	if hasPath || a.protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 		if err := dto.ValidateVideoUpstreamURL(a.baseURL, path, query); err != nil {
 			return nil, err
 		}
@@ -209,6 +213,16 @@ func decodeSeedanceCreateConversion(result any, protocol dto.VideoUpstreamProtoc
 	body, ok := object["body"].(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("seedance plugin buildCreate returned an invalid body")
+	}
+	if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		// The caller already compared the complete body with the typed
+		// northbound request. Avoid the legacy wire DTO's scalar defaults.
+		probe, ok := object["probe"].(map[string]any)
+		if !ok || len(probe) != 0 {
+			return nil, fmt.Errorf("JD Cloud ModelArk plugin cannot replace host billing inputs")
+		}
+		data, err := common.Marshal(body)
+		return &seedancePluginCreateConversion{body: data, probe: probe}, err
 	}
 	if seedanceOfficialUsageProtocol(protocol) || protocol == dto.VideoUpstreamProtocolArkMediaV1 {
 		return decodeOfficialPluginCreate(body, object["probe"], expectedModel, expectedDuration)
@@ -500,6 +514,9 @@ func normalizeSeedanceVideoTaskResponse(
 		normalized, err := decodeOfficialPluginObservation(result, expectedTaskID, plugin.Meta.APIVersion, protocol)
 		if err != nil {
 			return nil, err
+		}
+		if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+			return normalizeJDCloudObservation(body, task)
 		}
 		if protocol == dto.VideoUpstreamProtocolViduModelArkV3 || (plugin.Meta.APIVersion >= pluginruntime.SeedanceUsageScanAPIVersion && seedanceOfficialUsageProtocol(protocol)) {
 			// The v3 official hook validates the observation without converting

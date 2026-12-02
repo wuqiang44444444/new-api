@@ -16,21 +16,22 @@ type DailyReportScope struct {
 }
 
 type dailyReportStage struct {
-	OriginalReplayVersion int
-	UsageMeterVersion     int
-	Start                 int64  `gorm:"primaryKey;autoIncrement:false"`
-	Kind                  string `gorm:"primaryKey;size:12"`
-	Generation            string `gorm:"size:32;index"`
-	Previous              string `gorm:"size:32"`
-	AsOf                  int64
-	UpperLogID            int64
-	SourceRows            int64
-	SourceRevision        string
-	Dependencies          string
-	IssueRows             *int64
-	IssueRowsGeneration   string `gorm:"size:32"`
-	Incomplete            bool
-	RankReady             bool
+	OriginalReplayVersion   int
+	DetailProjectionVersion int
+	UsageMeterVersion       int
+	Start                   int64  `gorm:"primaryKey;autoIncrement:false"`
+	Kind                    string `gorm:"primaryKey;size:12"`
+	Generation              string `gorm:"size:32;index"`
+	Previous                string `gorm:"size:32"`
+	AsOf                    int64
+	UpperLogID              int64
+	SourceRows              int64
+	SourceRevision          string
+	Dependencies            string
+	IssueRows               *int64
+	IssueRowsGeneration     string `gorm:"size:32"`
+	Incomplete              bool
+	RankReady               bool
 
 	HistoricalSource       string `gorm:"size:24"`
 	HistoricalMeterVersion int
@@ -38,6 +39,7 @@ type dailyReportStage struct {
 	CopyingStartedAt       int64
 	CopyingReleaseVersion  int
 	HistoricalCopiesDone   bool
+	HistoricalInputAfter   int64
 	BillingBuildVersion    int
 	BillingBuildRows       int64
 	BillingBuildDigest     string `gorm:"size:64"`
@@ -92,7 +94,7 @@ func persistDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReport
 		if stage.copyingHistory() {
 			stage.CopyingReleaseVersion = dailyReportReleaseVersion(stage.Kind)
 		}
-		stage.OriginalReplayVersion, stage.UsageMeterVersion = 0, 0
+		stage.OriginalReplayVersion, stage.DetailProjectionVersion, stage.UsageMeterVersion = 0, 0, 0
 	}
 	return dailyReportStageTransaction(ctx, db, taskID, runnerID, func(tx *gorm.DB) error {
 		if initialize != nil {
@@ -176,7 +178,8 @@ func dailyReportStageVersionCurrent(stage dailyReportStage) bool {
 	if stage.Kind == DailyReportUsage {
 		return stage.UsageMeterVersion == usageReportMeterVersion
 	}
-	return stage.OriginalReplayVersion == CustomerOriginalReplayVersion
+	return stage.OriginalReplayVersion == CustomerOriginalReplayVersion &&
+		stage.DetailProjectionVersion == CustomerBillingDetailProjectionVersion
 }
 
 func checkDailyReportStageSource(stage dailyReportStage, logCheck dailyReportStageLogCheck) error {
@@ -339,6 +342,10 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 				return err
 			}
 			published := make(map[int64]int, len(revisions))
+			required := make(map[int64]int, len(revisions))
+			for _, stage := range stages {
+				required[stage.Start]++
+			}
 			for _, stage := range stages {
 				removed := tx.Where("generation = ?", stage.Generation).Delete(&stage)
 				if removed.Error != nil {
@@ -366,8 +373,16 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 				}
 				if revision := revisions[stage.Start]; revision > 0 {
 					published[stage.Start]++
-					if published[stage.Start] == 2 {
-						if err := tx.Where("start = ? AND requested_at = ?", stage.Start, revision).Delete(&billingReportRebuild{}).Error; err != nil {
+					if published[stage.Start] == required[stage.Start] {
+						query := tx.Where("start = ? AND requested_at = ?", stage.Start, revision)
+						if required[stage.Start] == 1 {
+							// A one-sided release only completes an automatic request
+							// if the companion projection is already current.
+							query = query.Where("original_replay_version > 0").
+								Where("EXISTS (SELECT 1 FROM usage_report_days u WHERE u.start = ? AND u.meter_version = ?)", stage.Start, usageReportMeterVersion).
+								Where("EXISTS (SELECT 1 FROM billing_report_heads h JOIN billing_report_generations g ON g.id = h.generation WHERE h.start = ? AND g.original_replay_version = ? AND g.detail_projection_version = ?)", stage.Start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion)
+						}
+						if err := query.Delete(&billingReportRebuild{}).Error; err != nil {
 							return err
 						}
 					}
@@ -449,7 +464,7 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage) error {
 		if err := tx.Where("id = ?", current.Generation).Take(&old).Error; err != nil {
 			return err
 		}
-		if old.OriginalReplayVersion > stage.OriginalReplayVersion {
+		if old.OriginalReplayVersion > stage.OriginalReplayVersion || old.DetailProjectionVersion > stage.DetailProjectionVersion {
 			return errDailyReportSourceChanged
 		}
 		if replacesHistoricalReportWithoutSource(stage, old.HistoricalSource, old.Rows, old.UpperLogID) {
@@ -486,5 +501,5 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage) error {
 
 func MigrateDailyReports(db *gorm.DB) error {
 	return db.AutoMigrate(&usageReportDay{}, &usageReportDayRow{}, &usageReportRank{}, &dailyReportRetry{}, &dailyReportExportReference{}, &dailyReportStage{}, &dailyReportPayloadPart{},
-		&billingReportHead{}, &billingReportGeneration{}, &billingReportCustomerDay{}, &billingReportUpstreamDay{}, &billingReportLine{}, &billingReportRebuild{}, &billingReportSourceCursor{})
+		&billingReportHead{}, &billingReportGeneration{}, &billingReportCustomerDay{}, &billingReportUpstreamDay{}, &billingReportLine{}, &billingReportRebuild{}, &billingReportSourceCursor{}, &UpstreamUsageReceipt{})
 }

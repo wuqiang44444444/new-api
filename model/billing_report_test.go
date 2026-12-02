@@ -581,7 +581,7 @@ func TestPinnedBillingReportRetainsCoverageIssues(t *testing.T) {
 	db, start, end := setupBillingReportTest(t)
 	ctx := context.Background()
 	require.NoError(t, BuildBillingReportDay(ctx, start, "billing-test", "runner", nil, nil))
-	require.NoError(t, db.Create(&dailyReportRetry{Start: start, Kind: DailyReportBilling, CoverageIssue: true, ReleaseVersion: CustomerOriginalReplayVersion}).Error)
+	require.NoError(t, db.Create(&dailyReportRetry{Start: start, Kind: DailyReportBilling, CoverageIssue: true, ReleaseVersion: billingReportReleaseVersion}).Error)
 	_, latest, err := ResolveBillingReport(ctx, start, end, "")
 	require.NoError(t, err)
 	require.Equal(t, 1, latest.IncompleteDays)

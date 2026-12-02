@@ -12,7 +12,7 @@ func TestCustomerExportDetailsKeepsEffectiveMultiplierWithoutChannelIdentity(t *
 	ratio := 0.5
 	writer, err := newCustomerExportCsvWriter(t.TempDir(), "export", customerExportCsvShardBytes)
 	require.NoError(t, err)
-	writer.useStatementDetails("en", "USD")
+	writer.useStatementDetails("en", "USD", dailyBillingExportFieldVersion)
 	scope := customerExportScopeColumns{Language: "en", QuotaPerUnit: 500000, Currency: "USD", CurrencyRate: 1}
 	for _, row := range []model.CustomerExportRow{
 		{GroupName: "historical-a", GroupRatioSource: "group", GroupRatio: &ratio},

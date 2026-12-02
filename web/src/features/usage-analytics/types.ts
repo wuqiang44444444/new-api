@@ -32,6 +32,8 @@ export interface UsageNonTokenMetrics extends BillingImageTotals {
   image_count?: number
   image_count_known?: boolean
   image_count_missing_rows?: number
+  actual_image_count?: number
+  actual_image_count_missing_rows?: number
   seconds?: string
   seconds_missing_rows?: number
   seconds_value_missing_rows?: number
@@ -49,6 +51,9 @@ export interface UsageTokenMetrics {
   cache_read_tokens: number
   cache_write_tokens: number
   rows_missing_tokens?: number
+  image_input_missing_rows?: number
+  image_output_missing_rows?: number
+  historical_image_coverage_unknown?: boolean
 }
 
 export interface UsageAnalyticsMetrics

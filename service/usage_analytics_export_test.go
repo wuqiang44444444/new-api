@@ -13,7 +13,7 @@ import (
 
 func usageTestCells(t *testing.T, row []string, view, grain string) map[string]string {
 	t.Helper()
-	columns := usageCSVColumns(view, grain)
+	columns := usageCSVColumns(view, grain, usageAnalyticsExportFieldVersion)
 	require.Len(t, row, len(columns))
 	values := make(map[string]string, len(columns))
 	for i, column := range columns {
@@ -29,7 +29,7 @@ func TestUsageAnalyticsExportDistinguishesRecordedZeroAndMissingMeters(t *testin
 		ImageCountKnown: true, ImageCountMissingRows: 1, Seconds: &seconds, SecondsMissingRows: 2,
 		CacheWrites:       &model.BillingCacheWrites{FiveMinutes: &zero, OneHour: &writes},
 		RowsMissingTokens: 1, // Input/output evidence alone does not determine cache tiers.
-	}, customerExportScopeColumns{}, false)
+	}, customerExportScopeColumns{}, false, usageAnalyticsExportFieldVersion)
 	assert.Equal(t, "0", recorded["images"])
 	assert.Equal(t, "29.25", recorded["seconds"])
 	assert.Equal(t, "0", recorded["write_5m"])
@@ -40,13 +40,13 @@ func TestUsageAnalyticsExportDistinguishesRecordedZeroAndMissingMeters(t *testin
 
 	missing := usageCSVMetricValues(model.UsageAnalyticsMetrics{
 		ImageCountMissingRows: 1, SecondsMissingRows: 2, CacheWriteTokens: 15,
-	}, customerExportScopeColumns{}, false)
+	}, customerExportScopeColumns{}, false, usageAnalyticsExportFieldVersion)
 	assert.Empty(t, missing["images"])
 	assert.Empty(t, missing["seconds"])
 	assert.Empty(t, missing["write_5m"])
 	assert.Contains(t, missing["notes"], "Unclassified cache write tokens: 15")
 
-	notApplicable := usageCSVMetricValues(model.UsageAnalyticsMetrics{}, customerExportScopeColumns{}, false)
+	notApplicable := usageCSVMetricValues(model.UsageAnalyticsMetrics{}, customerExportScopeColumns{}, false, usageAnalyticsExportFieldVersion)
 	assert.Empty(t, notApplicable["images"])
 	assert.Empty(t, notApplicable["seconds"])
 	assert.Empty(t, notApplicable["notes"])
@@ -57,13 +57,13 @@ func TestUsageCSVExplainsPricingOperandsWithoutReplacingCacheTiers(t *testing.T)
 	row := usageCSVMetricValues(model.UsageAnalyticsMetrics{
 		BillingTokensApplicable: true, CacheWriteTokens: 29, CacheWritePricingAdjustedRows: 1,
 		CacheWrites: &model.BillingCacheWrites{Standard: &standard, TwelveHours: &twelveHours},
-	}, customerExportScopeColumns{Language: "zh"}, true)
+	}, customerExportScopeColumns{Language: "zh"}, true, usageAnalyticsExportFieldVersion)
 	assert.Equal(t, "5", row["write_standard"])
 	assert.Equal(t, "12", row["write_12h"])
 	assert.Contains(t, row["notes"], "已知缓存写入计价用量合计 29 Token")
 	fixedPrice := usageCSVMetricValues(model.UsageAnalyticsMetrics{
 		CacheWrites: &model.BillingCacheWrites{TwelveHours: &twelveHours},
-	}, customerExportScopeColumns{Language: "zh"}, true)
+	}, customerExportScopeColumns{Language: "zh"}, true, usageAnalyticsExportFieldVersion)
 	assert.Empty(t, fixedPrice["input"])
 	assert.Equal(t, "12", fixedPrice["write_12h"])
 }
@@ -147,7 +147,7 @@ func TestUsageAnalyticsExportRowsPreserveDailySchemaAndScope(t *testing.T) {
 		UserId: 42, TokenId: 991, ChannelId: 991, CreatedAt: period.StartTimestamp + 1, Type: model.LogTypeConsume, Quota: 100,
 		ModelName: "chat", PromptTokens: 50, Other: `{"contract_applicable":false,"group_ratio":1,"model_ratio":1,"usage_semantic":"openai","cache_creation_tokens":17,"cache_creation_tokens_12h":12,"cache_creation_ratio":1.2}`,
 	}).Error)
-	filters := model.CustomerExportFilters{StartTimestamp: period.StartTimestamp, EndTimestamp: period.EndTimestamp}
+	filters := model.CustomerExportFilters{StartTimestamp: period.StartTimestamp, EndTimestamp: period.EndTimestamp, FieldVersion: usageAnalyticsExportFieldVersion}
 	filters.UsageReportDays = freezeUsageExportTestDays(t, period, 1)
 	scope := customerExportScopeColumns{QuotaPerUnit: 100, CurrencyRate: 1, Currency: "USD"}
 	for _, view := range []string{"customer", "upstream", "customers"} {
@@ -180,7 +180,7 @@ func TestUsageAnalyticsExportRowsPreserveDailySchemaAndScope(t *testing.T) {
 			total := usageTestCells(t, totals[0], view, "period")
 			assert.Equal(t, first["write_12h"], total["write_12h"])
 			assert.Equal(t, first["calls"], total["calls"])
-			assert.Equal(t, "Period", csvLabels("en", scope.Currency, usageCSVColumns(view, "period"))[0])
+			assert.Equal(t, "Period", csvLabels("en", scope.Currency, usageCSVColumns(view, "period", usageAnalyticsExportFieldVersion))[0])
 		})
 	}
 }
@@ -233,7 +233,7 @@ func TestUsageExportIncludesDeliveredVideoCustomerRefund(t *testing.T) {
 		require.NoError(t, model.DB.Create(&event).Error)
 		require.NoError(t, model.DeliverTaskBillingLog(context.Background(), event.ID, BuildTaskBillingDeliveryLog))
 	}
-	filters := model.CustomerExportFilters{UsageReportDays: freezeUsageExportTestDays(t, period, 1)}
+	filters := model.CustomerExportFilters{FieldVersion: usageAnalyticsExportFieldVersion, UsageReportDays: freezeUsageExportTestDays(t, period, 1)}
 	for _, view := range []string{"customer", "customers", "upstream"} {
 		t.Run(view, func(t *testing.T) {
 			rows, _, err := usageAnalyticsExportRows(context.Background(), &model.CustomerExportJob{TargetUserId: 42}, view, period, filters, customerExportScopeColumns{QuotaPerUnit: 100, CurrencyRate: 1, Currency: "USD"})

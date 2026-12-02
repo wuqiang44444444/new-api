@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { BillingFundGroup } from '@/features/usage-logs/types'
+import type {
+  BillingFundGroup,
+  BillingUnitPrice,
+} from '@/features/usage-logs/types'
 import { api } from '@/lib/api'
 
 import { billingExportLanguage } from './export-api'
@@ -123,6 +126,9 @@ export type BillingStatementVersionLine = {
   quota: string
   facts: {
     input_tokens_unavailable: boolean
+    input_token_usage?: boolean
+    input_text_tokens?: number | null
+    input_image_tokens?: number | null
     group_name: string
     group_ratio?: number
     contract_applicable: 'yes' | 'no' | 'unrecorded' | 'unknown'
@@ -131,6 +137,7 @@ export type BillingStatementVersionLine = {
     final_ratio?: number
     billing_line_items: string
     explanation_status: string
+    unit_prices?: BillingUnitPrice[] | null
   }
 }
 

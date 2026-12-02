@@ -39,6 +39,9 @@ func taskCreateHTTPDisposition(
 	if info.ChannelType != constant.ChannelTypeSeedanceLink {
 		return relaycommon.TaskCreateOutcomeUnknown
 	}
+	if info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		return jdCloudSeedanceCreateDisposition(status, body)
+	}
 	if isVerifiedMoxingDraftRejection(info, status, body) {
 		return relaycommon.TaskCreateTerminalRejection
 	}

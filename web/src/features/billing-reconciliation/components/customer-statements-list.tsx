@@ -1,21 +1,3 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
@@ -61,6 +43,25 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
 import { useDebounce } from '@/hooks/use-debounce'
 import { formatTimestampToDate } from '@/lib/format'
 
@@ -359,6 +360,7 @@ export function CustomerStatementsListView(props: CustomerStatementsListProps) {
                     </>
                   )}
                   <TableHead>{t('Data quality')}</TableHead>
+                  <TableHead>{t('Unit price')}</TableHead>
                   <TableHead className='text-right'>{t('Actions')}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -497,6 +499,9 @@ function CustomerStatementListRow(props: {
           }
           compact
         />
+      </TableCell>
+      <TableCell>
+        <BillingUnitPriceValues prices={item.unit_prices} summary />
       </TableCell>
       <TableCell className='text-right'>
         <Button variant='link' size='xs' onClick={props.onSelect}>

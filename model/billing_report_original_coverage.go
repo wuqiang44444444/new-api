@@ -20,17 +20,17 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 	var allowReplayCorrection bool
 	if preserveOriginal {
 		var prior, next billingReportGeneration
-		if err := db.WithContext(ctx).Select("original_replay_version").Where("id = ?", previous).Take(&prior).Error; err != nil {
+		if err := db.WithContext(ctx).Select("original_replay_version", "detail_projection_version").Where("id = ?", previous).Take(&prior).Error; err != nil {
 			return err
 		}
-		if err := db.WithContext(ctx).Select("original_replay_version").Where("id = ?", candidate).Take(&next).Error; err != nil {
+		if err := db.WithContext(ctx).Select("original_replay_version", "detail_projection_version").Where("id = ?", candidate).Take(&next).Error; err != nil {
 			return err
 		}
-		allowReplayCorrection = prior.OriginalReplayVersion < next.OriginalReplayVersion
+		allowReplayCorrection = prior.OriginalReplayVersion < next.OriginalReplayVersion && prior.DetailProjectionVersion == next.DetailProjectionVersion
 	}
 	columns := []string{"source_id", "customer_charge", "log_type", "user_id", "token_id", "channel_id", "created_at", "customer_model", "fund_group"}
 	if preserveOriginal {
-		columns = append(columns, "customer")
+		columns = append(columns, "request_id", "customer")
 	}
 	var cursor int64
 	size := dailyReportReadBatchSize(ctx, 500)
@@ -79,19 +79,28 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 			if current.CustomerCharge != old.CustomerCharge {
 				return errDailyReportCoverageDecreased
 			}
-			if !preserveOriginal || old.Customer == "" {
+			if !preserveOriginal {
+				continue
+			}
+			if old.RequestID != "" && current.RequestID != old.RequestID {
+				return errDailyReportCoverageDecreased
+			}
+			if old.Customer == "" || current.Customer == old.Customer {
 				continue
 			}
 			detail, err := old.customerDetail()
 			if err != nil {
 				return err
 			}
-			if detail.Export.RecordedOriginal != "" && current.Customer != old.Customer {
+			if detail.Export.HasStatementInputTokenUsage() || detail.Export.RecordedOriginal != "" {
 				current, err := current.customerDetail()
 				if err != nil {
 					return err
 				}
-				if current.Export.RecordedOriginal != detail.Export.RecordedOriginal {
+				if detail.Export.HasStatementInputTokenUsage() && !statementPreservesInputUsage(detail.Export, current.Export) {
+					return errDailyReportCoverageDecreased
+				}
+				if detail.Export.RecordedOriginal != "" && current.Export.RecordedOriginal != detail.Export.RecordedOriginal {
 					// A versioned replay may correct a previously derived
 					// amount with new proof, or record a quality reason when
 					// historical inputs are incomplete. Settlement evidence

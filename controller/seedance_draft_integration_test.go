@@ -51,6 +51,7 @@ func TestSeedanceDraftCreatesIndependentFinalOnPinnedProvider(t *testing.T) {
 		{dto.VideoUpstreamProtocolModelArkV3BytePlus, "seedance-reviewed-deployment", "/api/v3/contents/generations/tasks"},
 		{dto.VideoUpstreamProtocolNexhinaModelArkV3, "doubao-seedance-2-0-mini-260615", "/seedance/api/v3/contents/generations/tasks"},
 		{dto.VideoUpstreamProtocolArkMediaV1, "ep-reviewed", "/v1/ark/media/generations"},
+		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-hz", "/v1/task/contents/generations/tasks"},
 	} {
 		t.Run(string(tc.protocol), func(t *testing.T) {
 			fx := seedanceDraftFixture(t, tc.protocol, tc.model)

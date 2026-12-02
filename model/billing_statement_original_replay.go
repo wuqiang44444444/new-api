@@ -15,7 +15,7 @@ import (
 
 // CustomerOriginalReplayVersion identifies the rules used to construct a
 // customer billing projection from frozen evidence.
-const CustomerOriginalReplayVersion = 12
+const CustomerOriginalReplayVersion = 13
 
 // Native historical logs used the gateway's fixed quota denomination.
 const historicalCustomerQuotaPerUnit = 500_000

@@ -67,13 +67,18 @@ func BuildTaskBillingDeliveryLog(task *model.Task, event model.TaskBillingDelive
 		appendImageTaskViolationFeeLog(other, &copy, quota)
 		other.SetPublic("task_billing_event", "create") // Images log one completed request, without an initial consume row.
 		if data := task.PrivateData.ImageTask; data != nil {
-			if data.ImageCount > 0 {
-				other.SetPublic("completed_image_count", data.ImageCount)
+			if data.ImageCount > 0 || data.GenerationComplete && task.Status == model.TaskStatusSuccess {
+				count := data.ImageCount
+				if count == 0 {
+					count = len(data.ResultManifest)
+				}
+				other.SetPublic("completed_image_count", count)
 			}
 			if usage := data.Usage; usage != nil {
 				completion, prompt = usage.CompletionTokens, usage.PromptTokens
 				appendImageUsageForLog(other, usage)
 				appendImageStatementUsage(other, usage)
+				appendImageTokenEvidence(other, data.InputTokenUsage)
 			}
 		}
 		if task.Status == model.TaskStatusSuccess {
@@ -101,7 +106,7 @@ func BuildTaskBillingDeliveryLog(task *model.Task, event model.TaskBillingDelive
 			logType, quota = model.LogTypeRefund, -quota
 		}
 	}
-	appendTaskStatementOriginalQuota(other, task, event, logType)
+	appendTaskStatementBillingFacts(other, task, event, logType)
 	attachQuotaSaturationToOther(other, async.QuotaClamp)
 	metadata := other.JSONString()
 	if metadata == "" {

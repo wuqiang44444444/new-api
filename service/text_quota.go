@@ -547,17 +547,16 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		other = GenerateTextOtherInfo(ctx, relayInfo, summary.ModelRatio, summary.GroupRatio, summary.CompletionRatio, summary.CacheTokens, summary.CacheRatio, summary.ModelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
 	appendImageUsageForLog(other, originUsage)
-	if snap == nil && !relayInfo.PriceData.UsePrice && originUsage != nil && originUsage.ImageTokenUsage != nil {
-		other.SetPublic("image_token_usage", originUsage.ImageTokenUsage)
-	}
+	appendImageTokenUsageForLog(other, originUsage, snap == nil && !relayInfo.PriceData.UsePrice)
 	appendUsageBillingPathForLog(other, common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens), originUsage)
+	appendUpstreamUsageCall(ctx, other)
 	if adminRejectReason != "" {
 		other.SetAdmin("reject_reason", adminRejectReason)
 	}
 	if summary.ImageTokens != 0 {
 		other.SetPublic("image", true)
 		other.SetPublic("image_ratio", summary.ImageRatio)
-		other.SetPublic("image_output", summary.ImageTokens)
+		other.SetAdmin("image_billing_input_tokens", summary.ImageTokens)
 	}
 	appendToolSurchargeLogInfo(other, summary.ToolSurchargeItems)
 	if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {

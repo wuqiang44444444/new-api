@@ -74,7 +74,7 @@ func (quote ChannelTestPricing) AppendLogInfo(ctx *gin.Context, info *relaycommo
 	if quote.summary.ImageTokens > 0 {
 		other.SetPublic("image", true)
 		other.SetPublic("image_ratio", quote.summary.ImageRatio)
-		other.SetPublic("image_output", quote.summary.ImageTokens)
+		other.SetAdmin("image_billing_input_tokens", quote.summary.ImageTokens)
 	}
 	attachQuotaSaturation(ctx, info, other)
 }

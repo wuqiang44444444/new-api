@@ -45,27 +45,29 @@ type customerExportScopeColumns struct {
 	CustomerId     int
 	CustomerName   string
 	ReportCoverage *model.BillingExportCoverage
+	fieldVersion   int
 }
 
 // customerExportCsvWriter writes rows sequentially to bounded temp shards.
 type customerExportCsvWriter struct {
-	header            []string
-	statementLanguage *string
-	dir               string
-	prefix            string
-	maxShardBytes     int64
-	statementPart     bool
-	files             []model.CustomerExportArtifactFile
-	writer            *csv.Writer
-	buffered          *bufio.Writer
-	file              *os.File
-	path              string
-	bytesInShard      int64
-	shardIndex        int
-	shardLines        int64
-	totalLines        int64
-	totalBytes        int64
-	paths             []string
+	header                []string
+	statementLanguage     *string
+	statementFieldVersion int
+	dir                   string
+	prefix                string
+	maxShardBytes         int64
+	statementPart         bool
+	files                 []model.CustomerExportArtifactFile
+	writer                *csv.Writer
+	buffered              *bufio.Writer
+	file                  *os.File
+	path                  string
+	bytesInShard          int64
+	shardIndex            int
+	shardLines            int64
+	totalLines            int64
+	totalBytes            int64
+	paths                 []string
 }
 
 func newCustomerExportCsvWriter(dir string, prefix string, maxShardBytes int64) (*customerExportCsvWriter, error) {
@@ -163,10 +165,11 @@ func (w *customerExportCsvWriter) closeShard() error {
 
 func (w *customerExportCsvWriter) AppendRow(row model.CustomerExportRow, scope customerExportScopeColumns) error {
 	if w.statementLanguage != nil {
+		scope.fieldVersion = w.statementFieldVersion
 		return w.AppendRecord(customerStatementDetailRecord(*w.statementLanguage, row, scope, false))
 	}
 	if w.header == nil {
-		w.header = csvLabels("zh", scope.Currency, adminUsageRecordColumns)
+		w.header = csvLabels("zh", scope.Currency, adminUsageRecordExportColumns(scope.fieldVersion))
 	}
 	return w.AppendRecord(customerStatementDetailRecord("zh", row, scope, true))
 }

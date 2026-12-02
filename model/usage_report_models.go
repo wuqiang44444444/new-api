@@ -70,22 +70,22 @@ func GetPublishedUsageModelTotals(ctx context.Context, period UsageAnalyticsPeri
 
 func getPublishedUsageModelTotals(ctx context.Context, period UsageAnalyticsPeriod, splitBillingMode bool) ([]PublishedUsageModelTotal, error) {
 	requested, _ := ctx.Value(usageReportReferencesKey{}).([]UsageReportDayReference)
-	refs, err := FreezeUsageReportReferences(ctx, period, requested)
+	heads, meta, err := selectUsageReportDays(ctx, period, requested)
 	if err != nil {
 		return nil, err
 	}
+	if len(heads) == 0 {
+		return nil, errors.New("usage report has not been published")
+	}
 	totals := make(map[usageReportModelKey]*usageMetricsAcc)
-	for _, ref := range refs {
-		if index := usageDayIndex(period, ref.Start); index < 0 || period.Days[index].Future {
-			continue
-		}
-		if err := mergePublishedUsageDayModels(ctx, ref.Generation, totals); err != nil {
+	for _, head := range heads {
+		if err := mergePublishedUsageDayModels(ctx, head, totals); err != nil {
 			return nil, err
 		}
 	}
 	// A retired generation can be pruned between the initial lookup and the
 	// legacy reads. Recheck availability before returning a possibly partial fold.
-	if _, err := FreezeUsageReportReferences(ctx, period, refs); err != nil {
+	if _, err := FreezeUsageReportReferences(ctx, period, meta.References); err != nil {
 		return nil, err
 	}
 	if !splitBillingMode {
@@ -112,7 +112,8 @@ func getPublishedUsageModelTotals(ctx context.Context, period UsageAnalyticsPeri
 	return models, nil
 }
 
-func mergePublishedUsageDayModels(ctx context.Context, generation string, totals map[usageReportModelKey]*usageMetricsAcc) error {
+func mergePublishedUsageDayModels(ctx context.Context, head usageReportDay, totals map[usageReportModelKey]*usageMetricsAcc) error {
+	generation := head.Generation
 	db := DB.WithContext(ctx)
 	var projection usageReportDayRow
 	err := db.Where("generation = ? AND user_id = ?", generation, usageReportModelScope).Take(&projection).Error
@@ -126,7 +127,7 @@ func mergePublishedUsageDayModels(ctx context.Context, generation string, totals
 			return err
 		}
 		for _, model := range models {
-			mergeUsageReportModel(totals, usageReportModelKey{model.Model, model.BillingMode}, model.Metrics.accumulator())
+			mergeUsageReportModel(totals, usageReportModelKey{model.Model, model.BillingMode}, model.Metrics.publishedAccumulator(head))
 		}
 		return nil
 	}
@@ -150,7 +151,7 @@ func mergePublishedUsageDayModels(ctx context.Context, generation string, totals
 				return err
 			}
 			for _, leaf := range data.Customers {
-				mergeUsageReportModel(totals, usageReportModelKey{leaf.Model, leaf.BillingMode}, leaf.Metrics.accumulator())
+				mergeUsageReportModel(totals, usageReportModelKey{leaf.Model, leaf.BillingMode}, leaf.Metrics.publishedAccumulator(head))
 			}
 			lastUserID = row.UserID
 		}

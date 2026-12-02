@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { ArrowLeft01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -33,6 +33,7 @@ import type { BillingReportManifest, UpstreamUrlChannelRow } from '../types'
 import { useUpstreamPage } from '../upstream-page-query'
 import { BillingPagination } from './billing-pagination'
 import { BillingReportStatus } from './billing-report-status'
+import { UpstreamCancellationDialog } from './upstream-cancellation-dialog'
 import { UpstreamDataStatus } from './upstream-data-status'
 import {
   UpstreamDetailPanel,
@@ -60,6 +61,11 @@ export function UpstreamReconciliationView(props: Props) {
 function UpstreamChannelContent(props: Props) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const refreshReport = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ['billing-upstream-reconciliation'],
+    })
+  }, [queryClient])
   const [searchDraft, setSearchDraft] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -82,6 +88,7 @@ function UpstreamChannelContent(props: Props) {
     page_size: pageSize,
   })
   const report = query.data?.billing_report
+  const channelReport = report ?? selectedRow?.report
   const exportPeriod = {
     job_type: 'upstream_details' as const,
     start_timestamp: props.period.start_timestamp,
@@ -121,12 +128,23 @@ function UpstreamChannelContent(props: Props) {
               <span className='text-muted-foreground text-sm'>
                 {props.month}
               </span>
-              <BillingReportStatus report={selectedRow.report} />
+              <BillingReportStatus report={channelReport} />
+              <UpstreamCancellationDialog
+                scope={{
+                  ...props.period,
+                  channel_id: selectedRow.row.channel_id,
+                  url_key: channelReport?.version
+                    ? selectedRow.row.url_key
+                    : undefined,
+                  report_version: channelReport?.version,
+                }}
+                onReportRefresh={refreshReport}
+              />
               <UpstreamExportAction
                 className='ms-auto'
                 payload={{
                   ...exportPeriod,
-                  report_version: selectedRow.report?.version,
+                  report_version: channelReport?.version,
                   url_key: selectedRow.row.url_key,
                   channel_id: selectedRow.row.channel_id,
                 }}
@@ -136,21 +154,20 @@ function UpstreamChannelContent(props: Props) {
                   t('All models'),
                 ]}
                 available={
-                  !!selectedRow.report?.version &&
-                  !!selectedRow.report.published_days
+                  !!channelReport?.version && !!channelReport.published_days
                 }
               />
             </div>
           }
           urlKey={selectedRow.row.url_key}
           channelId={selectedRow.row.channel_id}
-          reportVersion={selectedRow.report?.version}
+          reportVersion={channelReport?.version}
           period={props.period}
           onViewDetails={(selection) =>
             setSelection({
               ...selection,
-              reportVersion: selectedRow.report?.version,
-              urlKey: selectedRow.report ? selectedRow.row.url_key : undefined,
+              reportVersion: channelReport?.version,
+              urlKey: channelReport ? selectedRow.row.url_key : undefined,
             })
           }
         />

@@ -53,8 +53,10 @@ func TestUpstreamExportFrozenScopeAndCurrentAuthorization(t *testing.T) {
 	}
 	more[0].Other = `{"contract_applicable":false,"group_ratio":1,"upstream_model_name":"same","statement_snapshot":{"billing_mode":"per_second"},"usage_units":{"duration":"second"}}`
 	more[1].Other = `{"contract_applicable":false,"group_ratio":1,"model_ratio":1,"upstream_model_name":"same","request_path":"/v1/images/edits","cache_tokens":0,"cache_read_tokens_reported":false}`
-	more[2].Other = `{"contract_applicable":false,"group_ratio":1,"model_ratio":1,"completion_ratio":1,"upstream_model_name":"same","request_path":"/v1/images/edits","cache_tokens":0,"cache_write_tokens":0,"cache_write_tokens_reported":true,"cache_read_tokens_reported":true,"test_pricing":{"version":1,"mode":"ratio","status":"settled","original_quota":1}}`
+	more[2].Other = `{"contract_applicable":false,"group_ratio":1,"model_ratio":1,"completion_ratio":1,"cache_ratio":0.5,"upstream_model_name":"same","request_path":"/v1/images/edits","cache_tokens":0,"cache_write_tokens":0,"cache_write_tokens_reported":true,"cache_read_tokens_reported":true,"test_pricing":{"version":1,"mode":"ratio","status":"settled","original_quota":1,"quota_per_unit":500000}}`
 	more[2].TokenName, more[2].Content = "模型测试", "模型测试"
+	more[3].Quota = 1
+	more[3].Other = `{"contract_applicable":false,"group_ratio":1,"model_price":0.000002,"upstream_model_name":"same","statement_snapshot":{"billing_mode":"per_call"},"admin_info":{"statement_original_quota":1}}`
 	require.NoError(t, model.DB.Create(&more).Error)
 	publishBillingExportTestDay(t, start)
 	job, err := SubmitUpstreamExportJob(context.Background(), actor.Id, request, []int{9601}, urlKey)
@@ -79,8 +81,8 @@ func TestUpstreamExportFrozenScopeAndCurrentAuthorization(t *testing.T) {
 	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(store.uploaded[artifact.Files[0].ObjectKey]), customerExportCsvBOM))).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, records, 503)
-	first := reconciliationTestCells(t, upstreamDetailColumns, records[1])
-	second := reconciliationTestCells(t, upstreamDetailColumns, records[2])
+	first := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), records[1])
+	second := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), records[2])
 	filters, err := completed.DecodeFilters()
 	require.NoError(t, err)
 	require.NotNil(t, filters.Upstream.ProviderModelFallback)
@@ -98,21 +100,25 @@ func TestUpstreamExportFrozenScopeAndCurrentAuthorization(t *testing.T) {
 	assert.Empty(t, second["seconds"], "customer refunds do not cancel provider seconds")
 	assert.Equal(t, exportCurrencyAmount("123457", scope), first["reference_amount"])
 	assert.Equal(t, exportCurrencyAmount("-24691", scope), second["reference_amount"])
-	unknown := reconciliationTestCells(t, upstreamDetailColumns, records[3])
+	unknown := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), records[3])
 	assert.Empty(t, unknown["seconds"])
 	assert.Equal(t, "已核算", unknown["status"])
 	assert.Contains(t, unknown["notes"], "未保存当时的计费秒数")
 	for _, i := range []int{4, 5} {
-		row := reconciliationTestCells(t, upstreamDetailColumns, records[i])
+		row := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), records[i])
 		assert.Equal(t, "0", row["cache_read"])
 		assert.Equal(t, "已核算", row["status"])
 	}
-	pricedTest := reconciliationTestCells(t, upstreamDetailColumns, records[5])
+	pricedTest := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), records[5])
 	assert.Equal(t, exportCurrencyAmount("1", scope), pricedTest["original_amount"])
 	assert.Contains(t, pricedTest["notes"], "渠道测试计价 priced")
+	assert.Contains(t, pricedTest["unit_price"], "缓存读取: 1 USD / 1000000 Token")
+	assert.Equal(t, "单价", records[0][len(records[0])-1])
+	assert.Contains(t, records[6][len(records[0])-1], "0.000002 USD / 1 次")
+	assert.Empty(t, second["unit_price"])
 	referenceSum := decimal.Zero
 	for _, record := range records[1:] {
-		cell := reconciliationTestCells(t, upstreamDetailColumns, record)["reference_amount"]
+		cell := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), record)["reference_amount"]
 		if cell == "" {
 			continue
 		}
@@ -211,7 +217,7 @@ func TestUpstreamEvidenceExportFreezesGlobalCategoryAndResubmission(t *testing.T
 	records, err := csv.NewReader(strings.NewReader(string(store.uploaded[artifact.Files[0].ObjectKey]))).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, records, 2)
-	row := reconciliationTestCells(t, upstreamDetailColumns, records[1])
+	row := reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), records[1])
 	assert.Equal(t, "priced-test", row["request"])
 	assert.Equal(t, "9612", row["channel_id"], "deleted channels remain included")
 	assert.Empty(t, row["channel"], "new channel metadata must not change a frozen global export")
@@ -245,8 +251,8 @@ func TestUpstreamEvidenceExportFreezesGlobalCategoryAndResubmission(t *testing.T
 	allRecords, err := csv.NewReader(strings.NewReader(string(store.uploaded[allArtifact.Files[0].ObjectKey]))).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, allRecords, 3)
-	assert.Equal(t, "priced-test", reconciliationTestCells(t, upstreamDetailColumns, allRecords[1])["request"])
-	assert.Equal(t, "ordinary", reconciliationTestCells(t, upstreamDetailColumns, allRecords[2])["request"])
+	assert.Equal(t, "priced-test", reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), allRecords[1])["request"])
+	assert.Equal(t, "ordinary", reconciliationTestCells(t, upstreamCancellationExportColumns(upstreamDetailColumns, upstreamCancellationExportFieldVersion, false), allRecords[2])["request"])
 	request.UpstreamEvidenceFilter = "typo"
 	_, err = SubmitUpstreamExportJob(context.Background(), actor.Id, request, nil, "")
 	require.ErrorIs(t, err, ErrCustomerExportInvalidRequest)

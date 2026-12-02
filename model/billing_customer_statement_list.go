@@ -13,6 +13,7 @@ import (
 )
 
 type BillingCustomerStatementListItem struct {
+	UnitPrices     []BillingUnitPrice                `json:"unit_prices,omitempty"`
 	MoneyUSD       *BillingStatementListMoney        `json:"money_usd,omitempty"`
 	UserId         int                               `json:"user_id"`
 	Username       string                            `json:"username"`
@@ -257,6 +258,7 @@ func GetBillingCustomerStatementList(ctx context.Context,
 		if accumulator.item.BillingVersion == nil {
 			finalizeBillingReconciliationUsage(&accumulator.item.Usage)
 			finalizeBillingReconciliationPrice(&accumulator.price)
+			accumulator.item.UnitPrices = accumulator.price.model.UnitPrices
 			accumulator.item.OriginalQuota = accumulator.price.model.OriginalQuota
 			accumulator.item.originalQuota = accumulator.price.model.originalQuota
 			if BillingReportFromContext(ctx) == nil && accumulator.item.Usage.GrossQuota == 0 && accumulator.item.Usage.RefundQuota == 0 && accumulator.item.OriginalQuota == nil {

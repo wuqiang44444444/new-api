@@ -74,10 +74,12 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
+import { BillingUnitPriceValues } from '../billing-unit-price-values'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
 import { RequestPluginLogMarker } from '../request-plugin-record'
+import { StatementInputTokenSplit } from '../statement-input-token-split'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
 
@@ -353,7 +355,8 @@ function buildTypeDetailSegments(
 export function useCommonLogsColumns(
   isAdmin: boolean,
   isRoot: boolean,
-  showBillingSource = false
+  showBillingSource = false,
+  statementBilling = false
 ): ColumnDef<UsageLog>[] {
   const { t } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
@@ -678,6 +681,17 @@ export function useCommonLogsColumns(
       },
       size: 160,
     })
+    if (statementBilling) {
+      columns.push({
+        id: 'billing_unit_price',
+        header: t('Unit price'),
+        cell: ({ row }) => (
+          <BillingUnitPriceValues
+            prices={parseLogOther(row.original.other)?.billing_unit_prices}
+          />
+        ),
+      })
+    }
     columns.push(
       {
         accessorKey: 'model_name',
@@ -739,9 +753,18 @@ export function useCommonLogsColumns(
 
           const other = parseLogOther(log.other)
 
-          const promptTokens = log.prompt_tokens || 0
+          const facts = other?.billing_facts
+          const statement =
+            facts?.input_token_usage !== undefined ? facts : undefined
+          const promptTokens =
+            statement?.input_tokens ?? (log.prompt_tokens || 0)
           const completionTokens = log.completion_tokens || 0
-          if (promptTokens === 0 && completionTokens === 0) {
+          if (
+            promptTokens === 0 &&
+            completionTokens === 0 &&
+            !statement?.input_tokens_unavailable &&
+            !statement?.input_token_usage
+          ) {
             return <span className='text-muted-foreground text-xs'>-</span>
           }
 
@@ -756,9 +779,12 @@ export function useCommonLogsColumns(
           return (
             <div className='flex flex-col gap-0.5'>
               <span className='font-mono text-xs font-medium tabular-nums'>
-                {promptTokens.toLocaleString()} /{' '}
-                {completionTokens.toLocaleString()}
+                {statement?.input_tokens_unavailable
+                  ? t('Not recorded')
+                  : promptTokens.toLocaleString()}{' '}
+                / {completionTokens.toLocaleString()}
               </span>
+              <StatementInputTokenSplit facts={statement} />
               {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
                 <div className='flex items-center gap-1 text-[11px]'>
                   {cacheReadTokens > 0 && (
@@ -909,5 +935,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency])
+  }, [t, isAdmin, isRoot, showBillingSource, statementBilling, currency])
 }

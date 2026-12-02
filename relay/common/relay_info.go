@@ -203,6 +203,7 @@ type RelayInfo struct {
 	BillingRequestInput   *billingexpr.RequestInput
 	BillingImageCount     *int
 	CompletedImageCount   int64
+	ReportedImageCount    *int64
 	// ImageRequestCount is the effective quantity sent on the current attempt;
 	// ImageQuotaBeforeGroup is the frozen legacy estimate before request ratios.
 	ImageRequestCount     int

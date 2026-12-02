@@ -67,9 +67,10 @@ type ProviderURLGroupSummary struct {
 // coefficient 1. Usage totals server-side over the same leaves shown below;
 // the frontend never recomputes amounts.
 type ProviderURLChannelGroupSummary struct {
-	UpstreamName string `json:"upstream_name"`
-	Deleted      bool   `json:"deleted"`
-	ModelCount   int64  `json:"model_count"`
+	UnitPrices   []BillingUnitPrice `json:"unit_prices,omitempty"`
+	UpstreamName string             `json:"upstream_name"`
+	Deleted      bool               `json:"deleted"`
+	ModelCount   int64              `json:"model_count"`
 	// Known subtotals remain separate from complete amounts when evidence is missing.
 	KnownOriginalAmount  *int64 `json:"known_original_amount,omitempty"`
 	KnownReferenceAmount *int64 `json:"known_reference_amount,omitempty"`
@@ -106,6 +107,7 @@ type ProviderURLChannelGroupSummary struct {
 // after the channel's month coefficient. It never implies what the supplier
 // actually charged.
 type ProviderURLChannelModelSummary struct {
+	UnitPrices []BillingUnitPrice `json:"unit_prices,omitempty"`
 	// Known subtotals remain separate from complete amounts when evidence is missing.
 	KnownOriginalAmount   *int64                            `json:"known_original_amount,omitempty"`
 	KnownReferenceAmount  *int64                            `json:"known_reference_amount,omitempty"`
@@ -208,6 +210,7 @@ func assembleProviderBillingURLSummary(items map[providerBillingSummaryKey]*Prov
 		fallback bool
 	}
 	type channelBuild struct {
+		unitPrices      billingUnitPriceSet
 		group           ProviderURLChannelGroupSummary
 		models          map[modelKey]*ProviderURLChannelModelSummary
 		modelIdentities map[modelIdentity]struct{}
@@ -284,6 +287,7 @@ func assembleProviderBillingURLSummary(items map[providerBillingSummaryKey]*Prov
 		}
 
 		mk := modelKey{model: itemKey.model, mode: itemKey.mode, fallback: itemKey.fallback}
+		cb.unitPrices.merge(item.unitPrices, false)
 		leaf, ok := cb.models[mk]
 		if includeModels && !ok {
 			leaf = &ProviderURLChannelModelSummary{
@@ -291,6 +295,7 @@ func assembleProviderBillingURLSummary(items map[providerBillingSummaryKey]*Prov
 				ProviderModel:         item.ProviderModel,
 				ProviderModelFallback: item.ProviderModelFallback,
 				BillingMode:           item.BillingMode,
+				UnitPrices:            item.unitPrices.Prices,
 				CustomerModels:        item.CustomerModels,
 				Usage:                 item.Usage,
 				DataQuality:           item.DataQuality,
@@ -347,6 +352,7 @@ func assembleProviderBillingURLSummary(items map[providerBillingSummaryKey]*Prov
 		groupReferenceKnown := true
 		for _, channelId := range build.group.ChannelIds {
 			cb := build.channels[channelId]
+			cb.group.UnitPrices = cb.unitPrices.Prices
 			cb.group.ModelCount = int64(len(cb.modelIdentities))
 			for _, leaf := range cb.models {
 				finalizeBillingReconciliationQuality(&leaf.DataQuality)

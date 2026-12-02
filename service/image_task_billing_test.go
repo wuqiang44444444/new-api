@@ -61,7 +61,12 @@ func TestImageTaskSettlementPublishesTheChargedBranch(t *testing.T) {
 			require.Len(t, statement.Groups[0].Models, 1)
 			line := statement.Groups[0].Models[0]
 			assert.Equal(t, tc.mode, line.BillingMode)
-			assert.Equal(t, tc.images, line.Usage.BillableImages)
+			if tc.images == 0 {
+				assert.Nil(t, line.Usage.BillableImages)
+			} else {
+				require.NotNil(t, line.Usage.BillableImages)
+				assert.Equal(t, tc.images, *line.Usage.BillableImages)
+			}
 			assert.EqualValues(t, tc.quota, line.Usage.NetQuota)
 		})
 	}

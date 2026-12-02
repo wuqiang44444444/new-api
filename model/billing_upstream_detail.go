@@ -30,11 +30,13 @@ type UpstreamBillingDetailFilter struct {
 // and is only included for root viewers. Missing IDs stay empty and display
 // as "not recorded" instead of being guessed by time or amount.
 type UpstreamBillingDetailItem struct {
-	BillableDurations       map[string]decimal.Decimal `json:"billable_durations,omitempty"`
-	URLKey                  string                     `json:"-"`
-	CacheWrites             *BillingCacheWrites        `json:"cache_writes,omitempty"`
-	IsStream                *bool                      `json:"is_stream,omitempty"`
+	Cancellation            *UpstreamCancellationDetail `json:"cancellation,omitempty"`
+	BillableDurations       map[string]decimal.Decimal  `json:"billable_durations,omitempty"`
+	URLKey                  string                      `json:"-"`
+	CacheWrites             *BillingCacheWrites         `json:"cache_writes,omitempty"`
+	IsStream                *bool                       `json:"is_stream,omitempty"`
 	secondsRecovered        bool
+	nativeRatioPrices       bool
 	secondsLog              billingReconciliationLog
 	SecondsSource           string              `json:"seconds_source,omitempty"`
 	Seconds                 *decimal.Decimal    `json:"seconds"`
@@ -46,6 +48,7 @@ type UpstreamBillingDetailItem struct {
 	ProviderModel           string              `json:"provider_model"`
 	ProviderModelFallback   bool                `json:"provider_model_fallback,omitempty"`
 	FrozenReplay            *FrozenChargeReplay `json:"frozen_replay,omitempty"`
+	UnitPrices              []BillingUnitPrice  `json:"unit_prices,omitempty"`
 	BillableImageCount      *int64              `json:"billable_image_count,omitempty"`
 	BillableImageMissing    bool                `json:"billable_image_missing,omitempty"`
 	CompletedImageCount     *int64              `json:"completed_image_count,omitempty"`
@@ -135,6 +138,9 @@ func ScanUpstreamBillingDetails(ctx context.Context, filter UpstreamBillingDetai
 		if err := resolveUpstreamDetailRequestIDs(ctx, buffer); err != nil {
 			return err
 		}
+		if err := loadUpstreamUsageReceipts(ctx, buffer); err != nil {
+			return err
+		}
 		if err := flushRecoveredDetailSeconds(ctx, buffer); err != nil {
 			return err
 		}
@@ -205,6 +211,7 @@ func projectUpstreamBillingDetail(log Log, fact billingReconciliationLog, parsed
 		}
 	}
 	upstreamBillingDetailRowFacts(&item, fact, parsed, includeRootFields)
+	item.Cancellation = projectUpstreamCancellation(log, item)
 	return item
 }
 
@@ -285,6 +292,8 @@ func upstreamBillingDetailRowFacts(item *UpstreamBillingDetailItem, fact billing
 		item.Event = "task_adjustment"
 	case fact.Type == LogTypeRefund:
 		item.Event = "refund"
+	case parsed.imageTaskFullyRefunded:
+		item.Event = "task_refunded_hold"
 	case taskId != "" && event == "create" && !adjustment:
 		item.Event = "task_create"
 	case taskId != "" && (event == "adjustment" || adjustment):
@@ -362,6 +371,8 @@ func upstreamBillingDetailRowFacts(item *UpstreamBillingDetailItem, fact billing
 		accumulateBillingEstimateReasonQuality(quality, item.EstimateReasons)
 	}
 	finalizeBillingReconciliationQuality(&item.DataQuality)
+	item.UnitPrices = frozenUpstreamUnitPrices(item, fact, parsed)
+	item.nativeRatioPrices = parsed.billingMode == BillingReconciliationModeToken && !parsed.hasExpression
 	item.PlatformTaskId = taskId
 	if includeRootFields {
 		item.UpstreamTaskId = billingBreakdownString(other["upstream_task_id"])

@@ -16,7 +16,8 @@ func TestSeedancePluginMetadataPreservesPublishedModelArkContract(t *testing.T) 
 	_, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())
 	require.NoError(t, err)
 	for _, video := range info.Configuration.Videos {
-		if video.Protocol == string(dto.VideoUpstreamProtocolViduModelArkV3) || video.Protocol == string(dto.VideoUpstreamProtocolNexhinaModelArkV3) {
+		if video.Protocol == string(dto.VideoUpstreamProtocolViduModelArkV3) || video.Protocol == string(dto.VideoUpstreamProtocolNexhinaModelArkV3) ||
+			video.Protocol == string(dto.VideoUpstreamProtocolJDCloudModelArkV3) {
 			// These protocols have no legacy projection; their contracts are tested separately.
 			continue
 		}
@@ -54,6 +55,31 @@ func TestSeedancePluginMetadataPreservesPublishedModelArkContract(t *testing.T) 
 				}
 				assert.Equal(t, "customer-model", actual.Creation.Model)
 			})
+		}
+	}
+}
+
+func TestJDCloudPublishedContractSupportsAdministratorModelMapping(t *testing.T) {
+	_, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())
+	require.NoError(t, err)
+	var video *jsplugin.SeedanceVideoConfiguration
+	for i := range info.Configuration.Videos {
+		candidate := &info.Configuration.Videos[i]
+		if candidate.Protocol == string(dto.VideoUpstreamProtocolJDCloudModelArkV3) {
+			video = candidate
+			break
+		}
+	}
+	require.NotNil(t, video)
+	metadata, ok := video.MetadataForModel("provider-model-configured-by-admin")
+	require.True(t, ok)
+	api, ok := VideoAPIFromPlugin("customer-model", dto.VideoUpstreamProtocolJDCloudModelArkV3, metadata, false)
+	require.True(t, ok)
+	assert.Equal(t, "customer-model", api.Creation.Model)
+	assert.Equal(t, []string{"none"}, video.AssetProtocols)
+	for _, operation := range api.Operations {
+		if operation.Operation == "delete_video" {
+			assert.False(t, operation.Supported)
 		}
 	}
 }

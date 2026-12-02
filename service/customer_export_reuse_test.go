@@ -61,14 +61,14 @@ func TestCustomerStatementExportWorkerReuse(t *testing.T) {
 			require.Len(t, csvRows, 2)
 			if jobType == model.CustomerExportJobTypeStatementSummary {
 				assert.Equal(t, "statement-summary.csv", artifact.Files[0].FileName)
-				values := reconciliationTestCells(t, customerSummaryColumns, csvRows[1])
+				values := reconciliationTestCells(t, billingUnitPriceColumns(customerSummaryColumns, billingUnitPriceExportFieldVersion), csvRows[1])
 				assert.Equal(t, "test-model", values["model"])
 				assert.NotContains(t, values, "request_id")
 				assert.Empty(t, values["discount_amount"])
 				assert.Contains(t, values["notes"], "部分覆盖")
 			} else {
 				assert.Contains(t, artifact.Files[0].FileName, "-partial.csv")
-				values := reconciliationTestCells(t, customerStatementDetailColumns, csvRows[1])
+				values := reconciliationTestCells(t, customerStatementDetailColumnsWithUnitPrice, csvRows[1])
 				assert.Equal(t, "req-export", values["request_id"])
 				assert.Empty(t, values["final_ratio"])
 				assert.Empty(t, values["original_amount"])

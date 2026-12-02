@@ -59,7 +59,8 @@ it('groups token and non-token metrics and highlights failed calls in the overvi
         output_tokens: 13_563_734,
         cache_read_tokens: 160_774_720,
         cache_write_tokens: 5_748_696,
-        image_count: 188,
+        image_count: 190,
+        actual_image_count: 188,
         seconds: '6',
         seconds_missing_rows: 1,
         rows_missing_tokens: 1,
@@ -94,6 +95,10 @@ it('groups token and non-token metrics and highlights failed calls in the overvi
     .getByRole('heading', { name: 'Images generated' })
     .closest('[data-slot="card"]') as HTMLElement
   expect(within(nonTokenCard).getByText('188')).toBeVisible()
+  expect(
+    within(nonTokenCard).getByRole('heading', { name: 'Billable image count' })
+  ).toBeVisible()
+  expect(within(nonTokenCard).getByText('190')).toBeVisible()
   expect(
     within(nonTokenCard).getByRole('heading', { name: 'Billing seconds' })
   ).toBeVisible()

@@ -25,7 +25,7 @@ func resolveCustomerOriginalReplay(ctx context.Context, log billingReconciliatio
 // and the matching frozen Task, never a current model or contract setting.
 func recoverDeliveredCustomerOriginal(ctx context.Context, log billingReconciliationLog, parsed *parsedBillingReconciliationLog) error {
 	if parsed.unavailable || parsed.fundingAdjustmentFailed || parsed.replayedOriginalQuota != nil ||
-		parsed.taskID == "" || log.UserId <= 0 || log.TokenId <= 0 {
+		parsed.imageTaskFullyRefunded || parsed.taskID == "" || log.UserId <= 0 || log.TokenId <= 0 {
 		return nil
 	}
 	prefix, ok := strings.CutPrefix(log.RequestId, "task-billing:")
@@ -86,7 +86,19 @@ func recoverDeliveredCustomerOriginal(ctx context.Context, log billingReconcilia
 		(task.PrivateData.AsyncBilling != nil && task.PrivateData.AsyncBilling.QuotaClamp != nil) {
 		return nil
 	}
-	if original := TaskStatementOriginalQuota(&task, delivery, log.Type); parsed.recordedOriginalQuota == nil && original != nil && *original >= 0 {
+	if mode, precharge := ImageStatementRefundFacts(&task, delivery, log.Type); mode != "" {
+		if parsed.imageRefundEvidenceConflict || strings.TrimSpace(task.Group) != strings.TrimSpace(log.GroupName) ||
+			(parsed.recordedOriginalQuota != nil && *parsed.recordedOriginalQuota != 0) {
+			parsed.rejectImageStatementFullRefund()
+		} else {
+			if parsed.recordedOriginalQuota == nil {
+				parsed.replayedOriginalQuota = new(int64)
+				parsed.originalReplayReason = ""
+			}
+			parsed.applyImageStatementFullRefund(mode, precharge)
+			parsed.imageRefundTaskFinishTime = &task.FinishTime
+		}
+	} else if original := TaskStatementOriginalQuota(&task, delivery, log.Type); parsed.recordedOriginalQuota == nil && original != nil && *original >= 0 {
 		value := int64(*original)
 		parsed.replayedOriginalQuota = &value
 		parsed.originalReplayReason = ""

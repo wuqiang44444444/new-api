@@ -29,7 +29,9 @@ func TestPublishedCustomerUsageSplitsSameModelBySettledMeter(t *testing.T) {
 		if unit == "token" {
 			fields["usage_semantic"] = "openai"
 			fields["cache_tokens"] = 10
-			fields["image_output"] = 25
+			fields["image_output"] = 35 // Older writer stored input under this name.
+			fields["image_token_usage"] = map[string]any{"image_output": 25}
+			fields["completed_image_count"] = 1
 		}
 		other, err := common.Marshal(fields)
 		require.NoError(t, err)
@@ -86,6 +88,8 @@ func TestPublishedCustomerUsageSplitsSameModelBySettledMeter(t *testing.T) {
 	assert.EqualValues(t, 2100, view.Total.NetQuota)
 	assert.EqualValues(t, 100, view.Total.InputTokens+view.Total.OutputTokens)
 	assert.EqualValues(t, 3, view.Total.ImageCount)
+	require.NotNil(t, view.Total.ActualImageCount)
+	assert.EqualValues(t, 1, *view.Total.ActualImageCount)
 	assert.EqualValues(t, 1, view.Total.ImageCountMissingRows)
 	require.Len(t, view.Keys, 1)
 	require.Len(t, view.Keys[0].Models, 1)

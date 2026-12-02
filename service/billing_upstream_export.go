@@ -84,7 +84,8 @@ func executeUpstreamExport(ctx context.Context, job *model.CustomerExportJob, fi
 	}
 	defer writer.Cleanup()
 	language := filters.Language
-	writer.header = csvLabels(language, filters.Currency, upstreamDetailColumns)
+	columns := upstreamCancellationExportColumns(upstreamDetailColumns, filters.FieldVersion, false)
+	writer.header = csvLabels(language, filters.Currency, columns)
 	coverage := csvReportCoverage(language, filters.BillingReportCoverage)
 	if coverage != "" {
 		writer.prefix += "-partial"
@@ -153,7 +154,13 @@ func executeUpstreamExport(ctx context.Context, job *model.CustomerExportJob, fi
 		}
 		values["notes"] = csvNotes(cacheNote, providerNote, replayNote, testNote, csvDurationNote(language, row.BillableDurations),
 			customerExportEstimateReasons(language, row.EstimateReasons), upstreamExportQualityReasons(row.DataQuality, language, true))
-		if err := writer.AppendRecord(csvProjection(upstreamDetailColumns, values)); err != nil {
+		if filters.FieldVersion == upstreamCancellationExportFieldVersion {
+			setUpstreamCancellationDetailCSV(values, language, row.Cancellation)
+		}
+		if filters.FieldVersion == billingUnitPriceExportFieldVersion || filters.FieldVersion == upstreamCancellationExportFieldVersion {
+			values["unit_price"] = csvBillingUnitPrices(language, row.UnitPrices)
+		}
+		if err := writer.AppendRecord(csvProjection(columns, values)); err != nil {
 			return err
 		}
 		progress.Matched++

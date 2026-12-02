@@ -15,6 +15,7 @@ import (
 func (*TaskAdaptor) TaskLifecycleCapabilities(task *model.Task) channel.TaskLifecycleCapabilities {
 	supportsDelete := task != nil &&
 		task.PrivateData.VideoUpstreamProtocol != dto.VideoUpstreamProtocolNexhinaModelArkV3 &&
+		task.PrivateData.VideoUpstreamProtocol != dto.VideoUpstreamProtocolJDCloudModelArkV3 &&
 		(task.PrivateData.VideoUpstreamProfile == "" || task.PrivateData.VideoUpstreamProfile == dto.VideoUpstreamProfileOfficial)
 	return channel.TaskLifecycleCapabilities{
 		SupportsContent:        true,

@@ -38,7 +38,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { BillingFundGroupTable } from '@/features/usage-logs/components/billing-fund-groups'
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
 import { LogDiscountCell } from '@/features/usage-logs/components/log-discount-cell'
+import { StatementInputTokenSplit } from '@/features/usage-logs/components/statement-input-token-split'
 import type { LogOtherData } from '@/features/usage-logs/types'
 
 import {
@@ -170,6 +172,7 @@ export function VersionLinesDrawer(props: VersionLinesDrawerProps) {
                     <TableHead>{t('API Key')}</TableHead>
                     <TableHead>{t('Model')}</TableHead>
                     <TableHead>{t('Discount')}</TableHead>
+                    <TableHead>{t('Unit price')}</TableHead>
                     <TableHead className='text-right'>{t('Input')}</TableHead>
                     <TableHead className='text-right'>{t('Output')}</TableHead>
                     <TableHead className='text-right'>
@@ -213,10 +216,16 @@ export function VersionLinesDrawer(props: VersionLinesDrawerProps) {
                           }}
                         />
                       </TableCell>
+                      <TableCell>
+                        <BillingUnitPriceValues
+                          prices={line.facts.unit_prices}
+                        />
+                      </TableCell>
                       <TableCell className='text-right tabular-nums'>
                         {line.facts.input_tokens_unavailable
-                          ? t('Unknown')
+                          ? t('Not recorded')
                           : line.input_tokens}
+                        <StatementInputTokenSplit facts={line.facts} />
                       </TableCell>
                       <TableCell className='text-right tabular-nums'>
                         {line.output_tokens}
@@ -232,7 +241,7 @@ export function VersionLinesDrawer(props: VersionLinesDrawerProps) {
                   ))}
                   {linesQuery.isSuccess && total === 0 && (
                     <TableRow>
-                      <TableCell colSpan={8} className='text-center'>
+                      <TableCell colSpan={9} className='text-center'>
                         {t('No settled usage in this billing period.')}
                       </TableCell>
                     </TableRow>

@@ -22,7 +22,7 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	stage := dailyReportStage{
 		Start: scope.Start, Kind: scope.Kind, Generation: common.GetUUID(),
-		OriginalReplayVersion: CustomerOriginalReplayVersion, UsageMeterVersion: usageReportMeterVersion,
+		OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion, UsageMeterVersion: usageReportMeterVersion,
 		Incomplete: true, HistoricalSource: dailyReportSourceMissing,
 	}
 	var billing billingReportGeneration
@@ -42,7 +42,8 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 	} else {
 		if err := db.Table("billing_report_generations AS g").Select("g.*").
 			Joins("JOIN billing_report_heads AS h ON h.generation = g.id").
-			Where("h.start = ? AND (COALESCE(g.original_replay_version, 0) < ? OR (g.original_replay_version = ? AND g.historical_source <> ''))", scope.Start, CustomerOriginalReplayVersion, CustomerOriginalReplayVersion).
+			Where("h.start = ? AND ("+staleBillingReportGeneration+" OR (g.original_replay_version = ? AND g.detail_projection_version = ? AND g.historical_source <> ''))",
+				scope.Start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion).
 			Limit(1).Find(&billing).Error; err != nil {
 			return false, err
 		}
@@ -74,7 +75,7 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 		// An incomplete restoration is weaker than an existing frozen report.
 		// Count within its original boundary so new logs cannot mask missing rows.
 		priorRows, priorUpper := max(billing.Rows, usage.SourceRows), max(billing.UpperLogID, usage.UpperLogID)
-		if billing.OriginalReplayVersion == CustomerOriginalReplayVersion || usage.MeterVersion == usageReportMeterVersion {
+		if (billing.OriginalReplayVersion == CustomerOriginalReplayVersion && billing.DetailProjectionVersion == CustomerBillingDetailProjectionVersion) || usage.MeterVersion == usageReportMeterVersion {
 			return false, nil
 		}
 		if billing.HistoricalSource == dailyReportSourceDetails && priorRows == 0 {
@@ -111,6 +112,20 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 		billing.HistoricalSource == "" && usage.HistoricalSource == "") {
 		return false, err
 	}
+	if scope.Kind == DailyReportUsage && first == 0 && usage.SourceRows == 0 && usage.UpperLogID > 0 &&
+		usage.HistoricalSource != dailyReportSourceMissing {
+		crossDay, err := hasRetainedCrossDayImageDelivery(ctx, db, scope.Start)
+		if err != nil {
+			return false, err
+		}
+		if crossDay {
+			day := time.Unix(scope.Start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
+			err := buildUsageReportDay(ctx, day, taskID, runnerID, nil, &usage)
+			if !errors.Is(err, errRetainedUsageEvidenceInsufficient) {
+				return err == nil, err
+			}
+		}
+	}
 	// This is the current verification time. Frozen coverage and metering
 	// provenance remain on the report independently of the build time.
 	stage.AsOf = common.GetTimestamp()
@@ -128,12 +143,14 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 	}
 	resume := checkpoint.copyingHistory() && dailyReportStageVersionCurrent(checkpoint) &&
 		checkpoint.Previous == stage.Previous && checkpoint.HistoricalMeterVersion == stage.HistoricalMeterVersion &&
+		(stage.Kind != DailyReportBilling || checkpoint.SourceRows == stage.SourceRows && checkpoint.SourceRevision == stage.SourceRevision) &&
 		stage.AsOf-checkpoint.AsOf < 8*billingReportDaySeconds
 	var initialize any
 	if resume {
 		stage.Generation, stage.CopyingStartedAt = checkpoint.Generation, checkpoint.CopyingStartedAt
 		stage.HistoricalSource, stage.HistoricalCopiesDone = checkpoint.HistoricalSource, checkpoint.HistoricalCopiesDone
 		stage.IssueRows, stage.IssueRowsGeneration = checkpoint.IssueRows, checkpoint.IssueRowsGeneration
+		stage.HistoricalInputAfter = checkpoint.HistoricalInputAfter
 	} else {
 		stage.CopyingStartedAt = time.Now().UnixNano()
 		if scope.Kind == DailyReportUsage {
@@ -147,7 +164,7 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 			initialize = &usageReportDayRow{Generation: stage.Generation, UserID: -1, CreatedAt: stage.AsOf}
 		} else {
 			initialize = &billingReportGeneration{ID: stage.Generation, Start: stage.Start,
-				OriginalReplayVersion: CustomerOriginalReplayVersion, AsOf: stage.AsOf, UpperLogID: upper,
+				OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion, AsOf: stage.AsOf, UpperLogID: upper,
 				CreatedAt: stage.AsOf, Incomplete: true, HistoricalSource: stage.HistoricalSource}
 		}
 	}
@@ -165,6 +182,9 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 		}
 	}
 	if scope.Kind == DailyReportBilling && stage.HistoricalSource == dailyReportSourceDetails {
+		if err := refreshHistoricalBillingInput(ctx, db, &stage, taskID, runnerID); err != nil {
+			return false, err
+		}
 		if err := rebuildMissingHistoricalBillingCustomers(ctx, db, stage.Generation); err != nil {
 			return false, err
 		}

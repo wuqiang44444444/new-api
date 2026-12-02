@@ -54,7 +54,19 @@ it('shows a frozen net amount before loading the individual money events', async
             created_at: 1788192001,
             customer_model: 'Video model',
             token_id: 1,
-            facts: {},
+            facts:
+              type === 2
+                ? {
+                    unit_prices: [
+                      {
+                        label: 'Per-call',
+                        unit: 'request',
+                        unit_price_usd: 0.0125,
+                        unit_price_quantity: 1,
+                      },
+                    ],
+                  }
+                : {},
           })),
         },
   }))
@@ -74,10 +86,12 @@ it('shows a frozen net amount before loading the individual money events', async
 
   expect(await screen.findByText(/\$70/)).toBeInTheDocument()
   expect(screen.queryByText('Refund')).not.toBeInTheDocument()
+  expect(screen.getByRole('columnheader', { name: 'Unit price' })).toBeVisible()
   expect(calls.lines).toHaveBeenCalledTimes(1)
   screen.getByRole('button', { name: /View details/ }).focus()
   await userEvent.keyboard('{Enter}')
   expect(await screen.findByText('Refund')).toBeInTheDocument()
+  expect(screen.getByText('Per-call 0.0125 USD / 1 request')).toBeVisible()
   expect(calls.lines).toHaveBeenLastCalledWith(
     version.draft_public_id,
     expect.objectContaining({ fund_group: 'frozen-group' }),

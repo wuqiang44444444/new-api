@@ -40,6 +40,10 @@ func TestCustomerStatementDayRecoversInterruptedPartAndHonorsDiskBudget(t *testi
 	require.NoError(t, err)
 	filters, err := job.DecodeFilters()
 	require.NoError(t, err)
+	filters.FieldVersion = singleCustomerDayExportFieldVersion
+	oldFilters, err := common.Marshal(filters)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(job).Update("filters", string(oldFilters)).Error)
 	bound, _, err := model.ResolveBillingReport(t.Context(), start, start+86400-1, filters.BillingReportVersion)
 	require.NoError(t, err)
 	claim := func(executor string) *model.CustomerExportJob {
@@ -104,12 +108,19 @@ func TestCustomerStatementDayRecoversInterruptedPartAndHonorsDiskBudget(t *testi
 	require.NoError(t, err)
 	claimed = claim("disk-limited-part")
 	require.Equal(t, job.JobID, claimed.JobID)
-	limited, err := executeCustomerStatementExport(bound, claimed, filters, t.TempDir(), policy)
+	latestFilters, err := job.DecodeFilters()
+	require.NoError(t, err)
+	require.Equal(t, customerStatementDetailFieldVersion, latestFilters.FieldVersion)
+	limited, err := executeCustomerStatementExport(bound, claimed, latestFilters, t.TempDir(), policy)
 	require.NoError(t, err)
 	require.Len(t, limited.Files, 2)
 	assert.EqualValues(t, 4, limited.LineCount)
 	for _, file := range limited.Files {
 		assert.LessOrEqual(t, file.SizeBytes, budget)
+		r := csv.NewReader(bytes.NewReader(store.uploaded[file.ObjectKey]))
+		header, err := r.Read()
+		require.NoError(t, err)
+		assert.Subset(t, header, []string{"文本输入 Token", "图片输入 Token"})
 	}
 }
 
@@ -202,26 +213,43 @@ func TestCustomerStatementDayOffersOnlyAvailableAzureFilesAndCanForceNew(t *test
 	request.ConfirmExisting = true
 	offer, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
-	assert.Equal(t, old.JobID, offer.JobID)
-	assert.True(t, offer.ToView().ConfirmExisting)
+	require.NotEqual(t, old.JobID, offer.JobID)
+	assert.False(t, offer.ToView().ConfirmExisting)
+	assert.Zero(t, checked.Load())
+	latest, err := offer.DecodeFilters()
+	require.NoError(t, err)
+	assert.Equal(t, customerStatementDetailFieldVersion, latest.FieldVersion)
+
+	claimed, err = model.ClaimNextQueuedCustomerExportJob("azure-latest", common.GetTimestamp()+120, 1800)
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.Equal(t, offer.JobID, claimed.JobID)
+	for i := range artifact.Files {
+		artifact.Files[i].ObjectKey = strings.Replace(artifact.Files[i].ObjectKey, old.JobID, offer.JobID, 1)
+	}
+	require.NoError(t, model.FinishCustomerExportJob(offer.JobID, claimed.Executor, model.CustomerExportJobStatusSucceeded, "", "", artifact))
+	reused, err := SubmitCustomerExportJob(42, 42, request)
+	require.NoError(t, err)
+	assert.Equal(t, offer.JobID, reused.JobID)
+	assert.True(t, reused.ToView().ConfirmExisting)
 	assert.EqualValues(t, 2, checked.Load())
 
 	request.ConfirmExisting, request.ForceNew = false, true
 	fresh, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
-	assert.NotEqual(t, old.JobID, fresh.JobID)
+	assert.NotEqual(t, offer.JobID, fresh.JobID)
 	assert.False(t, fresh.ToView().ConfirmExisting)
 	assert.EqualValues(t, 2, checked.Load())
 	_, err = model.CancelCustomerExportJob(fresh.JobID, 42)
 	require.NoError(t, err)
 
 	secondMissing.Store(true)
-	available, err := CheckExistingAzureStatementExport(t.Context(), offer)
+	available, err := CheckExistingAzureStatementExport(t.Context(), reused)
 	require.NoError(t, err)
 	assert.False(t, available)
-	request.ConfirmExisting, request.ForceNew = true, false
+	request.ConfirmExisting, request.ForceNew = false, false
 	replacement, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
-	assert.NotEqual(t, old.JobID, replacement.JobID)
+	assert.NotEqual(t, offer.JobID, replacement.JobID)
 	assert.False(t, replacement.ToView().ConfirmExisting)
 }

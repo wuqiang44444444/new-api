@@ -37,7 +37,7 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 		return yesterday, queued.RequestedAt, true, false, err
 	}
 	var request billingReportRebuild
-	runnable := db.Where("start < ?", today).Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = billing_report_rebuilds.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, CustomerOriginalReplayVersion, now)
+	runnable := db.Where("start < ?", today).Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = billing_report_rebuilds.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now)
 	if now < window {
 		runnable = runnable.Where("start <> ?", yesterday)
 	}
@@ -58,7 +58,7 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 	}
 	pending := db.Model(&dailyReportRetry{}).
 		Select("start, MAX(CASE WHEN kind = ? THEN 1 ELSE 0 END) AS needs_billing", DailyReportBilling).
-		Where("start > 0 AND start < ? AND "+currentDailyReportRetry, today, usageReportMeterVersion, CustomerOriginalReplayVersion)
+		Where("start > 0 AND start < ? AND "+currentDailyReportRetry, today, usageReportMeterVersion, billingReportReleaseVersion)
 	if now < window {
 		pending = pending.Where("start <> ?", yesterday)
 	}
@@ -87,7 +87,7 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 		if now < window {
 			query = query.Where("report.start <> ?", yesterday)
 		}
-		err := query.Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = report.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, CustomerOriginalReplayVersion, now).
+		err := query.Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = report.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now).
 			Where(source.predicate, source.args...).Limit(1).Take(&found).Error
 		if err == nil {
 			return found.Start, 0, true, false, nil
@@ -103,10 +103,18 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 	}
 	err = stale.
 		Where("generation <> '' AND COALESCE(meter_version, 0) < ?", usageReportMeterVersion).
-		Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = usage_report_days.start AND retry.kind = ? AND retry.release_version = ? AND retry.retry_at > ?)", DailyReportUsage, usageReportMeterVersion, now).
+		Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = usage_report_days.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now).
 		Order("start DESC").Take(&staleUsage).Error
 	if err == nil {
-		return staleUsage.Start, 0, true, true, nil
+		var billingStale int64
+		err := db.Table("billing_report_heads AS h").Joins("JOIN billing_report_generations g ON g.id = h.generation").
+			Where("h.start = ? AND "+staleBillingReportGeneration,
+				staleUsage.Start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion).Count(&billingStale).Error
+		var queued billingReportRebuild
+		if err == nil {
+			err = db.Where("start = ?", staleUsage.Start).Limit(1).Find(&queued).Error
+		}
+		return staleUsage.Start, queued.RequestedAt, true, billingStale == 0 && queued.RequestedAt == 0, err
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, 0, false, false, err

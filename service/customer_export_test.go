@@ -78,7 +78,7 @@ func TestNormalizeCustomerExportFilters(t *testing.T) {
 		StartTimestamp: monthStart.Unix(), EndTimestamp: monthStart.Unix() + int64(31*24*time.Hour/time.Second),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, customerExportFieldVersion, filters.FieldVersion)
+	assert.Equal(t, billingUnitPriceExportFieldVersion, filters.FieldVersion)
 	assert.Equal(t, "Asia/Shanghai", filters.Timezone)
 
 	_, err = normalizeCustomerExportFilters(model.CustomerExportJobTypeUsageLogs, CustomerExportRequest{
@@ -116,7 +116,8 @@ func TestCustomerExportCsvWriterGuardAndShards(t *testing.T) {
 	scope := customerExportScopeColumns{
 		JobID: "cex_test", ExportType: model.CustomerExportJobTypeUsageLogs,
 		PeriodStart: 1000, PeriodEnd: 2000, Timezone: "Asia/Shanghai",
-		CustomerId: 7, CustomerName: "=cmd|' /c calc!A0",
+		fieldVersion: billingUnitPriceExportFieldVersion,
+		CustomerId:   7, CustomerName: "=cmd|' /c calc!A0",
 	}
 	ratio := 0.5
 	contract := 0.3
@@ -164,7 +165,7 @@ func TestCustomerExportCsvWriterGuardAndShards(t *testing.T) {
 	records, err := reader.ReadAll()
 	require.NoError(t, err)
 	require.Len(t, records, 2)
-	dataRow := reconciliationTestCells(t, adminUsageRecordColumns, records[1])
+	dataRow := reconciliationTestCells(t, billingUnitPriceColumns(adminUsageRecordColumns, billingUnitPriceExportFieldVersion), records[1])
 	assert.Equal(t, "'=1+1", dataRow["token_name"])
 	assert.Equal(t, "req,\"quoted\"", dataRow["request_id"])
 	assert.Equal(t, "模型A\n第二行", dataRow["customer_model"])

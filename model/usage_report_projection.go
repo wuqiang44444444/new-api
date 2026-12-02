@@ -75,6 +75,23 @@ func (r usageReportMetrics) accumulator() *usageMetricsAcc {
 	return acc
 }
 
+// Older summaries do not identify which part of the image-output subtotal
+// came from the mislabelled input counter. Keep verifiable non-media totals.
+func (r usageReportMetrics) publishedAccumulator(head usageReportDay) *usageMetricsAcc {
+	acc := r.accumulator()
+	if head.MeterVersion >= imageEvidenceUsageMeterVersion && head.HistoricalSource != "" &&
+		head.HistoricalMeterVersion < imageEvidenceUsageMeterVersion {
+		if _, exists := acc.m.TokenDetails["image_output"]; exists {
+			delete(acc.m.TokenDetails, "image_output")
+			acc.m.HistoricalImageCoverageUnknown = true
+		}
+		if acc.m.ImageCountKnown || acc.m.ImageCountMissingRows > 0 {
+			acc.m.HistoricalImageCoverageUnknown = true
+		}
+	}
+	return acc
+}
+
 func billingDiscountKeyFromProjection(c BillingDiscountCombination) billingDiscountCombinationKey {
 	key := billingDiscountCombinationKey{
 		groupId: c.GroupId, groupName: c.GroupName, groupRatioSource: c.GroupRatioSource,

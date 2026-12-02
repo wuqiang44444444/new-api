@@ -69,6 +69,7 @@ type customerExportScanRow struct {
 // CustomerExportRow 是每个日志事件一行的客户安全投影（9.1 字段组）。它由
 // 既有结算事实构建，不重新定价；未知与估算显式标注。
 type CustomerExportRow struct {
+	*CustomerInputTokenBreakdown
 	IsStream                 *bool                       `json:"is_stream,omitempty"`
 	ContractID               int64                       `json:"contract_id,omitempty"`
 	CacheWrites              *BillingCacheWrites         `json:"cache_writes,omitempty"`
@@ -85,6 +86,8 @@ type CustomerExportRow struct {
 	CustomerModel            string                      `json:"customer_model"`
 	BillingMode              string                      `json:"billing_mode"`
 	BillableImageCount       *int64                      `json:"billable_image_count,omitempty"`
+	ImageTaskFullyRefunded   bool                        `json:"image_task_fully_refunded,omitempty"`
+	ImagePrecharge           *ImageStatementPrecharge    `json:"image_precharge,omitempty"`
 	CountsTowardBill         bool                        `json:"counts_toward_bill"`
 	InputTokensUnavailable   bool                        `json:"input_tokens_unavailable"`
 	InputTokens              int64                       `json:"input_tokens"`
@@ -112,8 +115,10 @@ type CustomerExportRow struct {
 	MatchedTier              string                      `json:"matched_tier"`
 	ExplanationStatus        string                      `json:"explanation_status"`     // available / unavailable / not_applicable
 	PriceConversionBasis     string                      `json:"price_conversion_basis"` // frozen_quota_conversion / recorded_usd_price
-	PricingRule              string                      `json:"pricing_rule"`           // standard_tiered / per_call_price / expression / unknown
-	QualityStatus            string                      `json:"quality_status"`         // exact / estimate / unrecorded / not_billing_event
+	RecordedUnitPrices       []BillingUnitPrice          `json:"unit_prices,omitempty"`
+	SettlementQuotaPerUnit   float64                     `json:"-"`
+	PricingRule              string                      `json:"pricing_rule"`   // standard_tiered / per_call_price / expression / unknown
+	QualityStatus            string                      `json:"quality_status"` // exact / estimate / unrecorded / not_billing_event
 }
 
 // CustomerContractSettlement describes one finalized task. Delta is actual
@@ -230,11 +235,18 @@ func BuildCustomerExportRows(ctx context.Context, rows []customerExportScanRow, 
 		if modelName != "" && parseds[i].customerModel != modelName {
 			continue
 		}
-		if billingMode != "" && parseds[i].billingMode != billingMode {
+		// A zero-net completion can recover its meter from the task's frozen
+		// precharge, so defer its mode filter until the delivery replay.
+		if billingMode != "" && parseds[i].billingMode != billingMode &&
+			(scanned.Type != LogTypeConsume || scanned.Quota != 0 ||
+				!strings.HasPrefix(scanned.RequestId, taskBillingDeliveryRequestPrefix) || !strings.HasSuffix(scanned.RequestId, ":complete")) {
 			continue
 		}
 		if err := resolveCustomerOriginalReplay(ctx, facts[i], &parseds[i]); err != nil {
 			return nil, err
+		}
+		if billingMode != "" && parseds[i].billingMode != billingMode {
+			continue
 		}
 		row := buildCustomerExportRow(scanned, facts[i], parseds[i])
 		if explain != nil {
@@ -279,6 +291,8 @@ func buildCustomerExportRow(scanned customerExportScanRow, fact billingReconcili
 		CustomerModel:          parsed.customerModel,
 		BillingMode:            parsed.billingMode,
 		BillableImageCount:     parsed.billableImageCount,
+		ImageTaskFullyRefunded: parsed.imageTaskFullyRefunded,
+		ImagePrecharge:         parsed.imagePrecharge,
 		CountsTowardBill:       (scanned.Type == LogTypeConsume || scanned.Type == LogTypeRefund) && !isNativeChannelTestLog(scanned.Type, scanned.TokenId, scanned.TokenName, scanned.Content),
 		InputTokens:            parsed.inputTokens,
 		InputTokensUnavailable: parsed.inputTokensUnavailable,
@@ -296,6 +310,12 @@ func buildCustomerExportRow(scanned customerExportScanRow, fact billingReconcili
 	}
 	if parsed.isRequest {
 		row.RequestCount = billingStatementRequestCount(parsed)
+	}
+	if row.RequestCount > 0 && !row.ImageTaskFullyRefunded {
+		row.RecordedUnitPrices = frozenNativeTokenUnitPrices(facts, parsed)
+		if denomination, ok := billingReconciliationFloat(facts.snapshot["quota_per_unit"]); ok && denomination > 0 {
+			row.SettlementQuotaPerUnit = denomination
+		}
 	}
 
 	row.GroupRatio = parsed.discountRatio
@@ -377,6 +397,16 @@ func loadCustomerExportFacts(other string) customerExportFacts {
 // raw 优先读取结算快照，再回退公共字段（与账单聚合同口径）。
 func (f customerExportFacts) raw(key string) json.RawMessage {
 	return billingReconciliationSnapshotRaw(f.snapshot, f.other, key)
+}
+
+func (f customerExportFacts) imageBillingInputRaw() json.RawMessage {
+	var admin map[string]json.RawMessage
+	if raw := f.other["admin_info"]; len(raw) > 0 && common.Unmarshal(raw, &admin) == nil {
+		if value, exists := admin["image_billing_input_tokens"]; exists {
+			return value
+		}
+	}
+	return f.other["image_output"]
 }
 
 func (f customerExportFacts) float(key string) (float64, bool) {

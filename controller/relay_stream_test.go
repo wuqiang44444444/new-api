@@ -273,7 +273,7 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 }
 
 func TestRelayStreamErrorAfterKeepAlive(t *testing.T) {
-	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
+	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI, types.RelayFormatGemini} {
 		t.Run(string(format), func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
@@ -292,13 +292,36 @@ func TestRelayStreamErrorAfterKeepAlive(t *testing.T) {
 			require.True(t, ok)
 			require.True(t, status.ResponseFailed(), "stream errors must not consume the successful-request rate limit")
 			require.Equal(t, http.StatusBadRequest, status.OutcomeSnapshot().ErrorStatus)
-			if format == types.RelayFormatClaude {
+			switch format {
+			case types.RelayFormatClaude:
 				require.Contains(t, recorder.Body.String(), "event: error\n")
-			} else {
+			case types.RelayFormatGemini:
+				require.Contains(t, recorder.Body.String(), `"status":"INVALID_ARGUMENT"`)
+				require.Contains(t, recorder.Body.String(), `"code":400`)
+				require.NotContains(t, recorder.Body.String(), "[DONE]")
+			default:
 				require.Contains(t, recorder.Body.String(), "data: [DONE]")
 			}
 		})
 	}
+}
+
+func TestGeminiRelayValidationUsesGeminiEnvelope(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-public:generateContent", strings.NewReader("{"))
+	c.Request.Header.Set("Content-Type", "application/json")
+	Relay(c, types.RelayFormatGemini)
+
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	var response struct {
+		Error map[string]any `json:"error"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.Equal(t, float64(http.StatusBadRequest), response.Error["code"])
+	assert.Equal(t, "INVALID_ARGUMENT", response.Error["status"])
+	assert.NotEmpty(t, response.Error["message"])
+	assert.NotContains(t, response.Error, "type")
 }
 
 func TestStreamKeepAliveCancellation(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 )
 
 type billingReportPrice struct {
+	UnitPrices       billingUnitPriceSet
 	RecordedAmounts  bool
 	Model            BillingReconciliationModelSummary
 	Original         decimal.Decimal
@@ -24,7 +25,7 @@ type billingReportPrice struct {
 }
 
 func projectBillingReportPrice(acc *billingReconciliationModelAccumulator) billingReportPrice {
-	row := billingReportPrice{RecordedAmounts: true, Model: acc.model, Original: acc.originalQuota, Known: acc.originalQuotaKnown,
+	row := billingReportPrice{RecordedAmounts: true, UnitPrices: acc.unitPrices, Model: acc.model, Original: acc.originalQuota, Known: acc.originalQuotaKnown,
 		Complete: acc.originalQuotaComplete, ContractFact: acc.hasContractDiscountFact,
 		MultipleContract: acc.multipleContractDiscounts}
 	if len(acc.priceSnapshotMarkers) > 0 {
@@ -43,6 +44,7 @@ func projectBillingReportPrice(acc *billingReconciliationModelAccumulator) billi
 }
 
 func (row billingReportPrice) mergeInto(acc *billingReconciliationModelAccumulator) {
+	acc.unitPrices.merge(row.UnitPrices, row.Model.Usage.Requests > 0 || row.Model.BillingMode == ArkCacheBillingMode && row.Model.Usage.GrossQuota > 0)
 	accumulateBillingReconciliationUsage(&acc.model.Usage, row.Model.Usage)
 	accumulateBillingReconciliationQuality(&acc.model.DataQuality, row.Model.DataQuality)
 	acc.model.EstimateReasons = mergeBillingEstimateReasons(acc.model.EstimateReasons, row.Model.EstimateReasons...)

@@ -483,10 +483,11 @@ func PostAdminBillingStatementVersionCleanup(c *gin.Context) {
 func billingStatementLineViews(lines []model.BillingStatementVersionLine) ([]gin.H, error) {
 	views := make([]gin.H, 0, len(lines))
 	for _, line := range lines {
-		var facts model.CustomerExportRow
-		if err := common.UnmarshalJsonStr(line.Facts, &facts); err != nil {
+		facts, err := line.CustomerFacts()
+		if err != nil {
 			return nil, err
 		}
+		breakdown := facts.StatementInputTokenBreakdown()
 		quota := line.Quota
 		if line.LogType == model.LogTypeRefund {
 			quota = -quota
@@ -496,9 +497,17 @@ func billingStatementLineViews(lines []model.BillingStatementVersionLine) ([]gin
 			"request_id": line.RequestId, "token_id": line.TokenId, "token_name": line.TokenName,
 			"customer_model": line.CustomerModel, "group": line.Group, "log_type": line.LogType,
 			"created_at": line.CreatedAt, "billing_mode": line.BillingMode,
-			"input_tokens": strconv.FormatInt(line.InputTokens, 10), "output_tokens": strconv.FormatInt(line.OutputTokens, 10),
+			"input_tokens": strconv.FormatInt(facts.InputTokens, 10), "output_tokens": strconv.FormatInt(line.OutputTokens, 10),
 			"cache_read_tokens": strconv.FormatInt(line.CacheReadTokens, 10), "cache_write_tokens": strconv.FormatInt(line.CacheWriteTokens, 10),
-			"quota": strconv.FormatInt(quota, 10), "facts": gin.H{"input_tokens_unavailable": facts.InputTokensUnavailable, "group_name": facts.GroupName, "group_ratio": facts.GroupRatio, "contract_name": facts.ContractName, "contract_ratio": facts.ContractRatio, "contract_applicable": facts.ContractApplicable, "final_ratio": facts.FinalRatio, "billing_line_items": facts.BillingLineItems, "explanation_status": facts.ExplanationStatus},
+			"quota": strconv.FormatInt(quota, 10),
+			"facts": gin.H{
+				"input_tokens_unavailable": facts.InputTokensUnavailable, "input_token_usage": facts.HasStatementInputTokenUsage(),
+				"input_text_tokens": breakdown.InputTextTokens, "input_image_tokens": breakdown.InputImageTokens,
+				"group_name": facts.GroupName, "group_ratio": facts.GroupRatio, "contract_name": facts.ContractName,
+				"contract_ratio": facts.ContractRatio, "contract_applicable": facts.ContractApplicable, "final_ratio": facts.FinalRatio,
+				"billing_line_items": facts.BillingLineItems, "explanation_status": facts.ExplanationStatus,
+				"unit_prices": facts.BillingUnitPrices(),
+			},
 		})
 	}
 	return views, nil

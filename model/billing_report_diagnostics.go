@@ -38,7 +38,7 @@ func BillingReportDiagnosticDays(ctx context.Context, start, end int64) ([]Billi
 	db := DB.WithContext(ctx)
 	days := make([]BillingReportDiagnosticDay, 0)
 	var retries []dailyReportRetry
-	if err := db.Where("start >= ? AND start < ? AND "+currentDailyReportRetry, start, end, usageReportMeterVersion, CustomerOriginalReplayVersion).
+	if err := db.Where("start >= ? AND start < ? AND "+currentDailyReportRetry, start, end, usageReportMeterVersion, billingReportReleaseVersion).
 		Find(&retries).Error; err != nil {
 		return nil, err
 	}
@@ -48,20 +48,21 @@ func BillingReportDiagnosticDays(ctx context.Context, start, end int64) ([]Billi
 	}
 	for _, kind := range []string{DailyReportBilling, DailyReportUsage} {
 		var heads []struct {
-			Start            int64
-			Generation       string
-			Version          int
-			HistoricalSource string
-			IssueRows        int64
-			PublishedRows    int64
-			CandidateRows    *int64
+			Start                   int64
+			Generation              string
+			Version                 int
+			DetailProjectionVersion int
+			HistoricalSource        string
+			IssueRows               int64
+			PublishedRows           int64
+			CandidateRows           *int64
 		}
 		current := usageReportMeterVersion
 		query := db.Table("usage_report_days AS h").Select("h.start, h.generation, COALESCE(h.meter_version, 0) AS version, h.historical_source, h.source_rows AS published_rows, s.source_rows AS candidate_rows")
 		if kind == DailyReportBilling {
 			current = CustomerOriginalReplayVersion
 			query = db.Table("billing_report_heads AS h").
-				Select("h.start, h.generation, COALESCE(g.original_replay_version, 0) AS version, g.historical_source, g.issue_rows, g.rows AS published_rows, s.source_rows AS candidate_rows").
+				Select("h.start, h.generation, COALESCE(g.original_replay_version, 0) AS version, COALESCE(g.detail_projection_version, 0) AS detail_projection_version, g.historical_source, g.issue_rows, g.rows AS published_rows, s.source_rows AS candidate_rows").
 				Joins("JOIN billing_report_generations AS g ON g.id = h.generation")
 		}
 		query = query.Joins("LEFT JOIN daily_report_stages AS s ON s.start = h.start AND s.kind = ? AND s.previous = h.generation AND (s.copying_generation IS NULL OR s.copying_generation <> s.generation)", kind)
@@ -78,7 +79,7 @@ func BillingReportDiagnosticDays(ctx context.Context, start, end int64) ([]Billi
 				status = "coverage_issue"
 			case queued:
 				status = "retrying"
-			case head.Version != current:
+			case head.Version != current || kind == DailyReportBilling && head.DetailProjectionVersion != CustomerBillingDetailProjectionVersion:
 				status = "rebuilding"
 			case head.HistoricalSource != "" || head.IssueRows > 0:
 				status = "review"
@@ -149,7 +150,7 @@ func BillingReportDiagnosticLines(ctx context.Context, start, after int64) ([]Bi
 // Diagnose the price that was actually written to the log. The current model
 // configuration and provider telemetry cannot establish historical price inputs.
 func historicalImagePriceIssue(log Log, parsed parsedBillingReconciliationLog, drafts map[string]string) string {
-	if log.Type != LogTypeConsume || parsed.billingMode != BillingReconciliationModePerImage {
+	if log.Type != LogTypeConsume || parsed.billingMode != BillingReconciliationModePerImage || parsed.imageTaskFullyRefunded {
 		return ""
 	}
 	facts := loadCustomerExportFacts(log.Other)

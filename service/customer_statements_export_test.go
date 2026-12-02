@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestCustomerStatementsExportIncludesAllCustomersFromPinnedMonth(t *testing.
 	assert.Empty(t, store.uploaded)
 	filters, err := job.DecodeFilters()
 	require.NoError(t, err)
-	assert.Equal(t, dailyBillingExportFieldVersion, filters.FieldVersion)
+	assert.Equal(t, billingUnitPriceExportFieldVersion, filters.FieldVersion)
 	assert.Equal(t, "zh", filters.Language)
 	assert.Equal(t, report.Version, filters.BillingReportVersion)
 	assert.Equal(t, "USD", filters.Currency)
@@ -76,7 +77,9 @@ func TestCustomerStatementsExportIncludesAllCustomersFromPinnedMonth(t *testing.
 	require.Equal(t, model.CustomerExportJobStatusSucceeded, completed.Status, completed.Error)
 	upgraded, err := completed.DecodeFilters()
 	require.NoError(t, err)
-	assert.Equal(t, filters, upgraded)
+	wantLegacy := filters
+	wantLegacy.FieldVersion = dailyBillingExportFieldVersion
+	assert.Equal(t, wantLegacy, upgraded)
 	artifact := completed.DecodeArtifact()
 	require.NotNil(t, artifact)
 	require.Len(t, artifact.Files, 1)
@@ -197,7 +200,9 @@ func TestCustomerStatementsExportDayIgnoresConfirmedMonthAndPinsDay(t *testing.T
 	assert.Equal(t, []string{"2026-09-01", "9700"}, rows[1][:2])
 	assert.Equal(t, "2", rows[1][8])
 	assert.Equal(t, report.Version, rows[1][9])
-	assert.Len(t, rows[1], 11)
+	require.Len(t, rows[1], 12)
+	assert.Equal(t, "单价", rows[0][11])
+	assert.Equal(t, "见逐笔明细", rows[1][11])
 
 	t.Run("monthly format cannot publish a daily job", func(t *testing.T) {
 		filters.FieldVersion = 26
@@ -241,10 +246,9 @@ func TestCustomerStatementsExportDayCoverageChangesAndFrozenRegeneration(t *test
 	first, err := SubmitCustomerStatementsExport(ctx, admins[0].Id, request)
 	require.NoError(t, err)
 
-	require.NoError(t, model.DB.Table("daily_report_retries").Create(map[string]any{
-		"start": start.Unix(), "kind": model.DailyReportBilling, "coverage_issue": true,
-		"release_version": model.CustomerOriginalReplayVersion,
-	}).Error)
+	require.NoError(t, model.DeferDailyReportDate(ctx, start.Unix(), model.DailyReportBilling, errors.New("fixture")))
+	require.NoError(t, model.DB.Table("daily_report_retries").Where("start = ? AND kind = ?", start.Unix(), model.DailyReportBilling).
+		Update("coverage_issue", true).Error)
 
 	duplicate, err := SubmitCustomerStatementsExport(ctx, admins[0].Id, request)
 	require.NoError(t, err)

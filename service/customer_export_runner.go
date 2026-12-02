@@ -104,7 +104,6 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 		return nil, ErrCustomerExportInvalidRequest
 	}
 	if singleDay {
-		filters.FieldVersion = singleCustomerDayExportFieldVersion
 		filters.StatementPartLimits = &model.StatementExportPartLimits{Rows: statementDailyPartRows, Bytes: statementDailyPartBytes}
 	}
 	revisionCtx, cancel := context.WithTimeout(context.Background(), customerExportBatchTimeout)
@@ -140,9 +139,12 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 	}
 	reuse := model.CustomerExportReuse{SourceVersion: sourceVersion, StoreIdentity: store.ExportIdentity()}
 	azure, usingAzure := store.(*azureBlobArtifactStore)
-	confirmOnAzure := usingAzure && request.ConfirmExisting
-	if confirmOnAzure {
+	checkAzureExisting := usingAzure && request.JobType == model.CustomerExportJobTypeStatementDetails && !request.ForceNew
+	if checkAzureExisting {
 		existing, err := findAvailableAzureStatementExport(revisionCtx, azure, initiatorId, targetUserId, filters, reuse)
+		if existing != nil {
+			existing.ConfirmExisting = request.ConfirmExisting
+		}
 		if err != nil || existing != nil {
 			return existing, err
 		}
@@ -155,9 +157,10 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 		return nil, err
 	}
 	// A matching active job can finish between the availability check and
-	// creation. Completed Azure results still require the caller's choice.
-	if confirmOnAzure && !created && job.Status == model.CustomerExportJobStatusSucceeded {
+	// creation. Validate all completed Azure files before returning the job.
+	if checkAzureExisting && !created && job.Status == model.CustomerExportJobStatusSucceeded {
 		available, err := offerAzureStatementExport(revisionCtx, azure, job)
+		job.ConfirmExisting = request.ConfirmExisting && available
 		if err != nil || available {
 			return job, err
 		}
@@ -286,7 +289,6 @@ func normalizeCustomerExportFilters(jobType string, request CustomerExportReques
 			return filters, errors.New("invalid billing date")
 		}
 		filters.BillingDate = request.BillingDate
-		filters.FieldVersion = customerStatementDayExportFieldVersion
 		filters.StartTimestamp, filters.EndTimestamp = day.Unix(), day.AddDate(0, 0, 1).Unix()
 	}
 	if filters.StartTimestamp <= 0 || filters.EndTimestamp <= filters.StartTimestamp {
@@ -496,12 +498,8 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 		err = upgradeUnstagedBillingExport(ctx, job, &filters)
 	}
 	expectedFieldVersion := customerExportFormatVersion(job.JobType)
-	if job.JobType == model.CustomerExportJobTypeStatementDetails && filters.FieldVersion == singleCustomerDayExportFieldVersion &&
-		filters.StatementPartLimits != nil && filters.EndTimestamp-filters.StartTimestamp == int64(24*time.Hour/time.Second) {
-		expectedFieldVersion = singleCustomerDayExportFieldVersion
-	}
-	if job.JobType == model.CustomerExportJobTypeCustomerStatements && filters.BillingDate != "" {
-		expectedFieldVersion = customerStatementDayExportFieldVersion
+	if supportsLegacyBillingExportFormat(job.JobType, filters) {
+		expectedFieldVersion = filters.FieldVersion
 	}
 	if err == nil && (filters.FieldVersion != expectedFieldVersion ||
 		(isDailyBillingExport(job.JobType) && filters.BillingReportVersion == "" && filters.StatementDraftId == "")) {
@@ -648,8 +646,9 @@ func executeCustomerExportLogScan(ctx context.Context, job *model.CustomerExport
 	}
 	defer writer.Cleanup()
 	scope := customerExportScopeColumns{
-		Language: "zh",
-		JobID:    job.JobID, ExportType: job.JobType,
+		Language:     "zh",
+		fieldVersion: filters.FieldVersion,
+		JobID:        job.JobID, ExportType: job.JobType,
 		PeriodStart: filters.StartTimestamp, PeriodEnd: filters.EndTimestamp,
 		QuotaPerUnit: filters.QuotaPerUnit, Currency: filters.Currency, CurrencyRate: filters.CurrencyRate,
 		Timezone: filters.Timezone, CustomerId: job.TargetUserId, GeneratedAt: common.GetTimestamp(),
@@ -897,6 +896,7 @@ func executeCustomerExportSummary(ctx context.Context, job *model.CustomerExport
 	}
 	scope := customerExportScopeColumns{
 		ReportCoverage: filters.BillingReportCoverage,
+		fieldVersion:   filters.FieldVersion,
 		Language:       filters.Language,
 		JobID:          job.JobID, ExportType: job.JobType,
 		PeriodStart: filters.StartTimestamp, PeriodEnd: filters.EndTimestamp - 1,
@@ -938,7 +938,8 @@ func writeCustomerExportSummaryCsv(workDir string, scope customerExportScopeColu
 	}
 	writer := csv.NewWriter(buffered)
 	coverage := csvReportCoverage(language, scope.ReportCoverage)
-	if err := writer.Write(csvLabels(language, scope.Currency, customerSummaryColumns)); err != nil {
+	columns := billingUnitPriceColumns(customerSummaryColumns, scope.fieldVersion)
+	if err := writer.Write(csvLabels(language, scope.Currency, columns)); err != nil {
 		return nil, nil, 0, err
 	}
 	var lineCount int64
@@ -972,7 +973,7 @@ func writeCustomerExportSummaryCsv(workDir string, scope customerExportScopeColu
 				values["input_tokens"], values["output_tokens"], values["cache_read_tokens"] = "", "", ""
 				csvCacheWriteValues(values, [4]string{})
 				if usage.BillableImageMissingRows == 0 {
-					values["billable_images"] = strconv.FormatInt(usage.BillableImages, 10)
+					values["billable_images"] = csvOptionalCount(usage.BillableImages)
 				}
 			}
 			if usage.BillableSeconds != nil && usage.MissingBillableSeconds == 0 {
@@ -981,7 +982,8 @@ func writeCustomerExportSummaryCsv(workDir string, scope customerExportScopeColu
 			values["notes"] = csvNotes(coverage, csvMissingOriginal(language, original), cacheNote, inputNote,
 				csvCountNote(language, usage.BillableImageMissingRows, "%d records missing billable images", "%d 笔缺少计费张数"),
 				csvCountNote(language, usage.MissingBillableSeconds, "%d records missing billable seconds", "%d 笔缺少计费秒数"))
-			if err := writer.Write(csvProjection(customerSummaryColumns, values)); err != nil {
+			values["unit_price"] = csvStatementSummaryUnitPrice(language, summary.UnitPrices)
+			if err := writer.Write(csvProjection(columns, values)); err != nil {
 				return nil, nil, 0, err
 			}
 			lineCount++

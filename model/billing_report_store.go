@@ -19,17 +19,21 @@ type billingReportHead struct {
 	AsOf       int64
 }
 
+// CustomerBillingDetailProjectionVersion versions frozen detail separately from monetary replay and CSV.
+const CustomerBillingDetailProjectionVersion = 1
+
 type billingReportGeneration struct {
-	OriginalReplayVersion int
-	ID                    string `gorm:"size:32;primaryKey"`
-	Start                 int64
-	AsOf                  int64
-	UpperLogID            int64
-	Rows                  int64
-	Incomplete            bool
-	Published             bool
-	RetiredAt             int64 `gorm:"index"`
-	CreatedAt             int64
+	OriginalReplayVersion   int
+	DetailProjectionVersion int
+	ID                      string `gorm:"size:32;primaryKey"`
+	Start                   int64
+	AsOf                    int64
+	UpperLogID              int64
+	Rows                    int64
+	Incomplete              bool
+	Published               bool
+	RetiredAt               int64 `gorm:"index"`
+	CreatedAt               int64
 
 	IssueRows                  int64
 	HistoricalSource           string `gorm:"size:24"`
@@ -160,7 +164,8 @@ func ResolveBillingReport(ctx context.Context, start, end int64, version string)
 	selected := rows[:0]
 	for _, row := range rows {
 		date := time.Unix(row.Start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
-		if row.OriginalReplayVersion != CustomerOriginalReplayVersion {
+		if row.OriginalReplayVersion != CustomerOriginalReplayVersion ||
+			(version == "" && row.DetailProjectionVersion != CustomerBillingDetailProjectionVersion) {
 			report.RebuildingDays = append(report.RebuildingDays, date)
 			seen[row.Start] = true
 			continue

@@ -13,6 +13,7 @@ import (
 )
 
 type billingReportUpstreamLeaf struct {
+	UnitPrices            *billingUnitPriceSet `json:",omitempty"`
 	RecordedOriginalBasis bool
 	Model                 string
 	Mode                  string
@@ -154,6 +155,11 @@ func mergeBillingReportUpstream(rows []billingReportUpstreamProjection, discount
 				items[key] = item
 			}
 			accumulateProviderBillingUsage(&item.Usage, leaf.Usage)
+			if leaf.UnitPrices != nil {
+				item.unitPrices.merge(*leaf.UnitPrices, false)
+			} else if leaf.Usage.Requests > 0 || leaf.TestRows > 0 || leaf.SettlementRows > 0 {
+				item.unitPrices.observe(nil)
+			}
 			quality := leaf.Quality
 			legacyAmount := (quality != nil && quality.HasEstimatedOriginal) ||
 				(!leaf.RecordedOriginalBasis && leaf.SettlementRows > 0 && leaf.Known)

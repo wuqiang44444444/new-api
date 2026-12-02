@@ -20,7 +20,7 @@ func TestCustomerStatementExportCalendarDistinguishesCoverageAndEmptyDays(t *tes
 	for offset := int64(0); offset < 6; offset++ {
 		at := dayStart(offset)
 		row := billingReportGeneration{ID: fmt.Sprintf("%032x", offset+1), Start: at,
-			AsOf: at + billingReportDaySeconds + dailyReportCloseDelay, Published: true, OriginalReplayVersion: CustomerOriginalReplayVersion}
+			AsOf: at + billingReportDaySeconds + dailyReportCloseDelay, Published: true, OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion}
 		switch offset {
 		case 3:
 			row.OriginalReplayVersion--
@@ -36,7 +36,7 @@ func TestCustomerStatementExportCalendarDistinguishesCoverageAndEmptyDays(t *tes
 		}
 	}
 	require.NoError(t, db.Create(&dailyReportRetry{Start: dayStart(1), Kind: DailyReportBilling, CoverageIssue: true,
-		ReleaseVersion: CustomerOriginalReplayVersion}).Error)
+		ReleaseVersion: billingReportReleaseVersion}).Error)
 
 	ctx, report, err := ResolveBillingReport(ctx, start, dayStart(7)-1, "")
 	require.NoError(t, err)

@@ -20,11 +20,11 @@ func TestDailyReportRetrySelectsCurrentVersions(t *testing.T) {
 	stale := today - 3*billingReportDaySeconds
 	expired := today - 2*billingReportDaySeconds
 	require.NoError(t, db.Create(&[]dailyReportRetry{
-		{Start: billingCurrent, Kind: DailyReportBilling, ReleaseVersion: CustomerOriginalReplayVersion, RetryAt: now + 60},
+		{Start: billingCurrent, Kind: DailyReportBilling, ReleaseVersion: billingReportReleaseVersion, RetryAt: now + 60},
 		{Start: usageCurrent, Kind: DailyReportUsage, ReleaseVersion: usageReportMeterVersion, RetryAt: now + 60},
 		{Start: stale, Kind: DailyReportUsage, ReleaseVersion: usageReportMeterVersion - 1, RetryAt: now + 60},
-		{Start: stale, Kind: DailyReportBilling, ReleaseVersion: CustomerOriginalReplayVersion - 1, RetryAt: now + 60},
-		{Start: expired, Kind: DailyReportBilling, ReleaseVersion: CustomerOriginalReplayVersion, RetryAt: now - 1},
+		{Start: stale, Kind: DailyReportBilling, ReleaseVersion: billingReportReleaseVersion - 1, RetryAt: now + 60},
+		{Start: expired, Kind: DailyReportBilling, ReleaseVersion: billingReportReleaseVersion, RetryAt: now - 1},
 	}).Error)
 	active, err := dailyReportRetryDates(ctx, "", now)
 	require.NoError(t, err)

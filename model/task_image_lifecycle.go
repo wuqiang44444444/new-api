@@ -56,6 +56,7 @@ type TaskImageExecutionData struct {
 	Price                    *hosttypes.PriceData    `json:"price,omitempty"`
 	BillingRequestCiphertext string                  `json:"billing_request_ciphertext,omitempty"`
 	Usage                    *dto.Usage              `json:"usage,omitempty"`
+	InputTokenUsage          *dto.ImageTokenUsage    `json:"input_token_usage,omitempty"`
 	GenerationComplete       bool                    `json:"generation_complete,omitempty"`
 	ExpectedImages           int                     `json:"expected_images,omitempty"`
 	ResultManifest           []TaskImageArtifact     `json:"result_manifest,omitempty"`
@@ -267,7 +268,7 @@ func RecordImageTaskGeneration(task *Task, manifest []TaskImageArtifact, usage *
 		data.GenerationComplete = true
 		data.ExpectedImages = len(manifest)
 		data.ResultManifest = manifest
-		data.Usage = usage
+		data.recordUsage(usage)
 	})
 }
 
@@ -277,10 +278,25 @@ func FinishImageTaskSuccess(task *Task, artifacts []TaskImageArtifact, usage *dt
 	return transitionImageTask(task, TaskStatusSuccess, func(data *TaskImageExecutionData) {
 		data.Artifacts = artifacts
 		data.ImageCount = len(artifacts)
-		data.Usage = usage
+		data.recordUsage(usage)
 		data.GenerationComplete = true
 		data.ExpectedImages = len(artifacts)
 	})
+}
+
+// The public Usage DTO omits internal modality evidence. Keep it beside
+// the usage so recovery and delayed settlement share the same counts.
+func (data *TaskImageExecutionData) recordUsage(usage *dto.Usage) {
+	if usage == nil || data.Usage != nil && (data.Usage.PromptTokens != usage.PromptTokens ||
+		data.Usage.CompletionTokens != usage.CompletionTokens) {
+		data.InputTokenUsage = nil
+	}
+	data.Usage = usage
+	if usage != nil {
+		if evidence := usage.ImageTokenUsage.LogEvidence(); evidence != nil {
+			data.InputTokenUsage = evidence
+		}
+	}
 }
 
 // FinishImageTaskFailure CAS-commits a definite provider rejection.

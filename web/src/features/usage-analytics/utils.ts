@@ -76,6 +76,23 @@ export function usageNonTokenValues(
   const imageCount = metrics?.image_count ?? 0
   const imageMissing = metrics?.image_count_missing_rows ?? 0
   const imageKnown = metrics?.image_count_known || imageCount > 0
+  const completed = metrics?.actual_image_count
+  const completedMissing = metrics?.actual_image_count_missing_rows ?? 0
+  if (!upstream && (completed != null || completedMissing > 0)) {
+    const label = t('Images generated')
+    const value = completed != null ? formatNumber(completed) : '—'
+    const coverage =
+      completedMissing > 0
+        ? ` · ${t('{{count}} rows unrecorded', { count: completedMissing })}`
+        : ''
+    values.push({
+      label,
+      value,
+      text: `${label} · ${value}${coverage}`,
+      partial: completed != null && completedMissing > 0,
+      showSubtotal: completed != null && completedMissing > 0,
+    })
+  }
   if (!upstream && (imageKnown || imageMissing > 0)) {
     const value = formatNumber(imageCount)
     let text = t('Image count unrecorded')
@@ -86,9 +103,12 @@ export function usageNonTokenValues(
           : t('{{value}} images', { value })
     }
     values.push({
-      label: t('Images generated'),
+      label: t('Billable image count'),
       value: imageKnown ? value : t('unrecorded'),
-      text,
+      text:
+        completed != null || completedMissing > 0
+          ? `${t('Billable image count')} · ${imageKnown ? value : '—'}`
+          : text,
       partial: imageKnown && imageMissing > 0,
     })
   }
@@ -104,14 +124,15 @@ export function usageNonTokenValues(
       metrics?.test_billable_image_missing_rows,
     ],
   ] as const) {
-    if (!count && !missing) continue
-    const value = count ? formatNumber(count) : t('unrecorded')
+    const known = count != null
+    if (!known && !missing) continue
+    const value = known ? formatNumber(count) : t('unrecorded')
     values.push({
       label,
       value,
       text: `${label} · ${value}`,
-      partial: !!count && !!missing,
-      showSubtotal: !!count && !!missing,
+      partial: known && !!missing,
+      showSubtotal: known && !!missing,
     })
   }
   const seconds = metrics?.seconds
@@ -164,13 +185,24 @@ export function mergeUsageNonToken(
   total.image_count_missing_rows =
     (total.image_count_missing_rows ?? 0) +
     (metrics.image_count_missing_rows ?? 0)
-  total.billable_images =
-    (total.billable_images ?? 0) + (metrics.billable_images ?? 0)
+  if (metrics.actual_image_count != null) {
+    total.actual_image_count =
+      (total.actual_image_count ?? 0) + metrics.actual_image_count
+  }
+  total.actual_image_count_missing_rows =
+    (total.actual_image_count_missing_rows ?? 0) +
+    (metrics.actual_image_count_missing_rows ?? 0)
+  if (metrics.billable_images != null) {
+    total.billable_images =
+      (total.billable_images ?? 0) + metrics.billable_images
+  }
   total.billable_image_missing_rows =
     (total.billable_image_missing_rows ?? 0) +
     (metrics.billable_image_missing_rows ?? 0)
-  total.test_billable_images =
-    (total.test_billable_images ?? 0) + (metrics.test_billable_images ?? 0)
+  if (metrics.test_billable_images != null) {
+    total.test_billable_images =
+      (total.test_billable_images ?? 0) + metrics.test_billable_images
+  }
   total.test_billable_image_missing_rows =
     (total.test_billable_image_missing_rows ?? 0) +
     (metrics.test_billable_image_missing_rows ?? 0)

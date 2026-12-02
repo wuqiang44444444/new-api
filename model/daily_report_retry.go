@@ -26,11 +26,15 @@ const (
 	DailyReportBilling = "billing"
 )
 
+const dailyReportCoverageRetryDelay = 24 * time.Hour
+
+const billingReportReleaseVersion = CustomerOriginalReplayVersion<<8 | CustomerBillingDetailProjectionVersion
+
 func dailyReportReleaseVersion(kind string) int {
 	if kind == DailyReportUsage {
 		return usageReportMeterVersion
 	}
-	return CustomerOriginalReplayVersion
+	return billingReportReleaseVersion
 }
 
 // Compare each parameter with the version column so PostgreSQL infers its numeric type.
@@ -38,7 +42,7 @@ const currentDailyReportRetry = "CASE WHEN kind = 'usage' THEN release_version =
 
 func dailyReportRetryDates(ctx context.Context, kind string, now int64) (map[int64]bool, error) {
 	var dates []int64
-	query := usageReportMainDB(ctx).WithContext(ctx).Model(&dailyReportRetry{}).Where("retry_at > ? AND "+currentDailyReportRetry, now, usageReportMeterVersion, CustomerOriginalReplayVersion)
+	query := usageReportMainDB(ctx).WithContext(ctx).Model(&dailyReportRetry{}).Where("retry_at > ? AND "+currentDailyReportRetry, now, usageReportMeterVersion, billingReportReleaseVersion)
 	if kind != "" {
 		query = query.Where("kind = ?", kind)
 	}
@@ -63,7 +67,7 @@ func deferDailyReportDate(db *gorm.DB, start int64, kind string, failure error, 
 		delay = time.Minute
 		reason = "resources"
 	case errors.Is(failure, errDailyReportCoverageDecreased):
-		delay = 24 * time.Hour
+		delay = dailyReportCoverageRetryDelay
 		reason = "coverage"
 	case errors.Is(failure, ErrDailyReportDeferred):
 		reason = "related_day"

@@ -21,7 +21,7 @@ import (
 const (
 	// Increment whenever statement interpretation changes. New drafts freeze
 	// this value; old confirmed versions retain their original facts.
-	BillingStatementParserVersion = 14
+	BillingStatementParserVersion = 15
 
 	// BillingStatementNamespace 是正式账单对象的独立私有命名空间（方案 12.1）。
 	BillingStatementNamespace = "billing/statements"
@@ -76,19 +76,20 @@ func (BillingStatementMonth) TableName() string { return "billing_statement_mont
 
 // BillingStatementVersion 账单版本：草稿与正式版共用一行，正式版本号只在确认成功时分配。
 type BillingStatementVersion struct {
-	ID                 int64                         `json:"id" gorm:"primary_key"`
-	SourceJobId        string                        `json:"-" gorm:"index"`
-	Language           string                        `json:"language"`
-	DraftPublicId      string                        `json:"draft_public_id" gorm:"type:varchar(64);uniqueIndex"`
-	MonthId            int64                         `json:"month_id" gorm:"index"`
-	UserId             int                           `json:"user_id" gorm:"index"`
-	PeriodStart        int64                         `json:"period_start" gorm:"bigint"`
-	PeriodEndExclusive int64                         `json:"period_end_exclusive" gorm:"bigint"`
-	Timezone           string                        `json:"timezone" gorm:"type:varchar(32)"`
-	VersionNumber      *int                          `json:"version_number" gorm:"index"` // 确认时分配，失败草稿为空
-	CorrectsVersionId  *int64                        `json:"corrects_version_id" gorm:"bigint"`
-	Status             BillingStatementVersionStatus `json:"status" gorm:"type:varchar(32);index"`
-	ParserVersion      int                           `json:"parser_version" gorm:"default:1"`
+	ID                      int64                         `json:"id" gorm:"primary_key"`
+	SourceJobId             string                        `json:"-" gorm:"index"`
+	Language                string                        `json:"language"`
+	DraftPublicId           string                        `json:"draft_public_id" gorm:"type:varchar(64);uniqueIndex"`
+	MonthId                 int64                         `json:"month_id" gorm:"index"`
+	UserId                  int                           `json:"user_id" gorm:"index"`
+	PeriodStart             int64                         `json:"period_start" gorm:"bigint"`
+	PeriodEndExclusive      int64                         `json:"period_end_exclusive" gorm:"bigint"`
+	Timezone                string                        `json:"timezone" gorm:"type:varchar(32)"`
+	VersionNumber           *int                          `json:"version_number" gorm:"index"` // 确认时分配，失败草稿为空
+	CorrectsVersionId       *int64                        `json:"corrects_version_id" gorm:"bigint"`
+	Status                  BillingStatementVersionStatus `json:"status" gorm:"type:varchar(32);index"`
+	DetailProjectionVersion int                           `json:"-"`
+	ParserVersion           int                           `json:"parser_version" gorm:"default:1"`
 	// 来源版本向量（生成时冻结）。
 	RevScopeCustomerMonth string               `json:"-" gorm:"type:varchar(128)"`
 	RevCustomerMonth      int64                `json:"-" gorm:"bigint"`
@@ -392,17 +393,18 @@ func AcquireBillingStatementDraft(ctx context.Context, userId int, periodStart i
 		}
 		now := nowSeconds()
 		d := BillingStatementVersion{
-			ParserVersion:      BillingStatementParserVersion,
-			DraftPublicId:      "bsv_" + common.GetRandomString(24),
-			MonthId:            m.ID,
-			UserId:             userId,
-			PeriodStart:        periodStart,
-			PeriodEndExclusive: periodStart,
-			Timezone:           timezone,
-			Status:             BillingStatementVersionQueued,
-			CreatedBy:          createdBy,
-			CreatedAt:          now,
-			UpdatedAt:          now,
+			ParserVersion:           BillingStatementParserVersion,
+			DetailProjectionVersion: CustomerBillingDetailProjectionVersion,
+			DraftPublicId:           "bsv_" + common.GetRandomString(24),
+			MonthId:                 m.ID,
+			UserId:                  userId,
+			PeriodStart:             periodStart,
+			PeriodEndExclusive:      periodStart,
+			Timezone:                timezone,
+			Status:                  BillingStatementVersionQueued,
+			CreatedBy:               createdBy,
+			CreatedAt:               now,
+			UpdatedAt:               now,
 		}
 		if len(generation) > 0 {
 			if err := queueBillingStatementGenerationTx(tx, &d, generation[0]); err != nil {

@@ -7,10 +7,52 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestDailyReportRejectsChangedPublishedInputQuantities(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		change func(*CustomerExportRow)
+	}{
+		{"input total", func(row *CustomerExportRow) { row.InputTokens++ }},
+		{"known input becomes unavailable", func(row *CustomerExportRow) { row.InputTokensUnavailable = true }},
+		{"cache read", func(row *CustomerExportRow) { row.CacheReadTokens++ }},
+		{"cache write total", func(row *CustomerExportRow) { row.CacheWriteTokens++ }},
+		{"cache write tier", func(row *CustomerExportRow) { row.CacheWrites.Standard = common.GetPointer(int64(1)) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db, start, _ := setupBillingReportTest(t)
+			ctx := t.Context()
+			const taskID, runner = "billing-test", "runner"
+			require.NoError(t, db.Create(&Log{UserId: 7, TokenId: 11, ModelName: "text", Type: LogTypeConsume,
+				CreatedAt: start, RequestId: "input-proof", Quota: 100, PromptTokens: 20,
+				Other: `{"input_tokens_total":20,"cache_tokens":7,"usage_semantic":"openai"}`}).Error)
+			keepKnownTiers := func(_ *Log, row *CustomerExportRow) {
+				row.CacheWrites = zeroBillingCacheWrites()
+			}
+			require.NoError(t, BuildBillingReportDay(ctx, start, taskID, runner, nil, keepKnownTiers))
+			_, before, err := ResolveBillingReport(ctx, start, start+billingReportDaySeconds-1, "")
+			require.NoError(t, err)
+			require.Equal(t, 1, before.PublishedDays)
+
+			require.NoError(t, BuildBillingReportDay(StageDailyReport(ctx), start, taskID, runner, nil,
+				func(log *Log, row *CustomerExportRow) {
+					keepKnownTiers(log, row)
+					tt.change(row)
+				}))
+			scopes := []DailyReportScope{{Start: start, Kind: DailyReportBilling}}
+			err = PublishDailyReportStages(ctx, scopes, taskID, runner)
+			require.ErrorIs(t, err, errDailyReportCoverageDecreased)
+			_, after, err := ResolveBillingReport(ctx, start, start+billingReportDaySeconds-1, "")
+			require.NoError(t, err)
+			assert.Equal(t, before.Version, after.Version)
+		})
+	}
+}
 
 func TestDailyReportPublishesStagedAndLegacyIssueCounts(t *testing.T) {
 	db, start, _ := setupBillingReportTest(t)
@@ -102,7 +144,7 @@ func TestDailyReportCoverageMatchesIndependentLogBoundaries(t *testing.T) {
 		UpperLogID: usageUpper, SourceRows: 2}).Error)
 	stages := []dailyReportStage{
 		{Start: start, Kind: DailyReportBilling, Previous: "prior-billing", UpperLogID: int64(logs[6].Id),
-			SourceRows: 2, OriginalReplayVersion: CustomerOriginalReplayVersion},
+			SourceRows: 2, OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion},
 		{Start: start, Kind: DailyReportUsage, Previous: "prior-usage", UpperLogID: int64(logs[6].Id),
 			SourceRows: 3, UsageMeterVersion: usageReportMeterVersion},
 	}

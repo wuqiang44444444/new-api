@@ -72,7 +72,8 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 	if err != nil {
 		return err
 	}
-	if v.ParserVersion != model.BillingStatementParserVersion {
+	if v.ParserVersion != model.BillingStatementParserVersion ||
+		v.DetailProjectionVersion != model.CustomerBillingDetailProjectionVersion {
 		return model.ErrBillingStatementVersionConflict
 	}
 	result := model.DB.WithContext(ctx).Model(&model.BillingStatementVersion{}).Where("id = ? AND source_job_id = ? AND status = ?", v.ID, job.JobID, model.BillingStatementVersionQueued).Updates(map[string]interface{}{"status": model.BillingStatementVersionGenerating, "updated_at": common.GetTimestamp()})
@@ -108,17 +109,7 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 		lines = lines[:0]
 		return nil
 	}
-	observe := func(line model.BillingStatementVersionLine, source *model.Log) error {
-		var facts model.CustomerExportRow
-		if err := common.UnmarshalJsonStr(line.Facts, &facts); err != nil {
-			return err
-		}
-		attachCustomerExportBillingExplanation(source, &facts, v.QuotaPerUnit)
-		raw, err := common.Marshal(facts)
-		if err != nil {
-			return err
-		}
-		line.Facts = string(raw)
+	observe := func(line model.BillingStatementVersionLine, _ *model.Log) error {
 		line.VersionId = v.ID
 		line.Sequence = integrity.Rows
 		integrity.Rows++
@@ -134,6 +125,9 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 		return nil
 	}
 	policy := model.BillingStatementReadPolicy{BatchTimeout: billingStatementVersionBatchTimeout, MaxGroups: billingStatementVersionMaxGroups, BeforeBatch: beforeBatch, ObserveFact: observe}
+	policy.ExplainUnitPrices = func(log *model.Log, row *model.CustomerExportRow) {
+		attachCustomerExportBillingExplanation(log, row, v.QuotaPerUnit)
+	}
 	statement, err := model.GetBillingCustomerStatement(ctx, v.UserId, v.PeriodStart, v.PeriodEndExclusive-1, "api_key", 0, "", "", policy)
 	if err != nil {
 		return err
@@ -184,7 +178,7 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 	if err != nil {
 		return err
 	}
-	if err := GenerateBillingStatementVersionArtifacts(ctx, v); err != nil {
+	if err := GenerateBillingStatementVersionArtifacts(ctx, v, filters.FieldVersion); err != nil {
 		return err
 	}
 	if err := model.CheckBillingStatementGeneration(ctx, v, job); err != nil {

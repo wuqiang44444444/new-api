@@ -168,6 +168,7 @@ export interface ChannelOtherSettings {
     | 'minimax_official_video_v2'
     | 'nexhina_hailuo_v2'
     | 'nexhina_modelark_v3'
+    | 'jdcloud_modelark_v3'
     | 'modelark_v3_volcengine'
     | 'modelark_v3_byteplus'
     | 'modelark_v3_cmcc'

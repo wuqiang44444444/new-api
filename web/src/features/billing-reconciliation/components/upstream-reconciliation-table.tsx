@@ -1,3 +1,20 @@
+import { ArrowDown01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,23 +33,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowDown01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
-import { useEffect, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { ErrorState } from '@/components/error-state'
-import { LoadingState } from '@/components/loading-state'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
 
 import { billingModeLabel, formatCustomerStatementQuota } from '../lib'
 import type {
@@ -160,6 +161,7 @@ export function UpstreamReconciliationTable(
             <TableHead>{t('Original amount status')}</TableHead>
             <TableHead className='text-right'>{t('Actions')}</TableHead>
             <TableHead>{t('Billing mode')}</TableHead>
+            <TableHead>{t('Unit price')}</TableHead>
             <TableHead className='text-right'>{t('Requests')}</TableHead>
             <TableHead className='text-right'>{t('Input tokens')}</TableHead>
             <TableHead className='text-right'>
@@ -303,6 +305,9 @@ function ChannelRow(props: {
         </Button>
       </TableCell>
       <TableCell>—</TableCell>
+      <TableCell>
+        <BillingUnitPriceValues prices={channel.unit_prices} summary />
+      </TableCell>
       <UsageCell parent value={usage.requests} />
       <UsageCell parent value={usage.input_tokens} />
       <UsageCell
@@ -436,6 +441,9 @@ function ChannelModelRow(props: {
           {t(billingModeLabel(props.model.billing_mode))}
         </Badge>
       </TableCell>
+      <TableCell>
+        <BillingUnitPriceValues prices={props.model.unit_prices} summary />
+      </TableCell>
       <UsageCell value={props.model.usage.requests} />
       <UsageCell value={tokenBilling ? props.model.usage.input_tokens : null} />
       <UsageCell
@@ -524,7 +532,7 @@ function ChannelModelPage(props: {
   if (query.isPending) {
     return (
       <TableRow ref={firstModelRowRef}>
-        <TableCell colSpan={17}>
+        <TableCell colSpan={18}>
           <LoadingState />
         </TableCell>
       </TableRow>
@@ -533,7 +541,7 @@ function ChannelModelPage(props: {
   if (query.isError) {
     return (
       <TableRow>
-        <TableCell colSpan={17}>
+        <TableCell colSpan={18}>
           <ErrorState
             title={t('Unable to load upstream reconciliation')}
             onRetry={() => void query.refetch()}
@@ -559,7 +567,7 @@ function ChannelModelPage(props: {
         />
       ))}
       <TableRow>
-        <TableCell colSpan={17}>
+        <TableCell colSpan={18}>
           <BillingPagination
             label={t('Model pages')}
             page={page}

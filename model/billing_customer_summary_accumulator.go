@@ -105,6 +105,8 @@ func (a *billingCustomerSummary) finish(ctx context.Context, statement BillingCu
 		}
 	}
 
+	groupPrices := make(map[int64]billingUnitPriceSet)
+	var statementPrices billingUnitPriceSet
 	for key, accumulator := range a.models {
 		finalizeBillingReconciliationUsage(&accumulator.model.Usage)
 		finalizeBillingReconciliationPrice(accumulator)
@@ -112,9 +114,15 @@ func (a *billingCustomerSummary) finish(ctx context.Context, statement BillingCu
 		accumulateBillingReconciliationQuality(&statement.DataQuality, accumulator.model.DataQuality)
 		group := a.groups[key.groupId]
 		group.Models = append(group.Models, accumulator.model)
+		prices := groupPrices[key.groupId]
+		prices.merge(accumulator.unitPrices, false)
+		groupPrices[key.groupId] = prices
 		accumulateBillingReconciliationUsage(&group.Usage, accumulator.model.Usage)
 	}
 	for key, group := range a.groups {
+		prices := groupPrices[key]
+		group.UnitPrices = prices.Prices
+		statementPrices.merge(prices, false)
 		name, ok := a.names[key]
 		if !ok || strings.TrimSpace(name) == "" {
 			group.Deleted = key > 0 && !ok
@@ -140,6 +148,7 @@ func (a *billingCustomerSummary) finish(ctx context.Context, statement BillingCu
 		accumulateBillingReconciliationUsage(&statement.Summary, group.Usage)
 	}
 	finalizeBillingReconciliationUsage(&statement.Summary)
+	statement.UnitPrices = statementPrices.Prices
 	finalizeBillingCustomerStatementOriginalQuota(&statement)
 	finalizeBillingReconciliationQuality(&statement.DataQuality)
 	statement.DiscountCombinations = a.combinations.finalize()

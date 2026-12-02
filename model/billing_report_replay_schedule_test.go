@@ -3,10 +3,80 @@ package model
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLateLogExpandsPendingBillingUpgradeToBothReports(t *testing.T) {
+	db, start, _ := setupBillingReportTest(t)
+	ctx := t.Context()
+	today := start + 120*billingReportDaySeconds
+	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
+	period, err := ResolveUsageAnalyticsPeriod("day", date, time.Now().Unix())
+	require.NoError(t, err)
+	const taskID, runner = "billing-test", "runner"
+	require.NoError(t, db.Create(&Log{UserId: 7, ModelName: "image", Type: LogTypeConsume,
+		CreatedAt: start + 1, Quota: 100, RequestId: "original"}).Error)
+	require.NoError(t, BuildBillingReportDay(ctx, start, taskID, runner, nil, nil))
+	require.NoError(t, BuildUsageReportDay(ctx, date, taskID, runner, nil))
+	require.NoError(t, db.Model(&billingReportGeneration{}).Where("start = ?", start).
+		Update("detail_projection_version", 0).Error)
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	_, err = DiscoverCustomerOriginalReplayDays(ctx, today, today)
+	require.NoError(t, err)
+	originalScopes, err := DailyReportScopes(ctx, start, today, today, false)
+	require.NoError(t, err)
+	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}}, originalScopes)
+	originalRevisions, err := DailyReportRebuildRevisions(ctx, originalScopes)
+	require.NoError(t, err)
+	require.Positive(t, originalRevisions[start])
+
+	require.NoError(t, db.Create(&Log{UserId: 7, ModelName: "image", Type: LogTypeConsume,
+		CreatedAt: start + 2, Quota: 30, RequestId: "late-image", PromptTokens: 25, CompletionTokens: 10,
+		Other: `{"request_path":"/v1/images/edits","billing_unit":"token","usage_semantic":"openai","completed_image_count":1,"image_token_usage":{"image_input":20,"image_output":10}}`,
+	}).Error)
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	next, revision, due, usageOnly, err := NextDailyReportDay(ctx, today, today)
+	require.NoError(t, err)
+	require.True(t, due)
+	require.Equal(t, start, next)
+	scopes, err := DailyReportScopes(ctx, next, today, today, usageOnly)
+	require.NoError(t, err)
+	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}, scopes)
+	require.Greater(t, revision, originalRevisions[start])
+	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
+	require.NoError(t, err)
+	require.Equal(t, revision, revisions[start])
+
+	staged, err := WithDailyReportLogBoundary(StageDailyReport(ctx))
+	require.NoError(t, err)
+	require.NoError(t, BuildBillingReportDay(staged, start, taskID, runner, nil, nil))
+	require.NoError(t, BuildUsageReportDay(staged, date, taskID, runner, nil))
+	require.NoError(t, PublishScheduledDailyReport(staged, scopes, taskID, runner, start, revisions))
+
+	end := start + billingReportDaySeconds - 1
+	pinned, manifest, err := ResolveBillingReport(ctx, start, end, "")
+	require.NoError(t, err)
+	require.Equal(t, 1, manifest.PublishedDays)
+	statement, err := GetBillingCustomerStatement(pinned, 7, start, end, "api_key", 0, "", "")
+	require.NoError(t, err)
+	usage, _, err := GetPublishedUsageCustomer(ctx, period, 7, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 130, statement.Summary.NetQuota)
+	assert.Equal(t, statement.Summary.NetQuota, usage.Total.NetQuota)
+	assert.EqualValues(t, 2, usage.Total.TotalCalls)
+	assert.EqualValues(t, 20, usage.Total.TokenDetails["image_input"])
+	assert.EqualValues(t, 10, usage.Total.TokenDetails["image_output"])
+	require.NotNil(t, usage.Total.ActualImageCount)
+	assert.EqualValues(t, 1, *usage.Total.ActualImageCount)
+
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	var pending int64
+	require.NoError(t, db.Model(&billingReportRebuild{}).Where("start = ?", start).Count(&pending).Error)
+	assert.Zero(t, pending)
+}
 
 func TestCustomerOriginalReplayDiscoverySchedulesOldDatesAutomatically(t *testing.T) {
 	db, today, _ := setupBillingReportTest(t)
@@ -20,16 +90,17 @@ func TestCustomerOriginalReplayDiscoverySchedulesOldDatesAutomatically(t *testin
 		{UserId: 7, Type: LogTypeConsume, CreatedAt: current + 1},
 	}).Error)
 	require.NoError(t, db.Create(&[]billingReportGeneration{
-		{ID: "old", Start: old, Published: true, OriginalReplayVersion: CustomerOriginalReplayVersion - 1},
-		{ID: "current", Start: current, Published: true, OriginalReplayVersion: CustomerOriginalReplayVersion},
+		{ID: "old", Start: old, Published: true, OriginalReplayVersion: CustomerOriginalReplayVersion},
+		{ID: "current", Start: current, Published: true, OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion},
 	}).Error)
 	require.NoError(t, db.Create(&billingReportSourceCursor{
-		ID: billingReportReplayCursorID, OriginalReplayVersion: CustomerOriginalReplayVersion - 1,
+		ID: billingReportReplayCursorID, OriginalReplayVersion: CustomerOriginalReplayVersion,
 	}).Error)
 	require.NoError(t, db.Create(&[]billingReportHead{
 		{Start: old, Generation: "old"},
 		{Start: current, Generation: "current"},
 	}).Error)
+	require.NoError(t, db.Create(&usageReportDay{Start: current, Generation: "current-usage", MeterVersion: usageReportMeterVersion}).Error)
 	more, err := DiscoverCustomerOriginalReplayDays(ctx, today, today)
 	require.NoError(t, err)
 	assert.True(t, more)
@@ -91,4 +162,44 @@ func TestDailyReportSelectsYesterdayBeforeAutomaticOriginalReplay(t *testing.T) 
 	require.True(t, due)
 	assert.Equal(t, old, next)
 	assert.Positive(t, revision)
+}
+
+func TestDailyReportSchedulesRestoredHistoricalBoundaryBelowAppendCursor(t *testing.T) {
+	db, today, _ := setupBillingReportTest(t)
+	start := today - 120*billingReportDaySeconds
+	ctx := t.Context()
+	require.NoError(t, db.Create(&billingReportGeneration{
+		ID: "copied-bill", Start: start, Rows: 2, UpperLogID: 20, Published: true,
+		OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion,
+		HistoricalSource: dailyReportSourceDetails,
+	}).Error)
+	require.NoError(t, db.Create(&billingReportHead{Start: start, Generation: "copied-bill"}).Error)
+	require.NoError(t, db.Create(&usageReportDay{Start: start, Generation: "current-usage", MeterVersion: usageReportMeterVersion,
+		AsOf: start + 2*billingReportDaySeconds}).Error)
+	require.NoError(t, db.Create(&[]billingReportSourceCursor{
+		{ID: 1, UpperLogID: 1000},
+		{ID: billingReportReplayCursorID, OriginalReplayVersion: CustomerOriginalReplayVersion,
+			DetailProjectionVersion: CustomerBillingDetailProjectionVersion},
+	}).Error)
+	logs := []Log{
+		{Id: 19, CreatedAt: start + 1, Type: LogTypeConsume},
+		{Id: 20, CreatedAt: start + 2, Type: LogTypeConsume},
+	}
+	require.NoError(t, db.Create(&logs[0]).Error)
+	_, err := DiscoverCustomerOriginalReplayDays(ctx, today, today)
+	require.NoError(t, err)
+	_, err = DiscoverCustomerOriginalReplayDays(ctx, today, today)
+	require.NoError(t, err)
+	var rows int64
+	require.NoError(t, db.Model(&billingReportRebuild{}).Where("start = ?", start).Count(&rows).Error)
+	assert.Zero(t, rows)
+	require.NoError(t, db.Create(&logs[1]).Error)
+	now := today + int64(dailyReportCoverageRetryDelay.Seconds())
+	_, err = DiscoverCustomerOriginalReplayDays(ctx, today, now)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&billingReportRebuild{}).Where("start = ?", start).Count(&rows).Error)
+	assert.EqualValues(t, 1, rows)
+	scopes, err := DailyReportScopes(ctx, start, today, now, false)
+	require.NoError(t, err)
+	assert.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}}, scopes)
 }

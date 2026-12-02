@@ -80,7 +80,7 @@ func ObserveEvidenceDiskUsage(now int64, usedPercent float64) (bool, error) {
 	cutoff := now - 86400
 	payload := EvidenceCleanupPayload{TargetTimestamp: cutoff, Trigger: "disk_pressure"}
 	if _, err = model.CreateEvidenceCleanupSystemTask(cutoff, payload); err != nil {
-		if active, lookupErr := model.GetActiveSystemTask(model.SystemTaskTypeTaskRequestEvidenceRetention); lookupErr == nil && active != nil {
+		if errors.Is(err, model.ErrSystemTaskAlreadyActive) {
 			return false, nil
 		}
 		return false, err

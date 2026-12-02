@@ -52,7 +52,18 @@ func (coverage *upstreamEvidenceCoverage) flush(ctx context.Context, items map[p
 	if err := flushRecoveredDetailSeconds(ctx, coverage.rows); err != nil {
 		return err
 	}
+	if err := loadUpstreamUsageReceipts(ctx, coverage.rows); err != nil {
+		return err
+	}
 	for i, row := range coverage.rows {
+		accumulateUpstreamCancellation(&items[coverage.keys[i]].Usage.Cancellation, upstreamCancellationTotal(row.Cancellation))
+		if row.Event == "call" || row.Event == "task_call" || row.Event == "channel_test" {
+			prices := row.UnitPrices
+			if row.nativeRatioPrices {
+				prices = nativeTokenSummaryRates(prices, row.OutputTokens, row.CacheReadTokens, row.CacheWriteTokens, row.CacheWrites)
+			}
+			items[coverage.keys[i]].unitPrices.observe(prices)
+		}
 		q := ensureBillingReconciliationQuality(&items[coverage.keys[i]].DataQuality)
 		q.RecoveredBillingSecondsRows += row.DataQuality.RecoveredBillingSecondsRows
 		q.RefundedTaskHoldRows += row.DataQuality.RefundedTaskHoldRows

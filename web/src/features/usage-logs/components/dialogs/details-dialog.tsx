@@ -180,6 +180,66 @@ function BillingBreakdown(props: {
 }) {
   const { t } = useTranslation()
   const { log, other, isAdmin } = props
+  const facts = other.billing_facts
+  if (facts?.image_task_fully_refunded) {
+    const precharge = facts.image_precharge
+    return (
+      <>
+        <DetailSection label={t('Billing Details')}>
+          <DetailRow
+            label={t('Settlement')}
+            value={t('Customer-refunded task hold')}
+          />
+          <DetailRow
+            label={t('Billing Mode')}
+            value={t(billingModeLabel(facts.billing_mode))}
+          />
+          {facts.billing_mode === 'per_image' && (
+            <DetailRow
+              label={t('Billable image count')}
+              value={facts.billable_image_count ?? t('Not recorded')}
+            />
+          )}
+          <OriginalAmountRows log={log} facts={facts} />
+          <DetailRow
+            label={t('Total Cost')}
+            value={formatLogQuota(log.quota)}
+            mono
+          />
+        </DetailSection>
+        {precharge && (
+          <DetailSection label={t('Precharge calculation')}>
+            {precharge.unit_price_usd != null && (
+              <DetailRow
+                label={t(
+                  facts.billing_mode === 'per_image'
+                    ? 'Price per image'
+                    : 'Price per request'
+                )}
+                value={formatBillingCurrencyFromUSD(precharge.unit_price_usd, {
+                  digitsLarge: 4,
+                  digitsSmall: 6,
+                  abbreviate: false,
+                })}
+                mono
+              />
+            )}
+            {precharge.image_count != null && (
+              <DetailRow
+                label={t('Estimated image count')}
+                value={precharge.image_count}
+              />
+            )}
+            <DetailRow
+              label={t('Precharged amount')}
+              value={formatLogQuota(precharge.quota)}
+              mono
+            />
+          </DetailSection>
+        )}
+      </>
+    )
+  }
   const taskCost = buildTaskCostSummary(log.type, log.quota, other)
   const isPerCall = isPerCallBilling(other.model_price)
   const isClaude = other.claude === true
@@ -750,10 +810,16 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     })
   }
 
-  if (other.image && other.image_output) {
+  const billableImageInput =
+    other.admin_info?.image_billing_input_tokens ?? other.image_output
+  if (
+    other.image &&
+    billableImageInput != null &&
+    imageUsage?.image_input == null
+  ) {
     rows.push({
-      label: t('Image Tokens'),
-      value: other.image_output.toLocaleString(),
+      label: t('Image In'),
+      value: billableImageInput.toLocaleString(),
     })
   }
 
@@ -864,6 +930,7 @@ function FullLogDetailsDialog(props: DetailsDialogProps) {
   const isTieredBilling =
     isConsume &&
     !isViolation &&
+    !other?.billing_facts?.image_task_fully_refunded &&
     other?.billing_mode === 'tiered_expr' &&
     !!other?.expr_b64
   const pricingData = usePricingData(props.open && isTieredBilling)

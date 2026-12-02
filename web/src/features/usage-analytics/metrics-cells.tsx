@@ -42,14 +42,27 @@ export function UsageTokensCell(props: { metrics: UsageTokenMetrics }) {
   const missing = m.rows_missing_tokens ?? 0
   const total = m.input_tokens + m.output_tokens
   const details = [
-    [t('Image input tokens'), m.token_details?.image_input],
-    [t('Image output tokens'), m.token_details?.image_output],
+    [
+      t('Image input tokens'),
+      m.token_details?.image_input,
+      m.image_input_missing_rows,
+    ],
+    [
+      t('Image output tokens'),
+      m.token_details?.image_output,
+      m.image_output_missing_rows,
+    ],
     [t('Audio input tokens'), m.token_details?.audio_input],
     [t('Audio output tokens'), m.token_details?.audio_output],
   ] as const
-  const mediaTokens = details.flatMap(([label, value]) =>
-    value == null ? [] : [`${label} ${formatNumber(value)}`]
-  )
+  const mediaTokens = details.flatMap(([label, value, missingRows]) => {
+    if (value == null && !missingRows) return []
+    let subtotal = value == null ? '—' : formatNumber(value)
+    if (missingRows) {
+      subtotal += ` (${t('{{count}} rows unrecorded', { count: missingRows })})`
+    }
+    return [`${label} ${subtotal}`]
+  })
   return (
     <div className='flex flex-col gap-0.5 text-sm tabular-nums'>
       <span className='font-medium'>
@@ -72,6 +85,11 @@ export function UsageTokensCell(props: { metrics: UsageTokenMetrics }) {
           <> · {t('{{count}} rows unrecorded', { count: missing })}</>
         )}
       </span>
+      {m.historical_image_coverage_unknown && (
+        <span className='text-muted-foreground text-xs'>
+          {t('Image output tokens')} · {t('Incomplete usage details')}
+        </span>
+      )}
       {mediaTokens.length > 0 && (
         <span className='text-muted-foreground text-xs'>
           {mediaTokens.join(' · ')}

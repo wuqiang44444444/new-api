@@ -12,9 +12,10 @@ import (
 const UsageReportTaskType = "usage_report_day"
 
 const (
-	usageReportMeterVersion = 10
+	usageReportMeterVersion = 12
 	// Version 4 was the first to distinguish frozen billing tokens from telemetry.
 	frozenBillingTokenMeterVersion = 4
+	imageEvidenceUsageMeterVersion = 12
 )
 
 type usageReportDay struct {
@@ -88,6 +89,10 @@ type PublishedUsageReport struct {
 }
 
 func BuildUsageReportDay(ctx context.Context, day string, taskID string, runnerID string, beforeBatch func(context.Context) error) error {
+	return buildUsageReportDay(ctx, day, taskID, runnerID, beforeBatch, nil)
+}
+
+func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, beforeBatch func(context.Context) error, retained *usageReportDay) error {
 	now := common.GetTimestamp()
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	period, err := ResolveUsageAnalyticsPeriod(UsageAnalyticsPeriodDay, day, now)
@@ -113,6 +118,37 @@ func BuildUsageReportDay(ctx context.Context, day string, taskID string, runnerI
 	agg, err := runUsageAggregation(withDailyReportLogOrder(ctx), period, opts)
 	if err != nil {
 		return err
+	}
+	if retained != nil {
+		if !agg.crossDayImageRefund || agg.scannedLogRows != 0 {
+			return errRetainedUsageEvidenceInsufficient
+		}
+		if err := verifyRetainedUsageCoverage(ctx, db, retained.Generation, agg, false); err != nil {
+			return err
+		}
+		// The retained day had no in-day log input. The candidate preserves
+		// its published usage and funds boundary through the linked tasks.
+		incomplete = retained.Incomplete
+	}
+
+	// Rebuilds with the same retained source set must reconcile to the old
+	// financial and usage facts before advancing the public pointer.
+	if retained == nil {
+		var prior usageReportDay
+		if err := db.WithContext(ctx).Where("start = ?", period.StartTimestamp).Limit(1).Find(&prior).Error; err != nil {
+			return err
+		}
+		if prior.MeterVersion >= 10 && prior.MeterVersion < imageEvidenceUsageMeterVersion &&
+			prior.HistoricalSource == "" && prior.UpperLogID > 0 && prior.SourceRows == agg.scannedLogRows {
+			if err := verifyRetainedUsageCoverage(ctx, db, prior.Generation, agg, true); err != nil {
+				if errors.Is(err, errRetainedUsageEvidenceInsufficient) {
+					return recordDailyReportCoverageIssue(ctx, dailyReportStage{
+						Start: period.StartTimestamp, Kind: DailyReportUsage, SourceRows: agg.scannedLogRows,
+					}, errDailyReportCoverageDecreased)
+				}
+				return err
+			}
+		}
 	}
 
 	data := make(map[int]*usageReportDayData)
@@ -172,6 +208,9 @@ func BuildUsageReportDay(ctx context.Context, day string, taskID string, runnerI
 		return err
 	}
 	var priorData usageReportDayData
+	if retained != nil && prior.Generation != retained.Generation {
+		return errDailyReportSourceChanged
+	}
 	if prior.DetailGeneration != "" {
 		raw, err := dailyReportPayload(ctx, db, prior.Generation, reportUsagePayload, 0, prior.Payload)
 		if err != nil {
@@ -262,6 +301,9 @@ func BuildUsageReportDay(ctx context.Context, day string, taskID string, runnerI
 	coverage := dailyReportLogScanCoverage(ctx, agg.scannedLogRows, agg.logRevision)
 	stage := dailyReportStage{OriginalReplayVersion: CustomerOriginalReplayVersion, UsageMeterVersion: usageReportMeterVersion, Start: period.StartTimestamp, Kind: DailyReportUsage, Generation: generation,
 		Previous: prior.Generation, AsOf: now, UpperLogID: upper, SourceRows: coverage.Rows, SourceRevision: coverage.Revision, Dependencies: dependencies, Incomplete: incomplete, RankReady: true}
+	if retained != nil && retained.HistoricalSource == dailyReportSourceSummary {
+		stage.HistoricalSource, stage.HistoricalMeterVersion = dailyReportSourceSummary, usageReportMeterVersion
+	}
 	if prior.Generation == "" && incomplete && coverage.Rows == 0 && len(agg.customer) == 0 && len(agg.upstream) == 0 {
 		stage.HistoricalSource = dailyReportSourceMissing
 	}
@@ -375,7 +417,7 @@ func loadPublishedUsageReport(ctx context.Context, period UsageAnalyticsPeriod, 
 				if err := common.UnmarshalJsonStr(string(row.Overview), &metrics); err != nil {
 					return nil, result, err
 				}
-				agg.overview[usageOverviewKey{user: row.UserID, day: index}] = metrics.accumulator()
+				agg.overview[usageOverviewKey{user: row.UserID, day: index}] = metrics.publishedAccumulator(head)
 				continue
 			}
 			if overview && head.HistoricalSource == "" {
@@ -395,7 +437,7 @@ func loadPublishedUsageReport(ctx context.Context, period UsageAnalyticsPeriod, 
 				if len(data.Customers) != 0 {
 					totals := new(usageMetricsAcc)
 					for _, leaf := range data.Customers {
-						totals.merge(leaf.Metrics.accumulator())
+						totals.merge(leaf.Metrics.publishedAccumulator(head))
 					}
 					agg.overview[usageOverviewKey{user: row.UserID, day: index}] = totals
 				}
@@ -408,7 +450,7 @@ func loadPublishedUsageReport(ctx context.Context, period UsageAnalyticsPeriod, 
 					if err := common.UnmarshalJsonStr(string(row.Overview), &metrics); err != nil {
 						return nil, result, err
 					}
-					agg.overview[usageOverviewKey{user: row.UserID, day: index}] = metrics.accumulator()
+					agg.overview[usageOverviewKey{user: row.UserID, day: index}] = metrics.publishedAccumulator(head)
 				}
 			}
 			for _, leaf := range data.Customers {
@@ -418,13 +460,13 @@ func loadPublishedUsageReport(ctx context.Context, period UsageAnalyticsPeriod, 
 						mode = BillingReconciliationModeUnknown
 					}
 					key := usageCustomerKey{day: index, token: leaf.Token, model: leaf.Model, billingMode: mode}
-					agg.mergeCustomer(row.UserID, key, leaf.Metrics.accumulator(), false)
+					agg.mergeCustomer(row.UserID, key, leaf.Metrics.publishedAccumulator(head), false)
 				}
 			}
 			for _, leaf := range data.Upstream {
 				if upstream {
 					key := usageUpstreamKey{day: index, channel: leaf.Channel, model: leaf.Model, mode: leaf.Mode, fallback: leaf.Fallback, urlKey: leaf.URLKey, urlName: leaf.URLName, name: leaf.Name}
-					acc := leaf.Metrics.accumulator()
+					acc := leaf.Metrics.publishedAccumulator(head)
 					meterVersion := head.MeterVersion
 					if head.HistoricalSource != "" {
 						meterVersion = head.HistoricalMeterVersion
@@ -497,7 +539,9 @@ func getPublishedUsageCustomer(ctx context.Context, period UsageAnalyticsPeriod,
 					item.TokenUsage = &UsageReportRankTokenUsage{
 						InputTokens: metrics.InputTokens, OutputTokens: metrics.OutputTokens,
 						CacheReadTokens: metrics.CacheReadTokens, CacheWriteTokens: metrics.CacheWriteTokens,
-						TokenDetails: metrics.TokenDetails,
+						TokenDetails:          metrics.TokenDetails,
+						ImageInputMissingRows: metrics.ImageInputMissingRows, ImageOutputMissingRows: metrics.ImageOutputMissingRows,
+						HistoricalImageCoverageUnknown: metrics.HistoricalImageCoverageUnknown,
 					}
 				case BillingReconciliationModeUnknown:
 					item.MissingTokens = metrics.RowsMissingTokens

@@ -1,6 +1,9 @@
 package model
 
-import "github.com/QuantumNous/new-api/pkg/billingexpr"
+import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+)
 
 // Read-only selection of accepted evidence for logs and delayed delivery.
 func (task *Task) AcceptedBillingCalculation() *billingexpr.Calculation {
@@ -19,6 +22,9 @@ func (task *Task) AcceptedBillingCalculation() *billingexpr.Calculation {
 // Task events book a reservation, a difference against it, or a full refund.
 // Use the corresponding recorded pre-discount amounts from those same events.
 func TaskStatementOriginalQuota(task *Task, event TaskBillingDelivery, logType int) *int {
+	if isImageStatementFullRefund(task, event, logType) {
+		return common.GetPointer(0)
+	}
 	billing := task.PrivateData.BillingContext
 	async := task.PrivateData.AsyncBilling
 	if billing == nil || async == nil {

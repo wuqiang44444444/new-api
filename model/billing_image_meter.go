@@ -13,14 +13,14 @@ import (
 // BillingImageTotals keeps gateway pricing quantities separate from delivery
 // counts and from native channel tests.
 type BillingImageTotals struct {
-	BillableImages               int64 `json:"billable_images,omitempty"`
-	BillableImageMissingRows     int64 `json:"billable_image_missing_rows,omitempty"`
-	TestBillableImages           int64 `json:"test_billable_images,omitempty"`
-	TestBillableImageMissingRows int64 `json:"test_billable_image_missing_rows,omitempty"`
+	BillableImages               *int64 `json:"billable_images,omitempty"` // nil when no row supplied a verified quantity
+	BillableImageMissingRows     int64  `json:"billable_image_missing_rows,omitempty"`
+	TestBillableImages           int64  `json:"test_billable_images,omitempty"`
+	TestBillableImageMissingRows int64  `json:"test_billable_image_missing_rows,omitempty"`
 }
 
 func (m *BillingImageTotals) add(other BillingImageTotals) {
-	m.BillableImages += other.BillableImages
+	m.observe(other.BillableImages, other.BillableImages != nil, false)
 	m.BillableImageMissingRows += other.BillableImageMissingRows
 	m.TestBillableImages += other.TestBillableImages
 	m.TestBillableImageMissingRows += other.TestBillableImageMissingRows
@@ -40,8 +40,10 @@ func (m *BillingImageTotals) observe(count *int64, applicable, test bool) {
 	}
 	if count == nil {
 		m.BillableImageMissingRows++
+	} else if m.BillableImages == nil {
+		m.BillableImages = count
 	} else {
-		m.BillableImages += *count
+		m.BillableImages = common.GetPointer(*m.BillableImages + *count)
 	}
 }
 

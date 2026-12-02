@@ -103,6 +103,9 @@ func ResolveUsageAnalyticsPeriod(period string, date string, now int64) (UsageAn
 // UsageAnalyticsMetrics 是一个分组位置在一日或整个范围的用量、金额与质量。
 // 明确的 0 显示 0；无证据计缺失行数；不适用留空。
 type UsageAnalyticsMetrics struct {
+	// Only used while validating a rebuild against the legacy snapshot.
+	legacyImageInputAsOutput int64
+
 	CacheWrites *BillingCacheWrites `json:"cache_writes,omitempty"`
 	BillingImageTotals
 	BillingTokensApplicable bool             `json:"billing_tokens_applicable,omitempty"`
@@ -114,16 +117,21 @@ type UsageAnalyticsMetrics struct {
 	CancelledCalls          int64            `json:"cancelled_calls"`
 	OtherResultCalls        int64            `json:"other_result_calls"`
 
-	InputTokens                   int64            `json:"input_tokens"`
-	OutputTokens                  int64            `json:"output_tokens"`
-	CacheReadTokens               int64            `json:"cache_read_tokens"`
-	CacheWriteTokens              int64            `json:"cache_write_tokens"`
-	CacheWritePricingAdjustedRows int64            `json:"cache_write_pricing_adjusted_rows,omitempty"`
-	ImageCount                    int64            `json:"image_count"`
-	ImageCountKnown               bool             `json:"image_count_known,omitempty"`
-	ImageCountMissingRows         int64            `json:"image_count_missing_rows,omitempty"`
-	Seconds                       *decimal.Decimal `json:"seconds,omitempty"`
-	SecondsMissingRows            int64            `json:"seconds_missing_rows,omitempty"`
+	InputTokens                    int64            `json:"input_tokens"`
+	OutputTokens                   int64            `json:"output_tokens"`
+	CacheReadTokens                int64            `json:"cache_read_tokens"`
+	CacheWriteTokens               int64            `json:"cache_write_tokens"`
+	CacheWritePricingAdjustedRows  int64            `json:"cache_write_pricing_adjusted_rows,omitempty"`
+	ImageCount                     int64            `json:"image_count"`
+	ImageCountKnown                bool             `json:"image_count_known,omitempty"`
+	ActualImageCount               *int64           `json:"actual_image_count,omitempty"`
+	ActualImageCountMissingRows    int64            `json:"actual_image_count_missing_rows,omitempty"`
+	ImageInputMissingRows          int64            `json:"image_input_missing_rows,omitempty"`
+	HistoricalImageCoverageUnknown bool             `json:"historical_image_coverage_unknown,omitempty"`
+	ImageOutputMissingRows         int64            `json:"image_output_missing_rows,omitempty"`
+	ImageCountMissingRows          int64            `json:"image_count_missing_rows,omitempty"`
+	Seconds                        *decimal.Decimal `json:"seconds,omitempty"`
+	SecondsMissingRows             int64            `json:"seconds_missing_rows,omitempty"`
 
 	GrossQuota  int64 `json:"gross_quota"`
 	RefundQuota int64 `json:"refund_quota"`
@@ -206,6 +214,7 @@ func (a *usageMetricsAcc) addCoefficient(value decimal.Decimal) {
 
 func (a *usageMetricsAcc) mergeTokens(source UsageAnalyticsMetrics) {
 	mergeUsageTokenDetails(&a.m.TokenDetails, source.TokenDetails)
+	a.m.legacyImageInputAsOutput += source.legacyImageInputAsOutput
 	a.m.InputTokens += source.InputTokens
 	a.m.OutputTokens += source.OutputTokens
 	a.m.CacheReadTokens += source.CacheReadTokens
@@ -218,6 +227,17 @@ func (a *usageMetricsAcc) mergeTokens(source UsageAnalyticsMetrics) {
 	a.m.ImageCount += source.ImageCount
 	a.m.ImageCountKnown = a.m.ImageCountKnown || source.ImageCountKnown
 	a.m.ImageCountMissingRows += source.ImageCountMissingRows
+	if source.ActualImageCount != nil {
+		count := *source.ActualImageCount
+		if a.m.ActualImageCount != nil {
+			count += *a.m.ActualImageCount
+		}
+		a.m.ActualImageCount = &count
+	}
+	a.m.ActualImageCountMissingRows += source.ActualImageCountMissingRows
+	a.m.ImageInputMissingRows += source.ImageInputMissingRows
+	a.m.ImageOutputMissingRows += source.ImageOutputMissingRows
+	a.m.HistoricalImageCoverageUnknown = a.m.HistoricalImageCoverageUnknown || source.HistoricalImageCoverageUnknown
 	a.m.SecondsMissingRows += source.SecondsMissingRows
 	a.m.GrossQuota += source.GrossQuota
 	a.m.RefundQuota += source.RefundQuota

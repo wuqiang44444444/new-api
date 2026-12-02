@@ -12,9 +12,10 @@ import (
 )
 
 type billingReportRebuild struct {
-	Start                 int64 `gorm:"primaryKey;autoIncrement:false"`
-	RequestedAt           int64
-	OriginalReplayVersion int
+	Start                   int64 `gorm:"primaryKey;autoIncrement:false"`
+	RequestedAt             int64
+	OriginalReplayVersion   int
+	DetailProjectionVersion int
 }
 
 // RequestBillingReportRebuild records the date, not a new worker. The normal
@@ -25,7 +26,7 @@ func RequestBillingReportRebuild(ctx context.Context, date string) error {
 		return common.NewMessage("Invalid billing report date")
 	}
 	return DB.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "start"}}, DoUpdates: clause.AssignmentColumns([]string{"requested_at", "original_replay_version"}),
+		Columns: []clause.Column{{Name: "start"}}, DoUpdates: clause.AssignmentColumns([]string{"requested_at", "original_replay_version", "detail_projection_version"}),
 	}).Create(&billingReportRebuild{Start: day.Unix(), RequestedAt: time.Now().UnixNano()}).Error
 }
 
@@ -135,10 +136,13 @@ func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error)
 // A bounded append cursor discovers historical rows even when their created_at
 // predates the periodic lookback. The small overlap covers out-of-order commits.
 type billingReportSourceCursor struct {
-	ID                    int `gorm:"primaryKey;autoIncrement:false"`
-	UpperLogID            int64
-	OriginalReplayVersion int
-	ReplayBefore          int64
+	ID                      int `gorm:"primaryKey;autoIncrement:false"`
+	UpperLogID              int64
+	OriginalReplayVersion   int
+	DetailProjectionVersion int
+	ReplayBefore            int64
+	RestorationBefore       int64
+	RestorationReviewAt     int64
 }
 
 func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
@@ -172,7 +176,9 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 		day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).Unix()
 		byDay[day] = append(byDay[day], row.ID)
 	}
+	requestedAt := time.Now().UnixNano()
 	dirty := make([]billingReportRebuild, 0, len(byDay))
+	dirtyDates := make([]int64, 0, len(byDay))
 	for start, ids := range byDay {
 		var head billingReportHead
 		if err := db.Where("start = ?", start).Limit(1).Find(&head).Error; err != nil {
@@ -186,7 +192,8 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 			return err
 		}
 		if included < int64(len(ids)) {
-			dirty = append(dirty, billingReportRebuild{Start: start, RequestedAt: time.Now().UnixNano()})
+			dirty = append(dirty, billingReportRebuild{Start: start, RequestedAt: requestedAt})
+			dirtyDates = append(dirtyDates, start)
 		}
 	}
 	if len(logs) == 2000 {
@@ -195,6 +202,12 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if len(dirty) > 0 {
 			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "start"}}, DoNothing: true}).CreateInBatches(dirty, 100).Error; err != nil {
+				return err
+			}
+			// A late source needs both projections, even if a version upgrade
+			// for the same day could have skipped the current side.
+			if err := tx.Model(&billingReportRebuild{}).Where("start IN ? AND original_replay_version > 0", dirtyDates).
+				Updates(map[string]any{"requested_at": requestedAt, "original_replay_version": 0, "detail_projection_version": 0}).Error; err != nil {
 				return err
 			}
 		}

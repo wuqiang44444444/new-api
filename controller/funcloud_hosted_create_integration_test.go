@@ -47,10 +47,19 @@ func TestSynlinkMiniHostedAudioWithDirectVideo(t *testing.T) {
 	}
 }
 
+func TestJDCloudSeedanceHostedAndDirectMedia(t *testing.T) {
+	for _, outcome := range []string{"accepted", "mixed_audio", "mixed_wrong_slot", "other_user"} {
+		t.Run(outcome, func(t *testing.T) {
+			testHostedVideoCreation(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, outcome, "sdan-2.5-hz")
+		})
+	}
+}
+
 func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, outcome, providerModel string) {
 	t.Helper()
 	directURL := outcome == "direct_url" || outcome == "direct_url_without_library"
 	mixed := outcome == "mixed_audio" || outcome == "mixed_wrong_slot" || outcome == "mixed_invalid_role"
+	withOpaqueReference := protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && outcome == "accepted"
 	objectKey := "assets/hosted.png"
 	if mixed {
 		objectKey = "assets/hosted.mp3"
@@ -167,6 +176,9 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		if protocol == dto.VideoUpstreamProtocolViduModelArkV3 {
 			assert.Equal(t, "/api/v3/contents/generations/tasks", r.URL.Path)
 		}
+		if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+			assert.Equal(t, "/v1/task/contents/generations/tasks", r.URL.Path)
+		}
 		var attempt model.TaskCreateAttempt
 		if !assert.NoError(t, db.First(&attempt).Error) {
 			w.WriteHeader(500)
@@ -213,10 +225,17 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 			assert.Equal(t, "reference_audio", payload.Content[1].Role)
 			assert.Equal(t, "reference_video", payload.Content[2].Role)
 			assert.Equal(t, "https://source.example/direct.mp4?one=1&two=2", payload.Content[2].VideoURL.URL)
-		} else if protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || protocol == dto.VideoUpstreamProtocolViduModelArkV3 {
+		} else if protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || protocol == dto.VideoUpstreamProtocolViduModelArkV3 || protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 			assert.NotContains(t, string(body), "real_person_mode")
 			assert.NotContains(t, string(body), "omni_reference_task_type")
-			assert.NotContains(t, string(body), "asset://")
+			if withOpaqueReference {
+				require.Len(t, payload.Content, 4)
+				require.NotNil(t, payload.Content[3].ImageURL)
+				assert.Equal(t, "asset://provider-opaque", payload.Content[3].ImageURL.URL)
+				assert.Equal(t, "reference_image", payload.Content[3].Role)
+			} else {
+				assert.NotContains(t, string(body), "asset://")
+			}
 			assert.Equal(t, "https://source.example/direct.png?one=1&two=2", payload.Content[2].ImageURL.URL)
 			assert.Equal(t, "image_url", payload.Content[2].Type)
 			expectedRole := "reference_image"
@@ -284,7 +303,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		channel.ModelMapping = common.GetPointer(string(mapping))
 	}
 	settings := dto.ChannelOtherSettings{VideoUpstreamProtocol: protocol, AssetUpstreamProtocol: dto.AssetUpstreamProtocolFunCloudHosted}
-	if outcome == "non_hosted" || outcome == "direct_url_without_library" {
+	if outcome == "non_hosted" || outcome == "direct_url_without_library" || protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 		settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolNone
 	}
 	channel.SetOtherSettings(settings)
@@ -308,7 +327,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		role = "first_frame"
 	}
 	payload := map[string]any{"model": "customer-funcloud", "duration": 4, "content": []any{map[string]any{"type": "text", "text": "Landscape"}, map[string]any{"type": mediaType, "role": role, mediaType: map[string]any{"url": reference}}}}
-	if protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || protocol == dto.VideoUpstreamProtocolViduModelArkV3 {
+	if protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || protocol == dto.VideoUpstreamProtocolViduModelArkV3 || protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 		payload["return_last_frame"] = true
 		directRole := "reference_image"
 		if outcome == "keyframes" {
@@ -326,6 +345,9 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		} else {
 			payload["content"] = append(payload["content"].([]any), map[string]any{"type": "image_url", "role": directRole, "image_url": map[string]any{"url": "https://source.example/direct.png?one=1&two=2"}})
 		}
+	}
+	if withOpaqueReference {
+		payload["content"] = append(payload["content"].([]any), map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "asset://provider-opaque"}})
 	}
 	body, err := common.Marshal(payload)
 	require.NoError(t, err)

@@ -49,6 +49,8 @@ func registerBillingReconciliationRoutes(apiRouter *gin.RouterGroup) {
 		// 统一上游对账：URL 分组汇总 + 渠道月度折扣编辑 + 明细，替代原有两个上游 Tab。
 		adminRoute.GET("/upstream-summary", controller.GetAdminUpstreamReconciliation)
 		adminRoute.GET("/upstream-details", controller.GetAdminUpstreamBillingDetails)
+		adminRoute.GET("/upstream-cancellations", controller.GetAdminUpstreamCancellations)
+		adminRoute.POST("/upstream-cancellations/sync", controller.PostAdminUpstreamCancellationSync)
 		adminRoute.POST("/upstream-exports", controller.CreateAdminUpstreamExport)
 		adminRoute.PUT("/upstream-discounts", controller.PutAdminProviderBillingDiscount)
 		adminRoute.POST("/upstream-discounts/initialize", controller.PostAdminProviderChannelDiscountInit)

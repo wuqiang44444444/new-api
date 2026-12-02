@@ -135,8 +135,9 @@ type BillingReconciliationUsage struct {
 }
 
 type BillingReconciliationModelSummary struct {
-	DiscountQuota             *int64   `json:"discount_quota,omitempty"`
-	EstimateReasons           []string `json:"estimate_reasons,omitempty"`
+	UnitPrices                []BillingUnitPrice `json:"unit_prices,omitempty"`
+	DiscountQuota             *int64             `json:"discount_quota,omitempty"`
+	EstimateReasons           []string           `json:"estimate_reasons,omitempty"`
 	originalQuota             decimal.Decimal
 	ModelName                 string                            `json:"model_name"`
 	BillingMode               string                            `json:"billing_mode"`
@@ -152,7 +153,8 @@ type BillingReconciliationModelSummary struct {
 }
 
 type BillingReconciliationGroupSummary struct {
-	EstimateReasons []string `json:"estimate_reasons,omitempty"`
+	UnitPrices      []BillingUnitPrice `json:"unit_prices,omitempty"`
+	EstimateReasons []string           `json:"estimate_reasons,omitempty"`
 	originalQuota   decimal.Decimal
 	Id              int64                               `json:"id"`
 	Name            string                              `json:"name"`
@@ -174,6 +176,7 @@ type BillingReconciliationDetailFilter struct {
 }
 
 type BillingCustomerStatement struct {
+	UnitPrices              []BillingUnitPrice                  `json:"unit_prices,omitempty"`
 	RecordedOriginalAmounts bool                                `json:"recorded_original_amounts,omitempty"`
 	EstimateReasons         []string                            `json:"estimate_reasons,omitempty"`
 	UserId                  int                                 `json:"user_id"`
@@ -213,6 +216,7 @@ type billingReconciliationLog struct {
 }
 
 type billingReconciliationModelAccumulator struct {
+	unitPrices                billingUnitPriceSet
 	model                     BillingReconciliationModelSummary
 	discountSeen              bool
 	discountRatio             float64
@@ -349,11 +353,12 @@ func finalizeBillingCustomerStatementOriginalQuota(statement *BillingCustomerSta
 // pre-discount original directly; historical rows lack it and fall back to
 // evidence-based classification.
 type upstreamTestPricingRecord struct {
-	Version       int    `json:"version"`
-	Mode          string `json:"mode"`
-	Status        string `json:"status"`
-	OriginalQuota *int64 `json:"original_quota"`
-	ExprVersion   int    `json:"expr_version,omitempty"`
+	Version       int     `json:"version"`
+	Mode          string  `json:"mode"`
+	Status        string  `json:"status"`
+	OriginalQuota *int64  `json:"original_quota"`
+	ExprVersion   int     `json:"expr_version,omitempty"`
+	QuotaPerUnit  float64 `json:"quota_per_unit,omitempty"`
 }
 
 const (
@@ -366,6 +371,7 @@ const (
 )
 
 type parsedBillingReconciliationLog struct {
+	unitPrices               []BillingUnitPrice
 	frozenBillableSeconds    *decimal.Decimal
 	frozenSecondsMissing     *bool
 	customerModel            string
@@ -388,6 +394,7 @@ type parsedBillingReconciliationLog struct {
 	completedImageCount      int64
 	billableImageCount       *int64
 	billableImageApplicable  bool
+	imageTaskFullyRefunded   bool
 	modelRatio               *float64
 	completionRatio          *float64
 	modelPrice               *float64
@@ -422,6 +429,10 @@ type parsedBillingReconciliationLog struct {
 	priceMarker              string
 	providerModel            string
 	unavailable              bool
+
+	imageRefundEvidenceConflict bool
+	imagePrecharge              *ImageStatementPrecharge
+	imageRefundTaskFinishTime   *int64
 }
 
 func parseBillingReconciliationLog(log billingReconciliationLog) parsedBillingReconciliationLog {
@@ -490,13 +501,25 @@ func parseBillingReconciliationLog(log billingReconciliationLog) parsedBillingRe
 	}
 
 	snapshotRaw := other["statement_snapshot"]
+	var imageRefundMode string
+	var imagePrecharge ImageStatementPrecharge
+	var quotaSaturated bool
 	if adminRaw := other["admin_info"]; len(adminRaw) > 0 {
 		var adminInfo map[string]json.RawMessage
-		if common.Unmarshal(adminRaw, &adminInfo) == nil {
+		if common.Unmarshal(adminRaw, &adminInfo) != nil {
+			parsed.imageRefundEvidenceConflict = true
+		} else {
 			if len(snapshotRaw) == 0 {
 				snapshotRaw = adminInfo["statement_snapshot"]
 			}
 			parsed.fundingAdjustmentFailed, _ = billingReconciliationBool(adminInfo[StatementFundingAdjustmentFailedKey])
+			imageRefundMode = billingBreakdownString(adminInfo[StatementImageRefundModeLogKey])
+			quotaSaturated = len(adminInfo["quota_saturation"]) > 0
+			if raw := adminInfo[StatementImagePrechargeLogKey]; len(raw) > 0 {
+				if common.Unmarshal(raw, &imagePrecharge) != nil {
+					imagePrecharge = ImageStatementPrecharge{}
+				}
+			}
 			if raw := adminInfo[StatementOriginalQuotaLogKey]; string(raw) != "null" {
 				if original, ok := billingBreakdownNonNegativeInt(raw); ok {
 					parsed.recordedOriginalQuota = &original
@@ -597,6 +620,8 @@ func parseBillingReconciliationLog(log billingReconciliationLog) parsedBillingRe
 	parsed.hasAuxiliaryCharge = len(other["tool_surcharges"]) > 0 ||
 		len(other["fee_quota"]) > 0 || len(other["image_generation_call_price"]) > 0 ||
 		len(other["web_search_price"]) > 0 || len(other["file_search_price"]) > 0
+	violationFee, _ := billingReconciliationBool(other["violation_fee"])
+	parsed.imageRefundEvidenceConflict = parsed.imageRefundEvidenceConflict || quotaSaturated || parsed.hasAuxiliaryCharge || violationFee
 	priceMarkers := []string{
 		billingReconciliationRawMarker(billingReconciliationSnapshotRaw(snapshot, other, "model_price")),
 		billingReconciliationRawMarker(billingReconciliationSnapshotRaw(snapshot, other, "model_ratio")),
@@ -628,6 +653,13 @@ func parseBillingReconciliationLog(log billingReconciliationLog) parsedBillingRe
 	parsed.billableImageCount, parsed.billableImageApplicable = frozenBillingImage(log, parsed, customerExportFacts{other: other, snapshot: snapshot})
 	if parsed.billableImageApplicable {
 		parsed.billingMode = BillingReconciliationModePerImage
+	}
+	if imageRefundMode != "" && log.Type == LogTypeConsume && log.Quota == 0 && parsed.taskID != "" && !parsed.unavailable {
+		if parsed.imageRefundEvidenceConflict || (parsed.recordedOriginalQuota != nil && *parsed.recordedOriginalQuota != 0) {
+			parsed.rejectImageStatementFullRefund()
+		} else if parsed.recordedOriginalQuota != nil {
+			parsed.applyImageStatementFullRefund(imageRefundMode, &imagePrecharge)
+		}
 	}
 	parsed.cacheWriteUnavailable = parsed.cacheWriteUnavailable && parsed.billingMode != BillingReconciliationModePerCall
 	return parsed
@@ -681,7 +713,11 @@ func accumulateBillingReconciliationLog(target *BillingReconciliationUsage, log 
 		if parsed.isRequest {
 			target.Requests += billingStatementRequestCount(parsed)
 			if parsed.billingMode == BillingReconciliationModePerCall {
-				target.BillableCalls++
+				if parsed.imageTaskFullyRefunded {
+					target.RefundedCalls++
+				} else {
+					target.BillableCalls++
+				}
 			}
 		}
 		target.GrossQuota += quota
@@ -712,6 +748,10 @@ func accumulateBillingReconciliationLog(target *BillingReconciliationUsage, log 
 func accumulateBillingReconciliationPrice(accumulator *billingReconciliationModelAccumulator, log billingReconciliationLog, parsed parsedBillingReconciliationLog, sourceID int64) {
 	if log.Type != LogTypeConsume && log.Type != LogTypeRefund {
 		return
+	}
+	if log.Type == LogTypeConsume && !parsed.imageTaskFullyRefunded &&
+		(billingStatementRequestCount(parsed) > 0 || parsed.billingMode == ArkCacheBillingMode) {
+		accumulator.unitPrices.observe(parsed.unitPrices)
 	}
 	if parsed.priceMarker != "" {
 		accumulator.priceSnapshotMarkers[parsed.priceMarker] = struct{}{}
@@ -748,6 +788,7 @@ func billingStatementOriginalQuota(amount decimal.Decimal) *int64 {
 }
 
 func finalizeBillingReconciliationPrice(accumulator *billingReconciliationModelAccumulator) {
+	accumulator.model.UnitPrices = accumulator.unitPrices.Prices
 	accumulator.model.PriceVersions = int64(len(accumulator.priceSnapshotMarkers))
 	if accumulator.originalQuotaComplete && (accumulator.originalQuotaKnown || (accumulator.model.Usage.GrossQuota == 0 && accumulator.model.Usage.RefundQuota == 0)) {
 		accumulator.model.originalQuota = accumulator.originalQuota
@@ -868,6 +909,7 @@ func finalizeBillingReconciliationUsage(target *BillingReconciliationUsage) {
 }
 
 type ProviderBillingPlatformSummary struct {
+	unitPrices            billingUnitPriceSet
 	ChannelId             int                               `json:"channel_id"`
 	ChannelName           string                            `json:"channel_name"`
 	ProviderModel         string                            `json:"provider_model"`
@@ -898,7 +940,8 @@ type ProviderBillingPlatformSummary struct {
 // It intentionally excludes customer quota and refund fields, which are not
 // evidence of a supplier charge or credit.
 type ProviderBillingUsage struct {
-	CacheWrites *BillingCacheWrites `json:"cache_writes,omitempty"`
+	Cancellation *UpstreamCancellationUsage `json:"cancellation,omitempty"`
+	CacheWrites  *BillingCacheWrites        `json:"cache_writes,omitempty"`
 	BillingImageTotals
 	Seconds                *decimal.Decimal `json:"seconds"`
 	CompletedImages        int64            `json:"completed_images,omitempty"`
@@ -942,7 +985,7 @@ func accumulateProviderBillingLog(target *ProviderBillingUsage, log billingRecon
 	if parsed.isRequest {
 		target.Requests += billingStatementRequestCount(parsed)
 		target.CompletedImages += parsed.completedImageCount
-		if parsed.billingMode == BillingReconciliationModePerCall {
+		if parsed.billingMode == BillingReconciliationModePerCall && !parsed.imageTaskFullyRefunded {
 			target.BillableCalls++
 		}
 	}
@@ -956,6 +999,7 @@ func accumulateProviderBillingLog(target *ProviderBillingUsage, log billingRecon
 }
 
 func accumulateProviderBillingUsage(target *ProviderBillingUsage, source ProviderBillingUsage) {
+	accumulateUpstreamCancellation(&target.Cancellation, source.Cancellation)
 	target.BillingImageTotals.add(source.BillingImageTotals)
 	target.CompletedImages += source.CompletedImages
 	target.SecondsUnavailableRows += source.SecondsUnavailableRows

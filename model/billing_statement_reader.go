@@ -24,6 +24,7 @@ type BillingStatementReadPolicy struct {
 	BatchTimeout       time.Duration
 	MaxGroups          int
 	ObserveFact        func(BillingStatementVersionLine, *Log) error
+	ExplainUnitPrices  func(*Log, *CustomerExportRow)
 	ObserveLogRevision func(int64)
 }
 
@@ -49,7 +50,7 @@ func scanBillingStatementFacts(ctx context.Context, query *gorm.DB, policy Billi
 			parsed := parseBillingReconciliationLog(log)
 			evidence.apply(log, &parsed)
 			applyCustomerOriginalReplay(log, &parsed)
-			if err := emitObservedFact(policy, log, parsed, 0); err != nil {
+			if err := emitObservedFact(policy, log, &parsed, 0); err != nil {
 				return err
 			}
 			if err := consume(log, parsed); err != nil {
@@ -126,7 +127,7 @@ func scanBillingStatementFacts(ctx context.Context, query *gorm.DB, policy Billi
 			if err := resolveCustomerOriginalReplay(ctx, row.Fact, &parsed[i]); err != nil {
 				return err
 			}
-			if err := emitObservedFact(policy, row.Fact, parsed[i], row.ID); err != nil {
+			if err := emitObservedFact(policy, row.Fact, &parsed[i], row.ID); err != nil {
 				return err
 			}
 			if err := consume(row.Fact, parsed[i]); err != nil {
@@ -140,16 +141,24 @@ func scanBillingStatementFacts(ctx context.Context, query *gorm.DB, policy Billi
 
 // emitObservedFact 在版本固化开启观察时，把一条已解析账单事实转换为版本明细行并回调。
 // 转换保持最小白名单：客户字段 + 精确 quota + 折扣三态，不保存原始 other / Task 私有数据。
-func emitObservedFact(policy BillingStatementReadPolicy, fact billingReconciliationLog, parsed parsedBillingReconciliationLog, sourceID int64) error {
+func emitObservedFact(policy BillingStatementReadPolicy, fact billingReconciliationLog, parsed *parsedBillingReconciliationLog, sourceID int64) error {
+	if policy.ObserveFact == nil && policy.ExplainUnitPrices == nil {
+		return nil
+	}
+	row := buildCustomerExportRow(customerExportScanRow{RequestId: fact.RequestId, IsStream: fact.IsStream, UserId: fact.UserId, TokenId: fact.TokenId, TokenName: fact.TokenName, ChannelId: fact.ChannelId, ModelName: fact.ModelName, Type: fact.Type, CreatedAt: fact.CreatedAt, PromptTokens: fact.PromptTokens, CompletionTokens: fact.CompletionTokens, Quota: fact.Quota, Other: fact.Other, Content: fact.Content}, fact, *parsed)
+	source := &Log{Type: fact.Type, PromptTokens: fact.PromptTokens, CompletionTokens: fact.CompletionTokens, Other: fact.Other}
+	if policy.ExplainUnitPrices != nil {
+		policy.ExplainUnitPrices(source, &row)
+	}
+	parsed.unitPrices = row.summaryUnitPrices()
 	if policy.ObserveFact == nil {
 		return nil
 	}
-	row := buildCustomerExportRow(customerExportScanRow{RequestId: fact.RequestId, IsStream: fact.IsStream, UserId: fact.UserId, TokenId: fact.TokenId, TokenName: fact.TokenName, ChannelId: fact.ChannelId, ModelName: fact.ModelName, Type: fact.Type, CreatedAt: fact.CreatedAt, PromptTokens: fact.PromptTokens, CompletionTokens: fact.CompletionTokens, Quota: fact.Quota, Other: fact.Other, Content: fact.Content}, fact, parsed)
 	raw, err := common.Marshal(row)
 	if err != nil {
 		return err
 	}
-	fundGroup := billingStatementFundIdentity(Log{Id: int(sourceID), CreatedAt: fact.CreatedAt, UserId: fact.UserId, TokenId: fact.TokenId, ChannelId: fact.ChannelId}, parsed)
+	fundGroup := billingStatementFundIdentity(Log{Id: int(sourceID), CreatedAt: fact.CreatedAt, UserId: fact.UserId, TokenId: fact.TokenId, ChannelId: fact.ChannelId}, *parsed)
 	line := BillingStatementVersionLine{FundGroup: fundGroup, SourceLogId: sourceID, RequestId: row.RequestId, TokenId: fact.TokenId, TokenName: fact.TokenName, ChannelId: fact.ChannelId, CustomerModel: parsed.customerModel, Group: parsed.groupName, LogType: fact.Type, CreatedAt: fact.CreatedAt, BillingMode: parsed.billingMode, InputTokens: parsed.inputTokens, OutputTokens: parsed.outputTokens, CacheReadTokens: parsed.cacheReadTokens, CacheWriteTokens: parsed.cacheWrite.total, Quota: int64(fact.Quota), Facts: string(raw)}
-	return policy.ObserveFact(line, &Log{Type: fact.Type, PromptTokens: fact.PromptTokens, CompletionTokens: fact.CompletionTokens, Other: fact.Other})
+	return policy.ObserveFact(line, source)
 }

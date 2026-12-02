@@ -4,7 +4,8 @@ import { expect, it, vi } from 'vitest'
 
 import { UsageNonTokenCell } from '../metrics-cells'
 import { UsagePeriodPicker } from '../period-picker'
-import type { UsageAnalyticsMetrics } from '../types'
+import type { UsageAnalyticsMetrics, UsageNonTokenMetrics } from '../types'
+import { mergeUsageNonToken } from '../utils'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -70,6 +71,16 @@ it('shows an explicitly recorded zero image count and marks partial seconds sepa
   expect(screen.getByText('0 images')).toBeInTheDocument()
   expect(screen.getByText('29.25 billing seconds')).toBeInTheDocument()
   expect(screen.queryByText('Known subtotal')).not.toBeInTheDocument()
+})
+it('preserves known zero billable images when combining partial totals', () => {
+  const total: UsageNonTokenMetrics = {}
+  mergeUsageNonToken(total, { billable_image_missing_rows: 1 })
+  const { rerender } = render(<UsageNonTokenCell metrics={total} />)
+  expect(screen.getByText('Billable image count · unrecorded')).toBeVisible()
+  mergeUsageNonToken(total, { billable_images: 0 })
+  rerender(<UsageNonTokenCell metrics={total} />)
+  expect(screen.getByText('Billable image count · 0')).toBeVisible()
+  expect(screen.getByText('Known subtotal')).toBeVisible()
 })
 it('period navigation uses dedicated period labels and moves by the period length', async () => {
   const onDateChange = vi.fn()

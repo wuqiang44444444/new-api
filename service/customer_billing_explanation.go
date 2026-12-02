@@ -43,6 +43,9 @@ func attachCustomerBillingExplanations(logs []*model.Log) {
 			explanation["current_quota_conversion"] = true
 		}
 		other["billing_explanation"] = explanation
+		if other["billing_facts"] != nil {
+			other["billing_unit_prices"] = row.BillingUnitPrices()
+		}
 		if raw, err := common.Marshal(other); err == nil {
 			log.Other = string(raw)
 		}
@@ -55,6 +58,9 @@ func customerBillingNumber(other map[string]any, key string) (float64, bool) {
 }
 
 func customerBillingLines(log *model.Log, other map[string]any, row model.CustomerExportRow, quotaPerUnit float64) []customerBillingLine {
+	if row.ImageTaskFullyRefunded {
+		return nil
+	}
 	// A published statement carries the frozen components without the source log.
 	if (row.BillingMode == model.BillingReconciliationModePerImage || row.BillingMode == model.ArkCacheBillingMode) && row.ExplanationStatus == "available" {
 		var lines []customerBillingLine
@@ -86,58 +92,7 @@ func customerBillingLines(log *model.Log, other map[string]any, row model.Custom
 		if row.BillingMode == model.BillingReconciliationModePerImage && other["billing_unit"] == string(billingexpr.BillingUnitRequest) {
 			return customerFixedImageBillingLines(other, row, quotaPerUnit)
 		}
-		// 历史账单按日志冻结汇率展开；未记录汇率的旧日志明确不可展开。
-		frozenRate := frozenLogExchangeRate(other)
-		projection, err := billingexpr.DisplayProjectionForWithRate(string(expression), frozenRate)
-		units := make(map[string]billingexpr.TaskUsageFieldInfo)
-		if rawUnits, ok := other["usage_units"].(map[string]any); ok {
-			for name, value := range rawUnits {
-				if unit, ok := value.(string); ok {
-					units[name] = billingexpr.TaskUsageFieldInfo{Unit: unit}
-				}
-			}
-			projection, err = billingexpr.TaskDisplayProjectionForWithRate(string(expression), units, frozenRate)
-		}
-		if err != nil || projection.Status != billingexpr.DisplayStatusExact {
-			return lines
-		}
-		tiers := projection.Tiers
-		if len(projection.Rules) > 0 {
-			if len(projection.Rules) != 1 {
-				return lines
-			}
-			traces, _ := other["request_rules"].([]any)
-			matches := 0
-			for _, raw := range traces {
-				trace, ok := raw.(map[string]any)
-				if !ok || trace["cond"] != projection.Rules[0].Text {
-					continue
-				}
-				matched, ok := trace["matched"].(bool)
-				if !ok {
-					return lines
-				}
-				for _, scenario := range projection.Scenarios {
-					if scenario.Matched == matched {
-						tiers = scenario.Tiers
-						matches++
-					}
-				}
-			}
-			if matches != 1 {
-				return lines
-			}
-		}
-		matched, _ := other["matched_tier"].(string)
-		var tier *billingexpr.DisplayTier
-		for i := range tiers {
-			if tiers[i].Label == matched {
-				if tier != nil {
-					return lines
-				}
-				tier = &tiers[i]
-			}
-		}
+		projection, tier, units := model.FrozenBillingPriceTier(string(expression), other)
 		if tier == nil {
 			return lines
 		}
@@ -274,7 +229,8 @@ func customerBillingLines(log *model.Log, other map[string]any, row model.Custom
 	input := float64(row.InputTokens)
 	var dimensions []customerBillingLine
 	if other["image"] == true {
-		quantity, hasQuantity := customerBillingNumber(other, "image_output")
+		admin, _ := other["admin_info"].(map[string]any)
+		quantity, hasQuantity := customerBillingNumber(map[string]any{"quantity": model.ImageBillingInputEvidence(other, admin)}, "quantity")
 		ratio, hasRatio := customerBillingNumber(other, "image_ratio")
 		if !hasQuantity || !hasRatio || quantity > input {
 			return lines

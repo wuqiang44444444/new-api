@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -22,6 +23,9 @@ func appendChannelTestCacheUsage(other *model.LogOther, usage *dto.Usage) {
 	other.SetPublic("cache_creation_tokens", creationTokens)
 	other.SetPublic("cache_creation_tokens_5m", usage.ClaudeCacheCreation5mTokens)
 	other.SetPublic("cache_creation_tokens_1h", usage.ClaudeCacheCreation1hTokens)
+	if tokens := usage.PromptTokensDetails.CacheWrite12hTokens(); tokens > 0 {
+		other.SetPublic("cache_creation_tokens_12h", tokens)
+	}
 	other.SetPublic("cache_write_tokens", max(creationTokens, usage.ClaudeCacheCreation5mTokens+usage.ClaudeCacheCreation1hTokens))
 	if usage.UsageSemantic != "" {
 		other.SetPublic("usage_semantic", usage.UsageSemantic)
@@ -77,6 +81,7 @@ func appendChannelTestPricing(other *model.LogOther, info *relaycommon.RelayInfo
 	record := map[string]any{"version": 1, "mode": mode, "status": status}
 	if status == "settled" {
 		record["original_quota"] = original
+		record["quota_per_unit"] = common.QuotaPerUnit
 	}
 	if mode == "tiered_expr" && info != nil && info.TieredBillingSnapshot != nil {
 		record["expr_version"] = info.TieredBillingSnapshot.ExprVersion
@@ -85,6 +90,7 @@ func appendChannelTestPricing(other *model.LogOther, info *relaycommon.RelayInfo
 	other.SetPublic("cache_creation_ratio", priceData.CacheCreationRatio)
 	other.SetPublic("cache_creation_ratio_5m", priceData.CacheCreation5mRatio)
 	other.SetPublic("cache_creation_ratio_1h", priceData.CacheCreation1hRatio)
+	other.SetPublic("cache_creation_ratio_12h", priceData.CacheCreation12hRatio)
 	other.SetPublic("image_ratio", priceData.ImageRatio)
 	return status
 }

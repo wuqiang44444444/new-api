@@ -35,6 +35,7 @@ func TestStatementImageCompletionPreservesCachedUsageWithoutDoubleSettlement(t *
 	reported := true
 	won, err := model.FinishImageTaskSuccess(task, []model.TaskImageArtifact{{ObjectKey: "test-statement-image"}},
 		&dto.Usage{CacheReadTokensReported: &reported, CacheWriteTokensReported: &reported, PromptTokens: 1000, CompletionTokens: 20, TotalTokens: 1020,
+			ImageTokenUsage:     &dto.ImageTokenUsage{ImageInput: common.GetPointer(0)},
 			PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 800, CacheWriteTokens: 100}})
 	require.NoError(t, err)
 	require.True(t, won)
@@ -56,6 +57,16 @@ func TestStatementImageCompletionPreservesCachedUsageWithoutDoubleSettlement(t *
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &fields))
 	assert.Equal(t, true, fields["cache_write_tokens_reported"])
 	assert.Equal(t, true, fields["cache_read_tokens_reported"], "the persisted completion usage must reach its log")
+	var evidence struct {
+		Admin struct {
+			Usage *dto.ImageTokenUsage `json:"image_token_usage"`
+		} `json:"admin_info"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(log.Other, &evidence))
+	require.NotNil(t, evidence.Admin.Usage)
+	require.NotNil(t, evidence.Admin.Usage.ImageInput)
+	assert.Zero(t, *evidence.Admin.Usage.ImageInput)
+	assert.Nil(t, evidence.Admin.Usage.TextInput)
 }
 
 func TestStatementTextSettlementPreservesCachedUsageAndContractCharge(t *testing.T) {

@@ -210,6 +210,7 @@ export interface LogOtherData {
     use_channel?: number[]
     local_count_tokens?: boolean
     usage_billing_path?: UsageBillingPath | string
+    image_billing_input_tokens?: number
     channel_affinity?: ChannelAffinityInfo
     // Top-up audit fields (type=1, admin only)
     payment_method?: string
@@ -335,6 +336,12 @@ export interface LogOtherData {
   // Response-only statement facts; shared with the server export projection.
   billing_facts?: {
     billable_image_count?: number
+    image_task_fully_refunded?: boolean
+    image_precharge?: {
+      quota: number
+      image_count?: number
+      unit_price_usd?: number
+    }
     counts_toward_bill?: boolean
     recorded_original?: string
     original_source?: string
@@ -355,10 +362,14 @@ export interface LogOtherData {
     contract_version: number
     input_tokens: number
     input_tokens_unavailable: boolean
+    input_token_usage?: boolean
+    input_text_tokens?: number | null
+    input_image_tokens?: number | null
     output_tokens: number
     cache_read_tokens: number
     cache_write_tokens: number
   }
+  billing_unit_prices?: BillingUnitPrice[] | null
   billing_explanation?: {
     current_quota_conversion?: boolean
     lines: Array<{
@@ -750,4 +761,11 @@ export interface UserInfo {
   aff_count?: number
   aff_quota?: number
   remark?: string
+}
+
+export type BillingUnitPrice = {
+  label: string
+  unit: string
+  unit_price_usd: number
+  unit_price_quantity: number
 }

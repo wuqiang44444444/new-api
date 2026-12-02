@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,10 +37,36 @@ var customerStatementDetailColumns = []reconciliationCSVColumn{
 	{"notes", "Billing notes", "计费说明"},
 }
 
-func (w *customerExportCsvWriter) useStatementDetails(language, currency string) {
+var customerStatementModalityColumns = []reconciliationCSVColumn{
+	{"input_text_tokens", "Text input tokens", "文本输入 Token"},
+	{"input_image_tokens", "Image input tokens", "图片输入 Token"},
+}
+
+var customerStatementDetailColumnsWithModality = slices.Insert(
+	slices.Clone(customerStatementDetailColumns),
+	slices.IndexFunc(customerStatementDetailColumns, func(col reconciliationCSVColumn) bool {
+		return col.key == "input_tokens"
+	})+1,
+	customerStatementModalityColumns...,
+)
+
+var customerStatementDetailColumnsWithUnitPrice = billingUnitPriceColumns(customerStatementDetailColumnsWithModality, billingUnitPriceExportFieldVersion)
+
+func statementDetailColumns(fieldVersion int) []reconciliationCSVColumn {
+	if fieldVersion == customerStatementDetailFieldVersion {
+		return customerStatementDetailColumnsWithUnitPrice
+	}
+	if fieldVersion == statementInputTokenSplitFieldVersion {
+		return customerStatementDetailColumnsWithModality
+	}
+	return customerStatementDetailColumns
+}
+
+func (w *customerExportCsvWriter) useStatementDetails(language, currency string, fieldVersion int) {
 	w.statementLanguage = &language
+	w.statementFieldVersion = fieldVersion
 	w.prefix = "statement-details"
-	w.header = csvLabels(language, currency, customerStatementDetailColumns)
+	w.header = csvLabels(language, currency, statementDetailColumns(fieldVersion))
 }
 
 func customerStatementDetailRecord(language string, row model.CustomerExportRow, scope customerExportScopeColumns, admin bool) []string {
@@ -55,6 +82,9 @@ func customerStatementDetailRecord(language string, row model.CustomerExportRow,
 		"request_count": strconv.FormatInt(row.RequestCount, 10), "input_tokens": strconv.FormatInt(row.InputTokens, 10),
 		"output_tokens": strconv.FormatInt(row.OutputTokens, 10), "cache_read_tokens": strconv.FormatInt(row.CacheReadTokens, 10),
 		"billable_image_count": csvOptionalCount(row.BillableImageCount),
+	}
+	if scope.fieldVersion == billingUnitPriceExportFieldVersion {
+		values["unit_price"] = csvBillingUnitPrices(language, row.BillingUnitPrices())
 	}
 	if row.InputTokensUnavailable {
 		values["input_tokens"] = ""
@@ -88,22 +118,49 @@ func customerStatementDetailRecord(language string, row model.CustomerExportRow,
 	}
 	reasons := customerExportEstimateReasons(language, row.EstimateReasons)
 	durations := csvDurationNote(language, row.BillableDurations)
+	var refundNote string
+	if row.ImageTaskFullyRefunded {
+		refundNote = customerStatementExportValue(language, "event_type", "task_refunded_hold")
+		if precharge := row.ImagePrecharge; precharge != nil {
+			amount := exportCurrencyAmount(strconv.Itoa(precharge.Quota), scope)
+			refundNote = csvNotes(refundNote, csvText(language, "Precharged amount ", "预扣金额 ")+amount)
+			if precharge.ImageCount != nil {
+				refundNote = csvNotes(refundNote, csvText(language, "Estimated image count ", "预算张数 ")+strconv.Itoa(*precharge.ImageCount))
+			}
+			if precharge.UnitPriceUSD != nil {
+				price := strconv.FormatFloat(*precharge.UnitPriceUSD, 'f', -1, 64)
+				label := csvText(language, "Precharge price per request ", "预扣单次价格 ")
+				if row.BillingMode == model.BillingReconciliationModePerImage {
+					label = csvText(language, "Precharge price per image ", "预扣单张价格 ")
+				}
+				refundNote = csvNotes(refundNote, label+price+" USD")
+			}
+		}
+	}
 	if admin {
 		values["token_id"] = strconv.Itoa(row.TokenId)
 		values["customer_id"] = strconv.Itoa(scope.CustomerId)
 		values["customer_username"] = exportCsvCellGuard(scope.CustomerName)
 		values["quota"] = strconv.FormatInt(row.Quota, 10)
 		values["original_quota"] = row.RecordedOriginal
-		values["billing_line_items_usd"] = csvNotes(customerStatementPriceBreakdown(language, row.BillingLineItems), durations)
+		lineItems := row.BillingLineItems
+		if scope.fieldVersion == billingUnitPriceExportFieldVersion && row.PriceConversionBasis == "frozen_quota_conversion" {
+			lineItems = ""
+		}
+		values["billing_line_items_usd"] = csvNotes(customerStatementPriceBreakdown(language, lineItems), durations, refundNote)
 		values["counts_toward_customer_bill"] = csvStream(language, &row.CountsTowardBill)
 		values["amount_unavailable_reasons"] = csvNotes(reasons, cacheNote)
 		values["contract_expected_amount"], values["contract_actual_amount"], values["contract_delta_amount"] = expected, actual, delta
-		values["field_version"] = strconv.Itoa(customerExportFieldVersion)
+		fieldVersion := scope.fieldVersion
+		if fieldVersion == 0 {
+			fieldVersion = customerExportFieldVersion
+		}
+		values["field_version"] = strconv.Itoa(fieldVersion)
 		values["job_id"] = scope.JobID
 		values["currency"] = scope.Currency
 		values["quota_per_unit"] = strconv.FormatFloat(scope.QuotaPerUnit, 'f', -1, 64)
 		values["currency_rate"] = strconv.FormatFloat(scope.CurrencyRate, 'f', -1, 64)
-		return csvProjection(adminUsageRecordColumns, values)
+		return csvProjection(adminUsageRecordExportColumns(fieldVersion), values)
 	}
 	var settlement, imageEvidence string
 	if row.ContractSettlement != nil {
@@ -113,14 +170,26 @@ func customerStatementDetailRecord(language string, row model.CustomerExportRow,
 	if count := row.DerivedOutputImageTokens; count != nil {
 		imageEvidence = csvText(language, "Derived output image tokens ", "推导的输出图片 Token ") + strconv.Itoa(*count)
 	}
-	values["notes"] = csvNotes(cacheNote, reasons, settlement, durations,
-		customerStatementExportValue(language, "original_source", row.OriginalSource), imageEvidence)
-	return csvProjection(customerStatementDetailColumns, values)
+	var inputNote string
+	if (scope.fieldVersion == customerStatementDetailFieldVersion || scope.fieldVersion == statementInputTokenSplitFieldVersion) && row.HasStatementInputTokenUsage() {
+		breakdown := row.StatementInputTokenBreakdown()
+		if breakdown.InputTextTokens == nil || breakdown.InputImageTokens == nil {
+			inputNote = csvText(language, "Input total is recorded but the breakdown cannot be verified", "总量已记录，分项无法核验")
+			if row.InputTokensUnavailable {
+				inputNote = csvText(language, "Input breakdown cannot be verified", "输入分项无法核验")
+			}
+		}
+		values["input_text_tokens"] = csvOptionalCount(breakdown.InputTextTokens)
+		values["input_image_tokens"] = csvOptionalCount(breakdown.InputImageTokens)
+	}
+	values["notes"] = csvNotes(cacheNote, reasons, settlement, refundNote, durations,
+		customerStatementExportValue(language, "original_source", row.OriginalSource), imageEvidence, inputNote)
+	return csvProjection(statementDetailColumns(scope.fieldVersion), values)
 }
 
 var customerStatementExportValues = map[string]map[string][2]string{
 	"billing_mode":               {"token": {"Per token", "按 Token"}, "per_call": {"Per call", "按次"}, model.BillingReconciliationModePerImage: {"Per image", "按张"}, "per_second": {"Per second", "按秒"}, model.BillingReconciliationModeDurationAndCount: {"Duration and quantity", "按时长和数量"}, model.ArkCacheBillingMode: {"Cache storage fee", "缓存存储费"}, "unknown": {"Not recorded", "未记录"}},
-	"event_type":                 {"consume": {"Charge", "扣款"}, "refund": {"Refund", "退款"}},
+	"event_type":                 {"consume": {"Charge", "扣款"}, "refund": {"Refund", "退款"}, "task_refunded_hold": {"Customer-refunded task hold", "已退还客户的任务预扣"}},
 	"original_source":            {"replayed": {"Verified replay", "核验复算"}, "unique_settlement_replay": {"Unique solution verified against the actual charge", "以实扣核验的唯一解"}},
 	"contract_applicable":        {"yes": {"Applied", "已应用"}, "no": {"No contract discount", "无合同优惠"}, "unrecorded": {"Not recorded", "未记录"}, "unknown": {"Incomplete contract records", "合同记录不完整"}},
 	"group_ratio_source":         {"group": {"Group", "分组倍率"}, "user_exclusive": {"Customer-specific group factor", "客户专属组倍率"}, "unknown": {"Not recorded", "未记录"}},

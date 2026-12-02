@@ -2,8 +2,10 @@ package service
 
 import (
 	"encoding/base64"
+	"math"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
@@ -60,6 +62,11 @@ func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, origi
 		"billing_mode":     billingMode,
 		"provider_model":   providerModel,
 		"customer_model":   originModel,
+	}
+	if expression, _ := values["expr_b64"].(string); expression == "" && values["task_billing_event"] == nil {
+		if denomination := common.QuotaPerUnit; denomination > 0 && !math.IsInf(denomination, 0) {
+			snapshot["quota_per_unit"] = denomination
+		}
 	}
 	for _, key := range []string{
 		"model_price", "model_ratio", "completion_ratio", "cache_ratio",

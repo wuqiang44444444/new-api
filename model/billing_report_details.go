@@ -18,6 +18,11 @@ type billingReportCustomerLine struct {
 	RecordedInput int64
 }
 
+type billingReportUpstreamLine struct {
+	UpstreamBillingDetailItem
+	UnitPriceEvidence bool `json:"unit_price_evidence,omitempty"`
+}
+
 // All consumers of a frozen customer line use the same price evidence.
 func (row billingReportLine) customerDetail() (billingReportCustomerLine, error) {
 	var detail billingReportCustomerLine
@@ -129,7 +134,13 @@ func (report *BillingReportManifest) customerDetails(ctx context.Context, filter
 		if err != nil {
 			return result, err
 		}
-		raw, err := common.Marshal(map[string]any{"billing_facts": record.Export, "cache_tokens": record.Export.CacheReadTokens, "cache_creation_tokens": record.Export.CacheWriteTokens})
+		breakdown := record.Export.StatementInputTokenBreakdown()
+		record.Export.CustomerInputTokenBreakdown = &breakdown
+		facts := struct {
+			CustomerExportRow
+			InputTokenUsage bool `json:"input_token_usage"`
+		}{record.Export, record.Export.HasStatementInputTokenUsage()}
+		raw, err := common.Marshal(map[string]any{"billing_facts": facts, "cache_tokens": record.Export.CacheReadTokens, "cache_creation_tokens": record.Export.CacheWriteTokens})
 		if err != nil {
 			return result, err
 		}
@@ -187,7 +198,7 @@ func (report *BillingReportManifest) upstreamDetails(ctx context.Context, filter
 		return result, err
 	}
 	var rows []billingReportLine
-	if err := query.Select("user_id, upstream, original_exact, root_task_ref, url_key").Order("source_id ASC").Offset((result.Page - 1) * result.PageSize).Limit(result.PageSize).Find(&rows).Error; err != nil {
+	if err := query.Select("user_id, upstream, customer, original_exact, root_task_ref, url_key").Order("source_id ASC").Offset((result.Page - 1) * result.PageSize).Limit(result.PageSize).Find(&rows).Error; err != nil {
 		return result, err
 	}
 	items, err := upstreamReportDetailItems(ctx, rows, root)
@@ -215,9 +226,13 @@ func upstreamReportDetailItems(ctx context.Context, rows []billingReportLine, ro
 }
 
 func (row billingReportLine) upstreamDetail(root bool) (UpstreamBillingDetailItem, error) {
-	var item UpstreamBillingDetailItem
-	if err := common.UnmarshalJsonStr(string(row.Upstream), &item); err != nil {
-		return item, err
+	var reportDetail billingReportUpstreamLine
+	if err := common.UnmarshalJsonStr(string(row.Upstream), &reportDetail); err != nil {
+		return reportDetail.UpstreamBillingDetailItem, err
+	}
+	item := reportDetail.UpstreamBillingDetailItem
+	if !reportDetail.UnitPriceEvidence {
+		item.UnitPrices = nil
 	}
 	item.OriginalExactQuota = row.OriginalExact
 	item.URLKey = row.URLKey
@@ -232,6 +247,18 @@ func (row billingReportLine) upstreamDetail(root bool) (UpstreamBillingDetailIte
 	if root {
 		if err := row.setUpstreamTaskID(&item); err != nil {
 			return item, err
+		}
+	}
+	if item.OriginalAmount == nil {
+		item.UnitPrices = nil
+	}
+	if !reportDetail.UnitPriceEvidence && item.OriginalAmount != nil && len(row.Customer) > 0 {
+		var customer billingReportCustomerLine
+		if common.UnmarshalJsonStr(string(row.Customer), &customer) == nil && customer.Export.PricingRule == "expression" &&
+			!customer.Export.ImageTaskFullyRefunded {
+			if prices := customer.Export.BillingUnitPrices(); len(prices) != 0 {
+				item.UnitPrices = prices
+			}
 		}
 	}
 	return item, nil
@@ -263,7 +290,7 @@ func (report *BillingReportManifest) scanUpstreamDetails(ctx context.Context, fi
 		}
 		batchCtx, cancel := context.WithTimeout(ctx, timeout)
 		var rows []billingReportLine
-		err := report.upstreamLines(batchCtx, filter).Select("source_id, user_id, upstream, original_exact, root_task_ref, url_key").
+		err := report.upstreamLines(batchCtx, filter).Select("source_id, user_id, upstream, customer, original_exact, root_task_ref, url_key").
 			Where("source_id > ?", cursor).Order("source_id ASC").Limit(500).Find(&rows).Error
 		if err != nil {
 			cancel()

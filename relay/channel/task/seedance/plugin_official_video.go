@@ -100,6 +100,7 @@ func decodeOfficialPluginObservation(result any, expectedID string, apiVersion i
 // body: the strict integer lexeme rule cannot survive the JS number boundary.
 func seedanceOfficialUsageProtocol(protocol dto.VideoUpstreamProtocol) bool {
 	return protocol == dto.VideoUpstreamProtocolNexhinaModelArkV3 ||
+		protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 ||
 		protocol == dto.VideoUpstreamProtocolModelArkV3Volcengine ||
 		protocol == dto.VideoUpstreamProtocolModelArkV3BytePlus ||
 		protocol == dto.VideoUpstreamProtocolModelArkV3CMCC

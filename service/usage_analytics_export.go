@@ -15,12 +15,13 @@ import (
 )
 
 const (
-	usageAnalyticsExportFieldVersion = 11
-	usageAnalyticsExportTypeSelf     = "self"
-	usageAnalyticsExportTypeCustomer = "customer"
-	usageAnalyticsExportTypeUpstream = "upstream"
-	usageAnalyticsRowTypeDaily       = "daily"
-	usageAnalyticsRowTypePeriodTotal = "period_total"
+	priorUsageAnalyticsExportFieldVersion = 11
+	usageAnalyticsExportFieldVersion      = 12
+	usageAnalyticsExportTypeSelf          = "self"
+	usageAnalyticsExportTypeCustomer      = "customer"
+	usageAnalyticsExportTypeUpstream      = "upstream"
+	usageAnalyticsRowTypeDaily            = "daily"
+	usageAnalyticsRowTypePeriodTotal      = "period_total"
 )
 
 type UsageAnalyticsExportRequest struct {
@@ -211,7 +212,7 @@ func executeUsageAnalyticsExport(ctx context.Context, job *model.CustomerExportJ
 		return nil, err
 	}
 	defer writer.Cleanup()
-	writer.header = csvLabels(filters.Language, scope.Currency, usageCSVColumns(view, filters.UsageExportGrain))
+	writer.header = csvLabels(filters.Language, scope.Currency, usageCSVColumns(view, filters.UsageExportGrain, filters.FieldVersion))
 	if filters.UsageExportGrain == "period" {
 		writer.prefix += "-period"
 	} else {
@@ -281,7 +282,7 @@ func usageAnalyticsExportRows(ctx context.Context, job *model.CustomerExportJob,
 	for _, ref := range filters.UsageReportDays {
 		publishedDates[time.Unix(ref.Start, 0).In(model.UsageAnalyticsZone()).Format(time.DateOnly)] = true
 	}
-	columns := usageCSVColumns(view, filters.UsageExportGrain)
+	columns := usageCSVColumns(view, filters.UsageExportGrain, filters.FieldVersion)
 	records := make([][]string, 0, 64)
 	upstream := view == usageAnalyticsExportTypeUpstream
 	expected := 0
@@ -304,7 +305,7 @@ func usageAnalyticsExportRows(ctx context.Context, job *model.CustomerExportJob,
 		appendRow := func(date string, metrics model.UsageAnalyticsMetrics, missing string) {
 			values := make(map[string]string)
 			if missing == "" {
-				values = usageCSVMetricValues(metrics, scope, upstream)
+				values = usageCSVMetricValues(metrics, scope, upstream, filters.FieldVersion)
 				values["discount"] = strings.Join(metrics.ReferenceCoefficients, " / ")
 			}
 			for key, value := range identities {
@@ -414,7 +415,9 @@ func ResubmitUsageAnalyticsExport(actorID int, sourceJobID string, selfOnly bool
 	if _, err = currentExportObjectStore(); err != nil {
 		return nil, err
 	}
-	filters.FieldVersion = usageAnalyticsExportFieldVersion
+	if filters.FieldVersion < priorUsageAnalyticsExportFieldVersion {
+		filters.FieldVersion = priorUsageAnalyticsExportFieldVersion
+	}
 	filters.Language = billingExportLanguage
 	if filters.UsageView == usageAnalyticsExportTypeUpstream || (filters.UsageView == "" && usageAnalyticsViewForJob(source) == usageAnalyticsExportTypeUpstream) {
 		filters.UsageView = usageAnalyticsExportTypeUpstream

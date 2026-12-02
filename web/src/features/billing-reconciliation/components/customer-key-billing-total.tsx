@@ -20,6 +20,7 @@ export function CustomerKeyBillingTotal(props: {
       <TableRow>
         <TableHead scope='row'>{t('Total')}</TableHead>
         <TableCell className='text-right'>{props.requests}</TableCell>
+        <TableCell />
         <TableCell className='text-right'>{props.original}</TableCell>
         <TableCell className='text-right'>{props.savings}</TableCell>
         <TableCell className='text-right font-semibold!'>{props.net}</TableCell>

@@ -14,10 +14,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ROLE } from '@/lib/roles'
-import { useAuthStore } from '@/stores/auth-store'
-
-import { getAdminUpstreamDetails } from '../api'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -36,6 +32,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { BillingUnitPriceValues } from '@/features/usage-logs/components/billing-unit-price-values'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { getAdminUpstreamDetails } from '../api'
 import { amountUnavailableReasonText } from '../estimate-display'
 import { billingModeLabel, formatCustomerStatementQuota } from '../lib'
 import type { BillingMode, UpstreamDetailItem } from '../types'
@@ -49,6 +50,7 @@ import {
   formatStatementUsage,
 } from '../upstream-statement-utils'
 import { BillingPagination } from './billing-pagination'
+import { UpstreamConfirmedUsage } from './upstream-confirmed-usage'
 import { UpstreamDataStatus } from './upstream-data-status'
 import { UpstreamExportAction } from './upstream-export-action'
 import { UsageCell } from './upstream-reconciliation-table'
@@ -232,6 +234,7 @@ export function UpstreamDetailPanel(props: UpstreamDetailPanelProps) {
               <TableHead>{t('Upstream channel')}</TableHead>
               <TableHead>{t('Model')}</TableHead>
               <TableHead>{t('Billing mode')}</TableHead>
+              <TableHead>{t('Unit price')}</TableHead>
               <TableHead className='text-right'>{t('Input tokens')}</TableHead>
               <TableHead className='text-right'>{t('Output tokens')}</TableHead>
               <TableHead className='text-right'>
@@ -268,7 +271,7 @@ export function UpstreamDetailPanel(props: UpstreamDetailPanelProps) {
               <TableRow>
                 <TableCell
                   className='text-muted-foreground'
-                  colSpan={isRoot ? 19 : 18}
+                  colSpan={isRoot ? 20 : 19}
                 >
                   {t('No evidence rows match the current filters.')}
                 </TableCell>
@@ -360,6 +363,9 @@ function DetailRow(props: { item: UpstreamDetailItem; isRoot: boolean }) {
           </span>
         )}
       </TableCell>
+      <TableCell>
+        <BillingUnitPriceValues prices={item.unit_prices} />
+      </TableCell>
       <TableCell className='text-right tabular-nums'>
         {formatStatementUsage(
           item.recorded_input_tokens,
@@ -370,6 +376,13 @@ function DetailRow(props: { item: UpstreamDetailItem; isRoot: boolean }) {
         {formatStatementUsage(
           item.output_tokens,
           document.documentElement.lang || 'en'
+        )}
+        {item.cancellation && (
+          <UpstreamConfirmedUsage
+            final={item.cancellation.confirmed}
+            delta={item.cancellation.delta}
+            receipt={item.cancellation.receipt}
+          />
         )}
       </TableCell>
       <UsageCell

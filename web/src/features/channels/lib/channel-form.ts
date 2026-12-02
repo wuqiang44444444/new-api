@@ -322,6 +322,7 @@ export const channelFormSchema = z
         MINIMAX_OFFICIAL_VIDEO_PROTOCOL,
         MINIMAX_NEXHINA_VIDEO_PROTOCOL,
         'nexhina_modelark_v3',
+        'jdcloud_modelark_v3',
         'modelark_v3_volcengine',
         'modelark_v3_byteplus',
         'modelark_v3_cmcc',
