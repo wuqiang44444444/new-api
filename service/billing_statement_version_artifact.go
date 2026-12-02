@@ -341,10 +341,20 @@ func PresignBillingStatementVersionArtifact(ctx context.Context, v *model.Billin
 		common.SysError("billing statement download file is unavailable")
 		return "", "", 0, ErrBillingStatementArtifactUnavailable
 	}
-	fileName := artifact.FileName
+	month := time.Unix(v.PeriodStart, 0).In(billingExportTimezone()).Format("2006-01")
+	prefix := "statement"
+	if label := model.CustomerDownloadLabel(ctx, v.UserId); label != "" {
+		prefix += "-" + label
+	}
+	prefix += "-" + month
 	if v.VersionNumber != nil {
-		month := time.Unix(v.PeriodStart, 0).In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01")
-		fileName = fmt.Sprintf("%s-v%d-%s", month, *v.VersionNumber, artifact.FileName)
+		prefix += fmt.Sprintf("-v%d", *v.VersionNumber)
+	} else {
+		prefix += "-draft"
+	}
+	fileName := prefix + "-" + artifact.FileName
+	if role == billingStatementVersionArtifactRoleNote {
+		fileName = prefix + "-confirmation-note.txt"
 	}
 	url, expiresAt, err := store.ExportPresignURL(artifact.ObjectKey, billingStatementVersionArtifactTTL, fileName)
 	if err != nil {

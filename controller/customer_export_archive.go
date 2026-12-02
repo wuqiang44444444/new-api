@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"mime"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -92,7 +93,7 @@ func DownloadSelfCustomerExportArchive(c *gin.Context) {
 		return
 	}
 	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", `attachment; filename="customer-export.zip"`)
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archive.FileName}))
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("X-Accel-Buffering", "no")
 	if err := archive.Write(c.Request.Context(), c.Writer); err != nil {
@@ -122,7 +123,7 @@ func loadCustomerExportArchive(c *gin.Context, userID int) (*service.CustomerExp
 		c.Status(http.StatusGone)
 		return nil, false
 	}
-	archive, err := service.PrepareCustomerExportArchive(job)
+	archive, err := service.PrepareCustomerExportArchive(c.Request.Context(), job)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return nil, false

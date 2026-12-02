@@ -242,15 +242,17 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 	if ttl > customerExportDownloadTTL {
 		ttl = customerExportDownloadTTL
 	}
+	label := model.CustomerDownloadLabel(c.Request.Context(), job.TargetUserId)
+	_, filenames := job.DownloadNames(artifact, label)
 	files := make([]gin.H, 0, len(artifact.Files))
-	for _, file := range artifact.Files {
-		url, expiresAt, err := service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, file.FileName)
+	for i, file := range artifact.Files {
+		url, expiresAt, err := service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, filenames[i])
 		if err != nil {
 			common.ApiErrorMsg(c, "unable to issue download address")
 			return
 		}
 		files = append(files, gin.H{
-			"file_name": file.FileName, "url": url, "expires_at": expiresAt,
+			"file_name": filenames[i], "url": url, "expires_at": expiresAt,
 			"size_bytes": file.SizeBytes, "line_count": file.LineCount, "sha256": file.Sha256,
 		})
 	}

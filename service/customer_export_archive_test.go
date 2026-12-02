@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -16,30 +17,42 @@ import (
 
 func TestCustomerExportArchiveCompressesPublishedParts(t *testing.T) {
 	job, store := customerExportArchiveFixture(t)
-	archive, err := PrepareCustomerExportArchive(job)
+	db := setupVersionServiceTestDB(t)
+	require.NoError(t, db.Create(&model.User{Id: 190, Username: "customer@example.test", DisplayName: "示例客户"}).Error)
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, billingExportTimezone())
+	filters, err := common.Marshal(model.CustomerExportFilters{
+		StartTimestamp: start.Unix(), EndTimestamp: start.AddDate(0, 1, 0).Unix(), Language: "zh",
+	})
 	require.NoError(t, err)
+	job.Filters = string(filters)
+	job.JobType = model.CustomerExportJobTypeStatementDetails
+	job.TargetUserId = 190
+	archive, err := PrepareCustomerExportArchive(t.Context(), job)
+	require.NoError(t, err)
+	assert.Equal(t, "示例客户-账单明细-2026-11.zip", archive.FileName)
 	var output bytes.Buffer
 	require.NoError(t, archive.Write(t.Context(), &output))
 
 	files, err := zip.NewReader(bytes.NewReader(output.Bytes()), int64(output.Len()))
 	require.NoError(t, err)
 	require.Len(t, files.File, 2)
-	for _, entry := range files.File {
+	stored := job.DecodeArtifact().Files
+	for i, entry := range files.File {
 		assert.EqualValues(t, zip.Deflate, entry.Method)
 		body, err := entry.Open()
 		require.NoError(t, err)
 		content, err := io.ReadAll(body)
 		require.NoError(t, err)
 		require.NoError(t, body.Close())
-		assert.Equal(t, store.uploaded[CustomerExportObjectNamespace+"/"+job.JobID+"/"+entry.Name], content)
+		assert.Equal(t, store.uploaded[stored[i].ObjectKey], content)
 	}
-	assert.Equal(t, "statement-details.csv", files.File[0].Name)
-	assert.Equal(t, "statement-details.part2.csv", files.File[1].Name)
+	assert.Equal(t, "示例客户-账单明细-2026-11-part01.csv", files.File[0].Name)
+	assert.Equal(t, "示例客户-账单明细-2026-11-part02.csv", files.File[1].Name)
 }
 
 func TestCustomerExportArchiveDoesNotPublishIfAnObjectHasChanged(t *testing.T) {
 	job, store := customerExportArchiveFixture(t)
-	archive, err := PrepareCustomerExportArchive(job)
+	archive, err := PrepareCustomerExportArchive(t.Context(), job)
 	require.NoError(t, err)
 	store.uploaded[CustomerExportObjectNamespace+"/"+job.JobID+"/statement-details.part2.csv"] = []byte("quota\n11\n")
 

@@ -171,7 +171,7 @@ func TestCustomerStatementScopedExportUsesOriginalPublishedDay(t *testing.T) {
 	assert.Equal(t, "退款", unlinked["event_type"])
 	assert.Empty(t, unlinked["is_stream"])
 
-	archive, err := PrepareCustomerExportArchive(finished)
+	archive, err := PrepareCustomerExportArchive(t.Context(), finished)
 	require.NoError(t, err)
 	var destination bytes.Buffer
 	require.NoError(t, archive.Write(ctx, &destination))

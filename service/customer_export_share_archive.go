@@ -25,7 +25,7 @@ func SubmitCustomerExportShareArchive(ctx context.Context, source *model.Custome
 		source.Status != model.CustomerExportJobStatusSucceeded || source.ExpiresAt <= common.GetTimestamp() {
 		return nil, ErrCustomerExportArchiveUnavailable
 	}
-	archive, err := PrepareCustomerExportArchive(source)
+	archive, err := PrepareCustomerExportArchive(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func executeCustomerExportShareArchive(ctx context.Context, job *model.CustomerE
 		source.Status != model.CustomerExportJobStatusSucceeded || source.ExpiresAt <= common.GetTimestamp() {
 		return nil, ErrCustomerExportArchiveUnavailable
 	}
-	archive, err := PrepareCustomerExportArchive(source)
+	archive, err := PrepareCustomerExportArchive(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -175,11 +175,13 @@ func PresignCustomerExportShareArchive(ctx context.Context, job *model.CustomerE
 	if err := model.AuthorizeCustomerExportJob(ctx, job); err != nil {
 		return "", 0, err
 	}
+	label := model.CustomerDownloadLabel(ctx, job.TargetUserId)
+	archiveName, _ := job.DownloadNames(artifact, label)
 	query, err := (sas.BlobSignatureValues{
 		Protocol: sas.ProtocolHTTPS, StartTime: start, ExpiryTime: expires,
 		Permissions:   (&sas.BlobPermissions{Read: true}).String(),
 		ContainerName: azure.container, BlobName: azure.prefixedKey(key),
-		ContentDisposition: mime.FormatMediaType("attachment", map[string]string{"filename": customerExportShareFileName}),
+		ContentDisposition: mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}),
 	}).SignWithSharedKey(azure.credential)
 	if err != nil {
 		return "", 0, ErrCustomerExportStorageUnavailable

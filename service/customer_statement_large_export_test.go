@@ -154,7 +154,17 @@ func TestCustomerStatementDayCountsWrittenRowsWhenFiltering(t *testing.T) {
 	assert.EqualValues(t, 2, artifact.Files[0].LineCount)
 }
 
-func TestCustomerStatementDayOffersOnlyAvailableAzureFilesAndCanForceNew(t *testing.T) {
+func TestCustomerStatementOffersOnlyAvailableAzureFilesAndCanForceNew(t *testing.T) {
+	t.Run("Single day", func(t *testing.T) {
+		testAzureStatementExportConfirmation(t, false)
+	})
+	t.Run("Entire month", func(t *testing.T) {
+		testAzureStatementExportConfirmation(t, true)
+	})
+}
+
+func testAzureStatementExportConfirmation(t *testing.T, entireMonth bool) {
+	t.Helper()
 	db := setupVersionServiceTestDB(t)
 	setupCustomerExportServiceTest(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}))
@@ -180,13 +190,18 @@ func TestCustomerStatementDayOffersOnlyAvailableAzureFilesAndCanForceNew(t *test
 	})
 	require.NoError(t, err)
 	customerExportStoreOverride = azure
-	start := time.Date(2026, 8, 2, 0, 0, 0, 0, billingExportTimezone()).Unix()
+	date := time.Date(2026, 8, 1, 0, 0, 0, 0, billingExportTimezone())
+	end := date.AddDate(0, 0, 1)
+	if entireMonth {
+		end = date.AddDate(0, 1, 0)
+	}
+	start := date.Unix()
 	require.NoError(t, db.Create(&model.Log{
 		UserId: 42, CreatedAt: start + 1, Type: model.LogTypeConsume, Quota: 50, RequestId: "daily",
 	}).Error)
 	publishBillingExportTestDay(t, start)
 	request := CustomerExportRequest{
-		JobType: model.CustomerExportJobTypeStatementDetails, StartTimestamp: start, EndTimestamp: start + 86400,
+		JobType: model.CustomerExportJobTypeStatementDetails, StartTimestamp: start, EndTimestamp: end.Unix(),
 	}
 	old, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
@@ -239,6 +254,9 @@ func TestCustomerStatementDayOffersOnlyAvailableAzureFilesAndCanForceNew(t *test
 	require.NoError(t, err)
 	assert.NotEqual(t, offer.JobID, fresh.JobID)
 	assert.False(t, fresh.ToView().ConfirmExisting)
+	freshFilters, err := fresh.DecodeFilters()
+	require.NoError(t, err)
+	assert.Equal(t, latest, freshFilters)
 	assert.EqualValues(t, 2, checked.Load())
 	_, err = model.CancelCustomerExportJob(fresh.JobID, 42)
 	require.NoError(t, err)

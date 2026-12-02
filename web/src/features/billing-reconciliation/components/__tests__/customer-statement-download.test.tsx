@@ -345,6 +345,56 @@ it('submits a server-side statement export with the frozen month and language', 
   ).toBeVisible()
 })
 
+it.each([false, true])(
+  'submits one whole-month detail export for admin=%s',
+  async (isAdmin) => {
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url.endsWith('detail-export-days')) {
+        throw new Error('Daily date picker is unavailable')
+      }
+      const data = url.endsWith('version-month-status')
+        ? { versions: [] }
+        : { items: [], total: 0 }
+      return { data: { success: true, data } }
+    })
+    const envelope = statementEnvelope()
+    envelope.billing_report = {
+      version: 'frozen-month',
+      published_days: 29,
+      expected_days: 30,
+      missing_days: ['2026-09-10'],
+      as_of: period.end_timestamp,
+    }
+    await mount({ envelope, isAdmin, userId: isAdmin ? 7 : undefined })
+    const drawer = await openExportDrawer()
+    const content = within(drawer)
+    await userEvent.click(content.getByRole('tab', { name: 'Entire month' }))
+    expect(content.queryByRole('combobox', { name: 'Billing date' })).toBeNull()
+    expect(content.getByText(/29 of 30 days published/)).toBeVisible()
+    const submit = content.getByRole('button', { name: 'Export CSV' })
+    expect(submit).toBeEnabled()
+    await userEvent.click(submit)
+    const payload = {
+      job_type: 'statement_details',
+      start_timestamp: period.start_timestamp,
+      end_timestamp: period.end_timestamp + 1,
+      report_version: 'frozen-month',
+      confirm_existing: true,
+      language: 'zh',
+    }
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    if (isAdmin) {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/billing/admin/customer-exports',
+        payload,
+        { params: { user_id: 7 } }
+      )
+    } else {
+      expect(api.post).toHaveBeenCalledWith('/api/billing/exports', payload)
+    }
+  }
+)
+
 it('uses the shared drawer and submits admin exports for the selected customer', async () => {
   await mount({ envelope: statementEnvelope(), isAdmin: true, userId: 7 })
   const drawer = await openExportDrawer('Statement summary')
@@ -996,9 +1046,14 @@ it('defaults to the latest available date and submits only the selected day', as
   )
 })
 
-it.each(['Download existing export', 'Generate new export'])(
-  'asks before reusing an Azure export and handles %s',
-  async (choice) => {
+it.each([
+  ['Single day', 'Download existing export'],
+  ['Single day', 'Generate new export'],
+  ['Entire month', 'Download existing export'],
+  ['Entire month', 'Generate new export'],
+])(
+  'asks before reusing an Azure export for %s and handles %s',
+  async (range, choice) => {
     const envelope = statementEnvelope()
     envelope.billing_report = {
       version: 'frozen-report',
@@ -1038,6 +1093,17 @@ it.each(['Download existing export', 'Generate new export'])(
       },
     })
     const drawer = await openExportDrawer()
+    await userEvent.click(within(drawer).getByRole('tab', { name: range }))
+    const exportRange =
+      range === 'Entire month'
+        ? {
+            start_timestamp: period.start_timestamp,
+            end_timestamp: period.end_timestamp + 1,
+          }
+        : {
+            start_timestamp: exportDays[0].start_timestamp,
+            end_timestamp: exportDays[0].end_timestamp,
+          }
     const button = within(drawer).getByRole('button', { name: 'Export CSV' })
     await vi.waitFor(() => expect(button).toBeEnabled())
     await userEvent.click(button)
@@ -1046,6 +1112,11 @@ it.each(['Download existing export', 'Generate new export'])(
     })
     expect(click).not.toHaveBeenCalled()
     expect(api.post).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
+      ...exportRange,
+      confirm_existing: true,
+      report_version: 'frozen-report',
+    })
     await userEvent.click(
       within(confirmation).getByRole('button', { name: choice })
     )
@@ -1061,8 +1132,7 @@ it.each(['Download existing export', 'Generate new export'])(
       expect(vi.mocked(api.post).mock.calls[1][1]).toMatchObject({
         force_new: true,
         report_version: 'frozen-report',
-        start_timestamp: exportDays[0].start_timestamp,
-        end_timestamp: exportDays[0].end_timestamp,
+        ...exportRange,
       })
       expect(click).not.toHaveBeenCalled()
     }

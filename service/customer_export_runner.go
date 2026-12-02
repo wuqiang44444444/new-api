@@ -99,11 +99,11 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrCustomerExportInvalidRequest, err)
 	}
-	singleDay := request.JobType == model.CustomerExportJobTypeStatementDetails && filters.EndTimestamp-filters.StartTimestamp == int64(24*time.Hour/time.Second)
-	if (request.ConfirmExisting || request.ForceNew) && (!singleDay || (request.ConfirmExisting && request.ForceNew)) {
+	details := request.JobType == model.CustomerExportJobTypeStatementDetails
+	if (request.ConfirmExisting || request.ForceNew) && (!details || (request.ConfirmExisting && request.ForceNew)) {
 		return nil, ErrCustomerExportInvalidRequest
 	}
-	if singleDay {
+	if details && filters.EndTimestamp-filters.StartTimestamp == int64(24*time.Hour/time.Second) {
 		filters.StatementPartLimits = &model.StatementExportPartLimits{Rows: statementDailyPartRows, Bytes: statementDailyPartBytes}
 	}
 	revisionCtx, cancel := context.WithTimeout(context.Background(), customerExportBatchTimeout)
@@ -139,7 +139,7 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 	}
 	reuse := model.CustomerExportReuse{SourceVersion: sourceVersion, StoreIdentity: store.ExportIdentity()}
 	azure, usingAzure := store.(*azureBlobArtifactStore)
-	checkAzureExisting := usingAzure && request.JobType == model.CustomerExportJobTypeStatementDetails && !request.ForceNew
+	checkAzureExisting := usingAzure && details && !request.ForceNew
 	if checkAzureExisting {
 		existing, err := findAvailableAzureStatementExport(revisionCtx, azure, initiatorId, targetUserId, filters, reuse)
 		if existing != nil {

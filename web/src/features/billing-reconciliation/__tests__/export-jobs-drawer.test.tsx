@@ -154,14 +154,15 @@ it('shows the day and incomplete coverage on an all-customer export in history',
   ).toHaveTextContent('Partial data')
 })
 
-it('expands multipart statements without signing until a file is selected', async () => {
+it('expands multipart statements and downloads the selected part under its customer-facing name', async () => {
   const job = jobView({})
   const artifact = job.artifact
   if (!artifact) throw new Error('Missing export artifact fixture')
   artifact.files.push({ ...artifact.files[0], file_name: 'export.part2.csv' })
-  const files = artifact.files.map((file) => ({
+  const files = artifact.files.map((file, index) => ({
     ...file,
-    url: `https://downloads.example/${file.file_name}`,
+    file_name: `statement-customer-2026-09-part${index + 1}.csv`,
+    url: `https://downloads.example/statement-part${index + 1}.csv`,
   }))
   const click = vi
     .spyOn(HTMLAnchorElement.prototype, 'click')

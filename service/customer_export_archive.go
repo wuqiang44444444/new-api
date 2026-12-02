@@ -26,12 +26,13 @@ var (
 var customerExportArchiveSlot = make(chan struct{}, 1)
 
 type CustomerExportArchive struct {
+	FileName string
 	store    exportObjectStore
 	files    []model.CustomerExportArtifactFile
 	coverage [][]string
 }
 
-func PrepareCustomerExportArchive(job *model.CustomerExportJob) (*CustomerExportArchive, error) {
+func PrepareCustomerExportArchive(ctx context.Context, job *model.CustomerExportJob) (*CustomerExportArchive, error) {
 	artifact := job.DecodeArtifact()
 	if artifact == nil || len(artifact.Files) == 0 {
 		return nil, ErrCustomerExportArchiveUnavailable
@@ -72,7 +73,12 @@ func PrepareCustomerExportArchive(job *model.CustomerExportJob) (*CustomerExport
 		}
 		keys[strings.ToLower(name)] = true
 	}
-	return &CustomerExportArchive{store: store, files: artifact.Files, coverage: reportCoverage}, nil
+	label := model.CustomerDownloadLabel(ctx, job.TargetUserId)
+	archiveName, filenames := job.DownloadNames(artifact, label)
+	for i := range artifact.Files {
+		artifact.Files[i].FileName = filenames[i]
+	}
+	return &CustomerExportArchive{FileName: archiveName, store: store, files: artifact.Files, coverage: reportCoverage}, nil
 }
 
 func (archive *CustomerExportArchive) Write(ctx context.Context, destination io.Writer) error {

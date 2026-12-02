@@ -55,6 +55,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -175,6 +176,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   const [exportType, setExportType] = useState<
     'statement_summary' | 'statement_details' | 'usage_logs'
   >('statement_details')
+  const [detailPeriod, setDetailPeriod] = useState<'day' | 'month'>('day')
   const [selectedDate, setSelectedDate] = useState<string>()
   const billingDateId = useId()
   const [previewVersionId, setPreviewVersionId] = useState<string | null>(null)
@@ -245,6 +247,11 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   const reportVersion = statementVersion ? undefined : report?.version
   const detailVersion = statementVersion ?? reportVersion ?? ''
   const detailsExport = exportType === 'statement_details'
+  const dailyDetails = detailsExport && detailPeriod === 'day'
+  const monthlyDetailsUnavailable =
+    detailsExport &&
+    detailPeriod === 'month' &&
+    (!detailVersion || reportVersion === '-')
   const detailDates = useQuery({
     queryKey: [
       'customer-statement-detail-export-days',
@@ -257,7 +264,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
     ],
     enabled:
       exportDrawerOpen &&
-      detailsExport &&
+      dailyDetails &&
       !!detailVersion &&
       (!props.isAdmin || selectedUserId != null),
     queryFn: ({ signal }) =>
@@ -312,7 +319,8 @@ function CustomerStatementBody(props: CustomerStatementProps) {
     statementQuery.isFetching || statementUnavailable || exportBusy
   const exportDisabled =
     exportContentDisabled ||
-    (detailsExport &&
+    monthlyDetailsUnavailable ||
+    (dailyDetails &&
       (!selectedDay || detailDates.isFetching || detailDates.isError))
   const handleStatementExport = () => {
     if (exportDisabled) return
@@ -323,9 +331,9 @@ function CustomerStatementBody(props: CustomerStatementProps) {
     statementExport.mutate({
       job_type: exportType,
       start_timestamp:
-        detailsExport && selectedDay ? selectedDay.start_timestamp : scopeStart,
+        dailyDetails && selectedDay ? selectedDay.start_timestamp : scopeStart,
       end_timestamp:
-        detailsExport && selectedDay ? selectedDay.end_timestamp : scopeEnd + 1,
+        dailyDetails && selectedDay ? selectedDay.end_timestamp : scopeEnd + 1,
       ...(exportType !== 'usage_logs' && reportVersion
         ? { report_version: reportVersion }
         : {}),
@@ -387,7 +395,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   let exportNotice: string | undefined
   if (statementQuery.isFetching) {
     exportNotice = t('Loading statement...')
-  } else if (statementUnavailable) {
+  } else if (statementUnavailable || monthlyDetailsUnavailable) {
     exportNotice = t('The current statement is unavailable.')
   } else if (!downloadBoundVersion && exportType === 'statement_summary') {
     exportNotice = t(
@@ -964,66 +972,92 @@ function CustomerStatementBody(props: CustomerStatementProps) {
           )}
           {exportContent}
           {detailsExport && (
-            <Field>
-              <FieldLabel htmlFor={billingDateId}>
-                {t('Billing date')}
-              </FieldLabel>
-              <NativeSelect
-                id={billingDateId}
-                className='w-full'
-                value={selectedDay?.date ?? ''}
-                disabled={
-                  exportContentDisabled ||
-                  days.length === 0 ||
-                  detailDates.isFetching ||
-                  detailDates.isError
-                }
-                onChange={(event) => setSelectedDate(event.target.value)}
-              >
-                {!selectedDay && (
-                  <NativeSelectOption value='' disabled>
-                    {detailDates.isFetching
-                      ? t('Loading...')
-                      : t('Select a billing date')}
-                  </NativeSelectOption>
-                )}
-                {days.map((day) => (
-                  <NativeSelectOption key={day.date} value={day.date}>
-                    {formatBillingDate(
-                      day.start_timestamp,
-                      toIntlLocale(i18n.language)
-                    )}
-                    {day.incomplete ? ` · ${t('Partial data')}` : ''}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-              {detailDates.isError && (
-                <div
-                  className='flex flex-wrap items-center gap-2 text-sm'
-                  role='alert'
-                >
-                  {t('Unable to load billing dates.')}
-                  <Button
-                    variant='outline'
-                    size='xs'
-                    onClick={() => void detailDates.refetch()}
+            <Tabs
+              value={detailPeriod}
+              onValueChange={(value) => {
+                if (value === 'day' || value === 'month') setDetailPeriod(value)
+              }}
+            >
+              <TabsList className='w-full' aria-label={t('Export period')}>
+                <TabsTrigger value='month' disabled={exportContentDisabled}>
+                  {t('Entire month')}
+                </TabsTrigger>
+                <TabsTrigger value='day' disabled={exportContentDisabled}>
+                  {t('Single day')}
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value='month'>
+                <BillingReportStatus
+                  report={report}
+                  snapshot={reportSnapshot}
+                />
+              </TabsContent>
+              <TabsContent value='day'>
+                <Field>
+                  <FieldLabel htmlFor={billingDateId}>
+                    {t('Billing date')}
+                  </FieldLabel>
+                  <NativeSelect
+                    id={billingDateId}
+                    className='w-full'
+                    value={selectedDay?.date ?? ''}
+                    disabled={
+                      exportContentDisabled ||
+                      days.length === 0 ||
+                      detailDates.isFetching ||
+                      detailDates.isError
+                    }
+                    onChange={(event) => setSelectedDate(event.target.value)}
                   >
-                    {t('Retry')}
-                  </Button>
-                </div>
-              )}
-              {!detailDates.isError &&
-                !detailDates.isFetching &&
-                !selectedDay &&
-                !statementUnavailable &&
-                !statementQuery.isFetching && (
-                  <p className='text-muted-foreground text-sm' role='status'>
-                    {days.length
-                      ? t('The selected billing date is unavailable.')
-                      : t('No records to export.')}
-                  </p>
-                )}
-            </Field>
+                    {!selectedDay && (
+                      <NativeSelectOption value='' disabled>
+                        {detailDates.isFetching
+                          ? t('Loading...')
+                          : t('Select a billing date')}
+                      </NativeSelectOption>
+                    )}
+                    {days.map((day) => (
+                      <NativeSelectOption key={day.date} value={day.date}>
+                        {formatBillingDate(
+                          day.start_timestamp,
+                          toIntlLocale(i18n.language)
+                        )}
+                        {day.incomplete ? ` · ${t('Partial data')}` : ''}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  {detailDates.isError && (
+                    <div
+                      className='flex flex-wrap items-center gap-2 text-sm'
+                      role='alert'
+                    >
+                      {t('Unable to load billing dates.')}
+                      <Button
+                        variant='outline'
+                        size='xs'
+                        onClick={() => void detailDates.refetch()}
+                      >
+                        {t('Retry')}
+                      </Button>
+                    </div>
+                  )}
+                  {!detailDates.isError &&
+                    !detailDates.isFetching &&
+                    !selectedDay &&
+                    !statementUnavailable &&
+                    !statementQuery.isFetching && (
+                      <p
+                        className='text-muted-foreground text-sm'
+                        role='status'
+                      >
+                        {days.length
+                          ? t('The selected billing date is unavailable.')
+                          : t('No records to export.')}
+                      </p>
+                    )}
+                </Field>
+              </TabsContent>
+            </Tabs>
           )}
         </BillingExportSection>
         <AlertDialog

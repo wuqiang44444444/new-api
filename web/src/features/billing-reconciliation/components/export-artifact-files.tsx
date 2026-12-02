@@ -24,19 +24,19 @@ export function ExportArtifactFiles(props: {
 }) {
   const { t } = useTranslation()
   const download = useMutation({
-    mutationFn: async (filename: string) => {
+    mutationFn: async (index: number) => {
       const result = await requestExportDownload(props.jobId)
-      const file = result.files.find((item) => item.file_name === filename)
+      const file = result.files[index]
       if (!file) throw new Error('Export file unavailable')
       downloadExportFile(file.url)
     },
   })
   const singleFile = props.files.length === 1 && !props.coverageFile
-  const fileButton = (file: CustomerExportArtifactFileDto) => {
+  const fileButton = (file: CustomerExportArtifactFileDto, index: number) => {
     let label = singleFile
       ? t('Download CSV')
       : t('Download {{file}}', { file: file.file_name })
-    if (download.isPending && download.variables === file.file_name) {
+    if (download.isPending && download.variables === index) {
       label = t('Loading...')
     }
     return (
@@ -45,7 +45,7 @@ export function ExportArtifactFiles(props: {
         variant={singleFile ? 'default' : 'outline'}
         className='h-auto min-h-9 max-w-full break-all whitespace-normal'
         disabled={download.isPending}
-        onClick={() => download.mutate(file.file_name)}
+        onClick={() => download.mutate(index)}
       >
         {label}
       </Button>
@@ -55,7 +55,7 @@ export function ExportArtifactFiles(props: {
   return (
     <div className='mt-2 space-y-2'>
       {singleFile ? (
-        fileButton(props.files[0])
+        fileButton(props.files[0], 0)
       ) : (
         <Collapsible>
           <div className='flex flex-wrap items-start gap-2'>
@@ -75,8 +75,8 @@ export function ExportArtifactFiles(props: {
           </div>
           <CollapsibleContent>
             <ul className='mt-2 space-y-2'>
-              {props.files.map((file) => (
-                <li key={file.file_name}>{fileButton(file)}</li>
+              {props.files.map((file, index) => (
+                <li key={file.file_name}>{fileButton(file, index)}</li>
               ))}
             </ul>
           </CollapsibleContent>

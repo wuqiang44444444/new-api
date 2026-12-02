@@ -301,7 +301,9 @@ func (job *CustomerExportJob) ToView() CustomerExportJobView {
 		view.Filters = filters
 	}
 	if artifact := job.DecodeArtifact(); artifact != nil && job.Status == CustomerExportJobStatusSucceeded {
+		_, filenames := job.DownloadNames(artifact, "")
 		for i := range artifact.Files {
+			artifact.Files[i].FileName = filenames[i]
 			artifact.Files[i].ObjectKey = ""
 		}
 		artifact.StoreIdentity = ""
