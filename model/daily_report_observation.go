@@ -34,6 +34,7 @@ func executeObservedDailyReportBatch(ctx context.Context, limit time.Duration, r
 	started := time.Now()
 	var sqlStarted time.Time
 	var slotWait, sqlElapsed, sqlBudget time.Duration
+	ctx = context.WithValue(ctx, dailyReportBatchLimitKey{}, limit)
 	err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
 		sqlCtx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()

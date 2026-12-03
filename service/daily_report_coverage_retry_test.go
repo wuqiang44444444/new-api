@@ -2,13 +2,41 @@ package service
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
+
+func setupDailyReportCoverageRetryDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	// Integration runs point each subtest at a dedicated, empty database.
+	dsn := os.Getenv("TEST_DAILY_REPORT_WORKER_POSTGRES_DSN")
+	if dsn == "" {
+		return setupVersionServiceTestDB(t)
+	}
+	db, err := gorm.Open(postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true}), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	previousDB, previousLogs := model.DB, model.LOG_DB
+	previousMain, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	model.DB, model.LOG_DB = db, db
+	common.SetDatabaseTypes(common.DatabaseTypePostgreSQL, common.DatabaseTypePostgreSQL)
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogs
+		common.SetDatabaseTypes(previousMain, previousLogType)
+		_ = pool.Close()
+	})
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}, &model.Channel{}, &model.Task{}))
+	return db
+}
 
 func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing.T) {
 	for _, tc := range []struct {
@@ -19,10 +47,14 @@ func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing
 		{phase: "final_coverage", allowPark: false},
 	} {
 		t.Run(tc.phase, func(t *testing.T) {
-			db := setupVersionServiceTestDB(t)
+			db := setupDailyReportCoverageRetryDB(t)
 			require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}))
 			prepareDailyReportExportTest(t)
 			ctx := model.WithLowPriorityDailyReport(t.Context())
+			coverageLimit := 5 * time.Second
+			if db.Dialector.Name() == "postgres" {
+				coverageLimit = 10 * time.Second
+			}
 			task := &model.SystemTask{TaskID: "export-fixture"}
 			const runner = "runner"
 			now := time.Now().In(model.UsageAnalyticsZone())
@@ -54,7 +86,8 @@ func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing
 
 			injected := false
 			failing := model.WithDailyReportBatchExecutor(ctx, func(ctx context.Context, allowPark bool, run func(context.Context) error) error {
-				if !injected && allowPark == tc.allowPark {
+				// PostgreSQL also checks dependencies before final log coverage.
+				if !injected && allowPark == tc.allowPark && model.DailyReportBatchLimit(ctx) == coverageLimit {
 					injected = true
 					expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 					defer cancel()
@@ -68,7 +101,6 @@ func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing
 			assert.Contains(t, logs.String(), "task_id=export-fixture phase="+tc.phase+
 				" main_date="+refund.Format(time.DateOnly)+" batch_date="+completion.Format(time.DateOnly)+" projections=usage reason=timeout")
 			assert.Contains(t, logs.String(), "sql_attempted=true")
-			assert.Contains(t, logs.String(), "batch_limit_ms=5000")
 
 			var retained []string
 			require.NoError(t, db.Table("daily_report_stages").Order("start, kind").Pluck("generation", &retained).Error)
@@ -84,7 +116,11 @@ func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing
 			require.NoError(t, db.Table("daily_report_retries").Where("start IN ?", []int64{completion.Unix(), refund.Unix()}).
 				Update("retry_at", selectionTime.Unix()-1).Error)
 
-			require.NoError(t, runDailyReportAt(ctx, task, runner, context.Context.Err, selectionTime))
+			budget := dailyReportBudget{admission: func(context.Context) reportAdmissionDecision {
+				return reportAdmissionDecision{at: time.Now()}
+			}}
+			retry := model.WithDailyReportBatchExecutor(ctx, budget.execute)
+			require.NoError(t, runDailyReportAt(retry, task, runner, context.Context.Err, selectionTime))
 			var billing, usage []string
 			require.NoError(t, db.Table("billing_report_heads").Pluck("generation", &billing).Error)
 			require.NoError(t, db.Table("usage_report_days").Order("start").Pluck("generation", &usage).Error)

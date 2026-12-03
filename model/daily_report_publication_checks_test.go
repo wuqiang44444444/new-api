@@ -182,6 +182,38 @@ func TestDailyReportCoverageMatchesIndependentLogBoundaries(t *testing.T) {
 	empty, err := readDailyReportDateCoverage(ctx, start, DailyReportBilling, int64(logs[0].Id))
 	require.NoError(t, err)
 	assert.Equal(t, dailyReportLogScanCoverage(ctx, 0, 0), empty)
+
+	var limits []time.Duration
+	bounded = WithDailyReportBatchExecutor(bounded, func(ctx context.Context, _ bool, run func(context.Context) error) error {
+		limits = append(limits, DailyReportBatchLimit(ctx))
+		return run(ctx)
+	})
+	worker := WithLowPriorityDailyReport(bounded)
+	_, err = readDailyReportStageLogChecks(worker, stages)
+	require.NoError(t, err)
+	stageLimit := 5 * time.Second
+	count := len(stages)
+	if db.Dialector.Name() == "postgres" {
+		stageLimit = 10 * time.Second
+		count = 1 // Paired scopes use the same boundary and statement.
+	}
+	require.Len(t, limits, count)
+	for _, limit := range limits {
+		assert.Equal(t, stageLimit, limit)
+	}
+
+	limits = nil
+	_, err = readDailyReportStageLogChecks(bounded, stages[:1])
+	require.NoError(t, err)
+	_, err = readDailyReportDateCoverage(worker, start, DailyReportUsage, int64(logs[6].Id))
+	require.NoError(t, err)
+	now := time.Now().In(UsageAnalyticsZone())
+	open := stages[0]
+	open.Start = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
+	open.Previous = ""
+	_, err = readDailyReportStageLogChecks(worker, []dailyReportStage{open})
+	require.NoError(t, err)
+	assert.Equal(t, []time.Duration{5 * time.Second, 5 * time.Second, 5 * time.Second}, limits)
 }
 
 func TestDailyReportJointPublishRejectsOldCoverageLossDespiteReplacement(t *testing.T) {

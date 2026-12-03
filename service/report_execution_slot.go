@@ -16,18 +16,24 @@ var errReportBatchDeferred = errors.New("report execution slot yielded before SQ
 const (
 	reportExecutionLeaseTTL = 15 * time.Second
 	reportBatchMaxTime      = 5 * time.Second
+	reportCoverageStopGrace = 2 * time.Second
 )
 
 var reportExecutionSlot = struct {
 	sync.Mutex
-	owner   string
-	db      *gorm.DB
-	expires time.Time
+	owner         string
+	db            *gorm.DB
+	expires       time.Time
+	drainingUntil time.Time
 }{owner: common.GetUUID()}
 
 // Serialize heavy database batches locally and keep the same short-lived
 // owner across processes sharing the system task database.
 func executeSharedReportBatch(ctx context.Context, gate func(context.Context) error, run func(context.Context) error) error {
+	return executeSharedReportBatchWithin(ctx, gate, reportBatchMaxTime, run)
+}
+
+func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Context) error, limit time.Duration, run func(context.Context) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -35,14 +41,21 @@ func executeSharedReportBatch(ctx context.Context, gate func(context.Context) er
 		return errReportBatchDeferred
 	}
 	defer reportExecutionSlot.Unlock()
+	if reportExecutionSlot.db == model.DB && time.Now().Before(reportExecutionSlot.drainingUntil) {
+		return errReportBatchDeferred
+	}
 	if err := gate(ctx); err != nil {
 		if errors.Is(err, model.ErrDailyReportResourcePressure) {
 			return errReportBatchDeferred
 		}
 		return err
 	}
+	reserve := time.Second
+	if limit > reportBatchMaxTime {
+		reserve = reportCoverageStopGrace
+	}
 	now := time.Now()
-	if reportExecutionSlot.db != model.DB || !now.Add(reportBatchMaxTime+time.Second).Before(reportExecutionSlot.expires) {
+	if reportExecutionSlot.db != model.DB || !now.Add(limit+reserve).Before(reportExecutionSlot.expires) {
 		leaseCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 		ok, err := model.RenewReportExecutionLease(leaseCtx, reportExecutionSlot.owner, now, reportExecutionLeaseTTL)
 		cancel()
@@ -51,6 +64,7 @@ func executeSharedReportBatch(ctx context.Context, gate func(context.Context) er
 		}
 		reportExecutionSlot.db = model.DB
 		reportExecutionSlot.expires = time.Unix(now.Add(reportExecutionLeaseTTL).Unix(), 0)
+		reportExecutionSlot.drainingUntil = time.Time{}
 	}
 	if err := gate(ctx); err != nil {
 		if errors.Is(err, model.ErrDailyReportResourcePressure) {
@@ -58,9 +72,23 @@ func executeSharedReportBatch(ctx context.Context, gate func(context.Context) er
 		}
 		return err
 	}
-	batchCtx, cancel := context.WithTimeout(ctx, reportBatchMaxTime)
+	// Admission can spend lease time. Never start a batch whose full window
+	// and cancellation reserve no longer fit in this owner's lease.
+	deadline := time.Now().Add(limit)
+	if !deadline.Add(reserve).Before(reportExecutionSlot.expires) {
+		return errReportBatchDeferred
+	}
+	batchCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	return run(batchCtx)
+	if err := batchCtx.Err(); err != nil {
+		return err
+	}
+	err := run(batchCtx)
+	if limit > reportBatchMaxTime && (batchCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		// pgx can report cancellation before the server finishes processing it.
+		reportExecutionSlot.drainingUntil = time.Now().Add(reserve)
+	}
+	return err
 }
 
 func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run func(context.Context) error) error {
@@ -70,8 +98,12 @@ func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run fun
 			return b.pressureContextError(err)
 		}
 	}
+	limit := model.DailyReportBatchLimit(ctx)
+	if limit == 0 {
+		limit = reportBatchMaxTime
+	}
 	for {
-		err := executeSharedReportBatch(ctx, b.validationGate, func(ctx context.Context) error {
+		err := executeSharedReportBatchWithin(ctx, b.validationGate, limit, func(ctx context.Context) error {
 			started := time.Now()
 			err := run(ctx)
 			if allowPark && resumable {

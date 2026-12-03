@@ -64,7 +64,11 @@ func readDailyReportStageLogChecks(ctx context.Context, stages []dailyReportStag
 					kind = "billing+usage"
 				}
 				batchCtx := withDailyReportBatchScope(ctx, window.start, kind)
-				results, err = readPostgresDailyReportLogCoverage(batchCtx, window, boundary)
+				limit := dailyReportCoverageTimeout
+				if lowPriorityDailyReport(ctx) && window.start+billingReportDaySeconds <= time.Now().Unix() {
+					limit = closedDailyReportLogCoverageLimit
+				}
+				results, err = readPostgresDailyReportLogCoverage(batchCtx, window, boundary, limit)
 				if err != nil {
 					return nil, err
 				}

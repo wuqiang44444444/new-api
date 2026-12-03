@@ -20,11 +20,19 @@ type dailyReportFinalValidationKey struct{}
 type dailyReportLowPriorityKey struct{}
 type dailyReportCandidateLeaseKey struct{}
 type dailyReportBatchExecutorKey struct{}
+type dailyReportBatchLimitKey struct{}
 
 // WithDailyReportBatchExecutor applies the same database execution slot to
 // coverage queries and candidate writes. Admission runs before acquiring it.
 func WithDailyReportBatchExecutor(ctx context.Context, execute func(context.Context, bool, func(context.Context) error) error) context.Context {
 	return context.WithValue(ctx, dailyReportBatchExecutorKey{}, execute)
+}
+
+// DailyReportBatchLimit returns the statement limit for a batch with an
+// explicit deadline. Other batches use their executor's default.
+func DailyReportBatchLimit(ctx context.Context) time.Duration {
+	limit, _ := ctx.Value(dailyReportBatchLimitKey{}).(time.Duration)
+	return limit
 }
 
 func executeDailyReportBatch(ctx context.Context, run func(context.Context) error) error {
