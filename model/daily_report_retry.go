@@ -12,13 +12,14 @@ import (
 )
 
 type dailyReportRetry struct {
-	Start          int64  `gorm:"primaryKey;autoIncrement:false"`
-	Kind           string `gorm:"primaryKey;size:12"`
-	CoverageIssue  bool
-	CandidateRows  *int64
-	FailureReason  string `gorm:"size:24"`
-	ReleaseVersion int
-	RetryAt        int64 `gorm:"index"`
+	Start                  int64  `gorm:"primaryKey;autoIncrement:false"`
+	Kind                   string `gorm:"primaryKey;size:12"`
+	CoverageIssue          bool
+	CandidateRows          *int64
+	FailureReason          string `gorm:"size:24"`
+	ReleaseVersion         int
+	RetryAt                int64 `gorm:"index"`
+	CoverageRepairRevision int
 }
 
 const (
@@ -88,6 +89,10 @@ func deferDailyReportDate(db *gorm.DB, start int64, kind string, failure error, 
 		}).Create(&row).Error
 	}
 	columns := []string{"retry_at", "release_version", "coverage_issue", "candidate_rows", "failure_reason"}
+	if coverageIssue && kind == DailyReportUsage && row.ReleaseVersion == legacyUsageCoverageRepairMeterVersion {
+		row.CoverageRepairRevision = legacyUsageCoverageRepairRevision
+		columns = append(columns, "coverage_repair_revision")
+	}
 	return db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "start"}, {Name: "kind"}},
 		DoUpdates: clause.AssignmentColumns(columns),

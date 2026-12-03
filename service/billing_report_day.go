@@ -10,13 +10,20 @@ import (
 )
 
 func runDailyReport(ctx context.Context, task *model.SystemTask, runnerID string, gate func(context.Context) error) error {
+	return runDailyReportAt(ctx, task, runnerID, gate, time.Time{})
+}
+
+func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID string, gate func(context.Context) error, now time.Time) error {
 	if err := gate(ctx); err != nil {
 		if errors.Is(err, model.ErrDailyReportResourcePressure) {
 			return nil
 		}
 		return err
 	}
-	now := time.Now().In(model.UsageAnalyticsZone())
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.In(model.UsageAnalyticsZone())
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
 	if err := model.DiscoverLateBillingReportDays(probeCtx, today); err != nil {

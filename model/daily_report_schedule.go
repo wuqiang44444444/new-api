@@ -65,7 +65,8 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 		pending = pending.Where("start <> ?", yesterday)
 	}
 	err = pending.Group("start").Having("MAX(retry_at) <= ?", now).
-		Order("MIN(retry_at) ASC, start ASC").Limit(1).Find(&retryDay).Error
+		Order("MIN(retry_at) ASC, CASE WHEN MAX(COALESCE(coverage_repair_revision, 0)) > 0 THEN -start ELSE start END ASC").
+		Limit(1).Find(&retryDay).Error
 	if err != nil {
 		return 0, 0, false, false, err
 	}

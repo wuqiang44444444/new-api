@@ -25,7 +25,7 @@ func TestImageFullRefundV10UpgradePreservesOtherUnknownCalls(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupVersionServiceTestDB(t)
-			require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.Token{}))
+			require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.Token{}, &model.CustomerExportJob{}))
 			prepareDailyReportExportTest(t)
 			ctx := t.Context()
 			now := time.Now().In(model.UsageAnalyticsZone())
@@ -70,12 +70,28 @@ func TestImageFullRefundV10UpgradePreservesOtherUnknownCalls(t *testing.T) {
 			require.NoError(t, db.Table("usage_report_days").Where("start = ?", start).Update("meter_version", tc.priorVersion).Error)
 			require.NoError(t, db.Create(&delivery).Error)
 			require.NoError(t, model.RequestBillingReportRebuild(ctx, day.Format(time.DateOnly)))
+			retryAt := now.Unix() - 1
+			const retiredGeneration = "retired-billing-fixture"
+			if tc.priorVersion == 10 {
+				retryAt = now.Add(23 * time.Hour).Unix()
+				require.NoError(t, db.Table("billing_report_generations").Create(map[string]any{
+					"id": retiredGeneration, "start": start - 86400, "published": false, "created_at": start, "retired_at": start,
+				}).Error)
+				require.NoError(t, db.Table("billing_report_lines").Create(map[string]any{
+					"generation": retiredGeneration, "source_id": log.Id, "user_id": log.UserId,
+				}).Error)
+			}
 			require.NoError(t, db.Table("daily_report_retries").Create(map[string]any{
 				"start": start, "kind": model.DailyReportUsage, "release_version": 14,
-				"coverage_issue": true, "failure_reason": "coverage", "retry_at": now.Unix() - 1,
+				"coverage_issue": true, "failure_reason": "coverage", "retry_at": retryAt,
 			}).Error)
 
-			err = runDailyReport(ctx, &model.SystemTask{TaskID: taskID}, runner, context.Context.Err)
+			err = runScheduledDailyReportPass(ctx, &model.SystemTask{TaskID: taskID}, runner, context.Context.Err)
+			if tc.priorVersion == 10 {
+				var retained int64
+				require.NoError(t, db.Table("billing_report_lines").Where("generation = ?", retiredGeneration).Count(&retained).Error)
+				assert.EqualValues(t, 1, retained)
+			}
 			var current string
 			require.NoError(t, db.Table("usage_report_days").Where("start = ?", start).Pluck("generation", &current).Error)
 			if !tc.publish {

@@ -51,7 +51,26 @@ func (handler usageReportHandler) Run(parent context.Context, task *model.System
 	}
 	// The scheduled batch profile also enables checkpoints and the final source recheck.
 	sourceCtx = model.WithLowPriorityDailyReport(sourceCtx)
-	reportErr := runDailyReport(sourceCtx, task, runnerID, gate)
+	if err := runScheduledDailyReportPass(sourceCtx, task, runnerID, gate); err != nil {
+		failSystemTask(task, runnerID, err)
+		return
+	}
+	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, ""); err != nil {
+		logSystemTaskLockError(parent, task, err)
+	}
+}
+
+func runScheduledDailyReportPass(sourceCtx context.Context, task *model.SystemTask, runnerID string, gate func(context.Context) error) error {
+	// Eligibility and selection share a cutoff even if admission waits.
+	selectionTime := time.Now()
+	repairReady, err := model.ResumeLegacyUsageCoverageRetries(sourceCtx, selectionTime, task.TaskID, runnerID)
+	if err != nil {
+		return err
+	}
+	reportErr := runDailyReportAt(sourceCtx, task, runnerID, gate, selectionTime)
+	if repairReady {
+		return reportErr
+	}
 	now := common.GetTimestamp()
 	// Admission may wait for calibration before a pass. Once the pass starts,
 	// its short deadline is for cleanup work; a new calibration defers it.
@@ -86,11 +105,5 @@ func (handler usageReportHandler) Run(parent context.Context, task *model.System
 		}
 		cancel()
 	}
-	if reportErr != nil {
-		failSystemTask(task, runnerID, reportErr)
-		return
-	}
-	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, ""); err != nil {
-		logSystemTaskLockError(parent, task, err)
-	}
+	return reportErr
 }
