@@ -16,6 +16,8 @@ type billingReportRebuild struct {
 	RequestedAt             int64
 	OriginalReplayVersion   int
 	DetailProjectionVersion int
+	RepairKind              string `gorm:"size:12"`
+	ExpectedGeneration      string `gorm:"size:32"`
 }
 
 // RequestBillingReportRebuild records the date, not a new worker. The normal
@@ -26,7 +28,7 @@ func RequestBillingReportRebuild(ctx context.Context, date string) error {
 		return common.NewMessage("Invalid billing report date")
 	}
 	return DB.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "start"}}, DoUpdates: clause.AssignmentColumns([]string{"requested_at", "original_replay_version", "detail_projection_version"}),
+		Columns: []clause.Column{{Name: "start"}}, DoUpdates: clause.AssignmentColumns([]string{"requested_at", "original_replay_version", "detail_projection_version", "repair_kind", "expected_generation"}),
 	}).Create(&billingReportRebuild{Start: day.Unix(), RequestedAt: time.Now().UnixNano()}).Error
 }
 

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/QuantumNous/new-api/common"
@@ -113,9 +114,18 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 			Where("start = ?", period.StartTimestamp).Limit(1).Find(&priorHead).Error; err != nil {
 			return err
 		}
-		if priorHead.MeterVersion >= 10 && priorHead.MeterVersion < usageReportMeterVersion &&
+		if priorHead.MeterVersion >= usageReportBeforeImageRefundGrouping && priorHead.MeterVersion < usageReportMeterVersion &&
 			priorHead.HistoricalSource == "" && priorHead.UpperLogID > 0 {
 			opts.upgradeFromLogID = priorHead.UpperLogID
+		} else if priorHead.MeterVersion == usageReportMeterVersion && priorHead.HistoricalSource == "" && priorHead.UpperLogID > 0 {
+			var request billingReportRebuild
+			if err := db.Where("start = ? AND repair_kind = ? AND expected_generation = ?",
+				period.StartTimestamp, DailyReportUsage, priorHead.Generation).Limit(1).Find(&request).Error; err != nil {
+				return err
+			}
+			if request.RequestedAt > 0 {
+				opts.upgradeFromLogID = priorHead.UpperLogID
+			}
 		}
 	}
 	incomplete, err := dailyReportKnownLogCleanup(ctx, db, period.StartTimestamp)
@@ -147,7 +157,7 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 			if errors.Is(err, errRetainedUsageEvidenceInsufficient) {
 				return recordDailyReportCoverageIssue(ctx, dailyReportStage{
 					Start: period.StartTimestamp, Kind: DailyReportUsage, SourceRows: agg.scannedLogRows,
-				}, errDailyReportCoverageDecreased)
+				}, fmt.Errorf("%w: usage %s generation %s: %v", errDailyReportCoverageDecreased, day, priorHead.Generation, err))
 			}
 			return err
 		}

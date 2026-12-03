@@ -122,6 +122,11 @@ func (row *CustomerExportRow) FreezeStatementInputTokens(other map[string]any, r
 	meter := nativeImageBillingMeter(other, admin)
 	priced := row.frozenImagePricingTokens()
 	image, _ := geminiImageInput(other, admin, inputTotal, recordedInput)
+	if image == nil {
+		if legacy, estimated := legacyImageInputWithoutBillingMeter(other, admin, inputTotal, recordedInput); !estimated {
+			image = legacy
+		}
+	}
 	if image == nil && row.InputTokens == recordedInput {
 		measured := historicalImageInput(other, admin, meter, inputTotal)
 		if equalImageUsageCount(measured, priced.InputImageTokens) {

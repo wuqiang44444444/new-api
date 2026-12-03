@@ -39,8 +39,9 @@ type usageViewOptions struct {
 	WantOverview bool
 	LogUpper     *int64
 
-	upgradeFromLogID int64
-	priorTaskQuota   map[int64]int
+	upgradeFromLogID       int64
+	priorTaskQuota         map[int64]int
+	compareV10RefundGroups bool
 }
 
 type usageCustomerKey struct {
@@ -84,6 +85,7 @@ type usageTaskPieces struct {
 	billableImageApplicable bool
 	billableImageSourceID   int64
 	imageTaskFullyRefunded  bool
+	verifiedImageFullRefund bool
 	imageCount              int64
 	imageCountKnown         bool
 	imageCountMissing       bool
@@ -136,16 +138,17 @@ type usageAggregation struct {
 	tasks    []usageTaskRecord
 	// overflow marks that a projection exceeded its group cap; the whole
 	// query then fails closed instead of silently understating totals.
-	overflow            bool
-	errorRows           []usageLogRow
-	logUpper            int64
-	scannedLogRows      int64
-	sourceLogMaxID      int64
-	logRevision         int64
-	taskByIdentity      map[string]*usageTaskRecord
-	crossDayImageRefund bool
-	imageDeliveries     map[usageSyncImageIdentity]struct{}
-	lateTaskRefunds     []usageLateTaskRefund
+	overflow                     bool
+	errorRows                    []usageLogRow
+	logUpper                     int64
+	scannedLogRows               int64
+	sourceLogMaxID               int64
+	logRevision                  int64
+	taskByIdentity               map[string]*usageTaskRecord
+	crossDayImageRefund          bool
+	hasV10ImageRefundGroupChange bool
+	imageDeliveries              map[usageSyncImageIdentity]struct{}
+	lateTaskRefunds              []usageLateTaskRefund
 }
 
 type usageTaskRecord struct {
@@ -475,7 +478,7 @@ func usageRowTokens(row usageLogRow, m *UsageAnalyticsMetrics) {
 			m.ImageCountMissingRows++
 			m.ActualImageCountMissingRows++
 		}
-		if applicable || len(row.imageTokenDetails) != 0 {
+		if applicable || len(row.imageTokenDetails) != 0 || row.legacyImageInputAsOutput > 0 {
 			m.noteMissingImageTokens()
 		}
 	}
@@ -548,6 +551,9 @@ func (agg *usageAggregation) stashTaskLogPieceForTask(task *usageTaskRecord, row
 	if pieces == nil {
 		pieces = &usageTaskPieces{}
 		agg.taskLogs[identity] = pieces
+	}
+	if row.parsed.imageRefundTaskFinishTime != nil && *row.parsed.imageRefundTaskFinishTime == task.FinishTime {
+		pieces.verifiedImageFullRefund = true
 	}
 	row.fact.CreatedAt = task.FinishTime
 	agg.appendTaskLogPiece(pieces, row, bundle)
@@ -1143,7 +1149,7 @@ func (agg *usageAggregation) applyTaskCustomer(task *usageTaskRecord, pieces *us
 	if pieces != nil {
 		tokenId = pieces.tokenId
 	}
-	mode, imageCount, imageKnown := customerUsageTaskMeter(task, pieces, settled)
+	mode, imageCount, imageKnown := agg.taskMeter(task, pieces, settled)
 	setCustomerUsageMeter(&acc.m, mode, imageCount, imageKnown)
 	key := usageCustomerKey{day: day, token: tokenId, model: model, billingMode: mode}
 	agg.mergeCustomer(task.UserID, key, acc, false)
@@ -1213,7 +1219,7 @@ func (agg *usageAggregation) applyTaskUpstream(task *usageTaskRecord, pieces *us
 	if provider == "" {
 		provider = usageAnalyticsUnknownModel
 	}
-	mode, count, known := customerUsageTaskMeter(task, pieces, settled)
+	mode, count, known := agg.taskMeter(task, pieces, settled)
 	setUpstreamUsageMeter(&acc.m, mode, count, known, false, settled && task.Status == TaskStatusSuccess, 1)
 	key := usageUpstreamKey{day: day, channel: task.ChannelID, model: provider, fallback: fallback, mode: mode}
 	agg.mergeUpstream(key, acc)

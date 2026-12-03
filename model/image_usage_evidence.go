@@ -218,8 +218,10 @@ func usageImageTokenDetails(row usageLogRow) (map[string]int64, int64) {
 	adminHasDirect := bytes.Contains(row.other["admin_info"], []byte(`"image_token_usage"`))
 	geminiImageEvidence := IsGeminiImageUsagePath(path) && (len(row.other["image_output"]) != 0 ||
 		bytes.Contains(row.other["admin_info"], []byte(`"image_billing_input_tokens"`)))
+	nativeImageEvidence := nativeImageRequest(path) && len(row.other["billing_tokens"]) != 0 ||
+		path == "/v1/images/edits" && len(row.other["image_output"]) != 0
 	if !adminHasDirect && len(row.other["image_token_usage"]) == 0 &&
-		len(row.other["image_input"]) == 0 && !geminiImageEvidence && !(nativeImageRequest(path) && len(row.other["billing_tokens"]) != 0) {
+		len(row.other["image_input"]) == 0 && !geminiImageEvidence && !nativeImageEvidence {
 		return nil, 0
 	}
 	var other map[string]any
@@ -231,8 +233,20 @@ func usageImageTokenDetails(row usageLogRow) (map[string]int64, int64) {
 		inputTotal = &row.parsed.inputTokens
 	}
 	admin, _ := other["admin_info"].(map[string]any)
-	geminiImage, legacyGemini := geminiImageInput(other, admin, inputTotal, row.parsed.recordedInputTokens)
-	input, output := imageUsageEvidence(other, inputTotal, &row.parsed.outputTokens, geminiImage)
+	imageInput, legacyInput := geminiImageInput(other, admin, inputTotal, row.parsed.recordedInputTokens)
+	var mislabelled int64
+	if legacyInput {
+		mislabelled = *imageInput
+	}
+	if imageInput == nil {
+		if legacy, estimated := legacyImageInputWithoutBillingMeter(other, admin, inputTotal, row.parsed.recordedInputTokens); legacy != nil {
+			mislabelled = *legacy
+			if !estimated {
+				imageInput = legacy
+			}
+		}
+	}
+	input, output := imageUsageEvidence(other, inputTotal, &row.parsed.outputTokens, imageInput)
 	details := make(map[string]int64, 2)
 	if input.Image != nil {
 		details["image_input"] = *input.Image
@@ -246,10 +260,7 @@ func usageImageTokenDetails(row usageLogRow) (map[string]int64, int64) {
 	}
 	// The prior usage writer summed this top-level value as output.
 	// Only subtract amounts whose legacy input origin is corroborated.
-	var mislabelled int64
-	if legacyGemini {
-		mislabelled = *geminiImage
-	} else if len(row.other["image_output"]) != 0 && admin["image_billing_input_tokens"] == nil {
+	if mislabelled == 0 && len(row.other["image_output"]) != 0 && admin["image_billing_input_tokens"] == nil {
 		meter := nativeImageBillingMeter(other, admin)
 		if count := historicalImageInput(other, admin, meter, inputTotal); count != nil {
 			mislabelled = *count

@@ -56,6 +56,15 @@ func (stage dailyReportStage) unfinished() bool {
 
 type dailyReportStageKey struct{}
 
+// Stored only on unpublished candidates. The published meter and projection
+// versions remain independent of revisions to the worker's build rules.
+func (stage dailyReportStage) buildRevision() int {
+	if stage.Kind == DailyReportUsage {
+		return 2
+	}
+	return 1
+}
+
 func StageDailyReport(ctx context.Context) context.Context {
 	return context.WithValue(ctx, dailyReportStageKey{}, true)
 }
@@ -73,7 +82,7 @@ func saveDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReportSta
 	}
 	stage.CopyingGeneration = ""
 	stage.CopyingStartedAt = 0
-	stage.CopyingReleaseVersion = 0
+	stage.CopyingReleaseVersion = stage.buildRevision()
 	stage.HistoricalCopiesDone = false
 	if err := persistDailyReportStage(ctx, db, stage, taskID, runnerID, nil); err != nil {
 		return err
@@ -92,7 +101,7 @@ func persistDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReport
 		// A worker without checkpoint support must reject an unfinished
 		// stage even if it can take over the lease after a rollback.
 		if stage.copyingHistory() {
-			stage.CopyingReleaseVersion = dailyReportReleaseVersion(stage.Kind)
+			stage.CopyingReleaseVersion = dailyReportReleaseVersion(stage.Kind)<<8 | stage.buildRevision()
 		}
 		stage.OriginalReplayVersion, stage.DetailProjectionVersion, stage.UsageMeterVersion = 0, 0, 0
 	}
@@ -144,6 +153,8 @@ func GetDailyReportStage(ctx context.Context, scope DailyReportScope, requestedA
 	if stage.unfinished() {
 		expired = common.GetTimestamp()-stage.AsOf >= 8*billingReportDaySeconds
 		superseded = requestedAt > stage.CopyingStartedAt
+	} else {
+		superseded = superseded || stage.CopyingReleaseVersion != stage.buildRevision()
 	}
 	if !dailyReportStageVersionCurrent(stage) || stage.AsOf < stage.Start+billingReportDaySeconds+dailyReportCloseDelay || expired || superseded {
 		return false, db.Where("generation = ?", stage.Generation).Delete(&stage).Error
@@ -173,7 +184,7 @@ func dailyReportStageVersionCurrent(stage dailyReportStage) bool {
 		return stage.Kind == DailyReportBilling && stage.BillingBuildVersion == billingReportCheckpointVersion
 	}
 	if stage.unfinished() {
-		return stage.CopyingReleaseVersion == dailyReportReleaseVersion(stage.Kind)
+		return stage.CopyingReleaseVersion == dailyReportReleaseVersion(stage.Kind)<<8|stage.buildRevision()
 	}
 	if stage.Kind == DailyReportUsage {
 		return stage.UsageMeterVersion == usageReportMeterVersion
@@ -378,9 +389,10 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 						if required[stage.Start] == 1 {
 							// A one-sided release only completes an automatic request
 							// if the companion projection is already current.
-							query = query.Where("original_replay_version > 0").
-								Where("EXISTS (SELECT 1 FROM usage_report_days u WHERE u.start = ? AND u.meter_version = ?)", stage.Start, usageReportMeterVersion).
-								Where("EXISTS (SELECT 1 FROM billing_report_heads h JOIN billing_report_generations g ON g.id = h.generation WHERE h.start = ? AND g.original_replay_version = ? AND g.detail_projection_version = ?)", stage.Start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion)
+							query = query.Where("repair_kind = ? OR (COALESCE(repair_kind, '') = '' AND original_replay_version > 0 "+
+								"AND EXISTS (SELECT 1 FROM usage_report_days u WHERE u.start = ? AND u.meter_version = ?) "+
+								"AND EXISTS (SELECT 1 FROM billing_report_heads h JOIN billing_report_generations g ON g.id = h.generation WHERE h.start = ? AND g.original_replay_version = ? AND g.detail_projection_version = ?))",
+								stage.Kind, stage.Start, usageReportMeterVersion, stage.Start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion)
 						}
 						if err := query.Delete(&billingReportRebuild{}).Error; err != nil {
 							return err

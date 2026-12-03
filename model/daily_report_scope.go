@@ -25,12 +25,21 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 	}
 	set := map[DailyReportScope]bool{{Start: start, Kind: DailyReportUsage}: true}
 	var automatic billingReportRebuild
-	if err := db.Where("start = ? AND original_replay_version > 0", start).Limit(1).Find(&automatic).Error; err != nil {
+	if err := db.Where("start = ?", start).Limit(1).Find(&automatic).Error; err != nil {
 		return nil, err
 	}
-	if !usageOnly {
+	if automatic.RepairKind != "" {
+		current, err := historicalImageRepairHead(db, start, automatic.RepairKind)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if current != automatic.ExpectedGeneration {
+			return nil, db.Where("start = ? AND requested_at = ?", start, automatic.RequestedAt).Delete(&billingReportRebuild{}).Error
+		}
+		set = map[DailyReportScope]bool{{Start: start, Kind: automatic.RepairKind}: true}
+	} else if !usageOnly {
 		set[DailyReportScope{Start: start, Kind: DailyReportBilling}] = true
-		if automatic.RequestedAt > 0 && automatic.DetailProjectionVersion == CustomerBillingDetailProjectionVersion &&
+		if automatic.OriginalReplayVersion > 0 && automatic.DetailProjectionVersion == CustomerBillingDetailProjectionVersion &&
 			start < today-billingReportDaySeconds {
 			var current int64
 			if err := db.Model(&usageReportDay{}).Where("start = ? AND meter_version = ? AND incomplete = ? AND as_of >= ?",
@@ -138,14 +147,18 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 		}
 		// A queued correction for a related day can share this publication.
 		// A separately deferred projection keeps its request for a later run.
-		revisions, err := DailyReportRebuildRevisions(ctx, related)
-		if err != nil {
+		var requests []billingReportRebuild
+		days := make([]int64, 0, len(related))
+		for _, scope := range related {
+			days = append(days, scope.Start)
+		}
+		if err := db.Where("start IN ?", days).Find(&requests).Error; err != nil {
 			return nil, err
 		}
-		for day, revision := range revisions {
-			if revision > 0 && !retryBilling[day] && !retryUsage[day] {
-				set[DailyReportScope{Start: day, Kind: DailyReportBilling}] = true
-				set[DailyReportScope{Start: day, Kind: DailyReportUsage}] = true
+		for _, request := range requests {
+			if request.RequestedAt > 0 && request.RepairKind == "" && !retryBilling[request.Start] && !retryUsage[request.Start] {
+				set[DailyReportScope{Start: request.Start, Kind: DailyReportBilling}] = true
+				set[DailyReportScope{Start: request.Start, Kind: DailyReportUsage}] = true
 			}
 		}
 	}

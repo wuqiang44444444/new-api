@@ -2,10 +2,33 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"sort"
 
 	"gorm.io/gorm"
 )
+
+const usageReportBeforeImageRefundGrouping = 10
+
+// The verified, single completion event represents one zero-charge call.
+// Replay its old grouping only in the verification pass. Building both
+// aggregations normally preserves unrelated calls sharing either bucket.
+func (agg *usageAggregation) taskMeter(task *usageTaskRecord, pieces *usageTaskPieces, settled bool) (string, int64, bool) {
+	mode, count, known := customerUsageTaskMeter(task, pieces, settled)
+	if agg.opts.upgradeFromLogID == 0 && !agg.opts.compareV10RefundGroups {
+		return mode, count, known
+	}
+	if !settled || mode == BillingReconciliationModeUnknown || task.DeliveryIncomplete ||
+		task.Quota != 0 || pieces.rowsSeen != 1 || pieces.gross != 0 || pieces.refund != 0 ||
+		!pieces.verifiedImageFullRefund {
+		return mode, count, known
+	}
+	agg.hasV10ImageRefundGroupChange = true
+	if agg.opts.compareV10RefundGroups {
+		return BillingReconciliationModeUnknown, 0, false
+	}
+	return mode, count, known
+}
 
 type usageLateTaskRefund struct {
 	task *usageTaskRecord
@@ -16,20 +39,22 @@ type usageLateTaskRefund struct {
 // the current sources, including deliveries published after that boundary.
 func verifyUsageMeterUpgrade(ctx context.Context, db *gorm.DB, prior usageReportDay, candidate *usageAggregation) error {
 	baseline := candidate
-	if candidate.sourceLogMaxID > prior.UpperLogID {
+	compareV10Refunds := prior.MeterVersion == usageReportBeforeImageRefundGrouping && candidate.hasV10ImageRefundGroupChange
+	if candidate.sourceLogMaxID > prior.UpperLogID || compareV10Refunds {
 		quotas, err := usageTaskQuotasBeforeLateRefunds(ctx, db, candidate.lateTaskRefunds)
 		if err != nil {
 			return err
 		}
 		opts := candidate.opts
 		opts.LogUpper, opts.upgradeFromLogID, opts.priorTaskQuota = &prior.UpperLogID, 0, quotas
+		opts.compareV10RefundGroups = compareV10Refunds
 		baseline, err = runUsageAggregation(withDailyReportLogOrder(ctx), candidate.period, opts)
 		if err != nil {
 			return err
 		}
 	}
 	if baseline.scannedLogRows != prior.SourceRows {
-		return errRetainedUsageEvidenceInsufficient
+		return fmt.Errorf("%w: old_source_rows (published=%d replay=%d)", errRetainedUsageEvidenceInsufficient, prior.SourceRows, baseline.scannedLogRows)
 	}
 	return verifyRetainedUsageCoverage(ctx, db, prior.Generation, baseline, prior.MeterVersion)
 }
@@ -74,7 +99,7 @@ func usageTaskQuotasBeforeLateRefunds(ctx context.Context, db *gorm.DB, refunds 
 		if !exists || refund.log.TokenId != refund.task.PrivateData.TokenId || refund.log.ChannelId != refund.task.ChannelID ||
 			refund.log.CreatedAt != event.CreatedAt || event.AfterQuota < 0 || event.BeforeQuota <= event.AfterQuota ||
 			event.BeforeQuota-event.AfterQuota != refund.log.Quota || quotas[event.TaskRowID] != event.AfterQuota {
-			return nil, errRetainedUsageEvidenceInsufficient
+			return nil, fmt.Errorf("%w: late_refund_evidence", errRetainedUsageEvidenceInsufficient)
 		}
 		quotas[event.TaskRowID] = event.BeforeQuota
 	}

@@ -63,15 +63,28 @@ func PostBillingReportRebuild(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Date string `json:"date"`
+		Date               string `json:"date"`
+		Kind               string `json:"kind"`
+		ExpectedGeneration string `json:"expected_generation"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "Invalid billing report date")
 		return
 	}
-	if err := model.RequestBillingReportRebuild(c.Request.Context(), body.Date); err != nil {
+	var err error
+	if body.Kind != "" || body.ExpectedGeneration != "" {
+		err = model.RequestHistoricalImageReportRepair(c.Request.Context(), body.Date, body.Kind, body.ExpectedGeneration)
+	} else {
+		err = model.RequestBillingReportRebuild(c.Request.Context(), body.Date)
+	}
+	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if body.Kind != "" {
+		recordManageAudit(c, "billing.report_image_repair", map[string]any{
+			"date": body.Date, "kind": body.Kind, "expected_generation": body.ExpectedGeneration,
+		})
 	}
 	common.ApiSuccess(c, nil)
 }
