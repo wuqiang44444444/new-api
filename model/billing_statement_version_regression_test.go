@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -223,7 +224,7 @@ func TestBillingStatementTaskPollingDoesNotInvalidateDraft(t *testing.T) {
 
 func TestBillingStatementRevisionFailurePreservesSourceAndBlocksConfirmation(t *testing.T) {
 	db := setupBillingStatementVersionTestDB(t)
-	require.NoError(t, db.AutoMigrate(&Log{}))
+	require.NoError(t, db.AutoMigrate(&Log{}, &Task{}))
 	ctx := context.Background()
 	month := naturalMonthStartAt(1756656100)
 	_, draft, err := AcquireBillingStatementDraft(ctx, 11, month, "Asia/Shanghai", 7)
@@ -241,6 +242,11 @@ func TestBillingStatementRevisionFailurePreservesSourceAndBlocksConfirmation(t *
 	var count int64
 	require.NoError(t, db.Model(&Log{}).Count(&count).Error)
 	assert.EqualValues(t, 1, count)
+	end := time.Unix(month, 0).In(billingStatementLocation).AddDate(0, 1, 0).Unix() - 1
+	report, err := GetBillingSourceReview(ctx, 11, month, end)
+	require.NoError(t, err)
+	assert.Equal(t, "revision_write_failed", report.RetentionReason)
+	assert.NotZero(t, report.RetentionUpdatedAt)
 }
 
 func TestBillingStatementCurrentMonthConsumptionDoesNotBlockConfirmation(t *testing.T) {

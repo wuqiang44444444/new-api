@@ -43,14 +43,14 @@ const (
 	BillingStatementVersionCleaning   BillingStatementVersionStatus = "cleaning"
 )
 
-// 来源保留状态（方案 10.6）：区分“从未有记录”“有记录但已清理”“完整保留”。
+// 来源保留状态（方案 10.6）。partial 表示来源完整性尚不能确认。
 type BillingStatementRetentionStatus string
 
 const (
 	BillingStatementRetentionUnknown BillingStatementRetentionStatus = "unknown" // 功能启用前，未经核实
 	BillingStatementRetentionNone    BillingStatementRetentionStatus = "none"    // 该客户月从未有消费/退款记录
 	BillingStatementRetentionIntact  BillingStatementRetentionStatus = "intact"  // 记录完整，未被清理
-	BillingStatementRetentionPartial BillingStatementRetentionStatus = "partial" // 部分金额记录已清理
+	BillingStatementRetentionPartial BillingStatementRetentionStatus = "partial" // 已知来源缺口或待核验
 )
 
 var (

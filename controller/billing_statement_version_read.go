@@ -164,6 +164,12 @@ func respondBillingStatementVersionMonthStatus(c *gin.Context, userId int, perio
 		return
 	}
 	view["retention_status"] = retentionStatus
+	if reason := retention.DisplayReason(); reason != "" {
+		view["retention_reason"] = reason
+	}
+	if admin && retentionStatus == model.BillingStatementRetentionPartial && retention != nil && retention.UpdatedAt > 0 {
+		view["retention_updated_at"] = retention.UpdatedAt
+	}
 	if month != nil {
 		if month.CurrentVersionId != nil {
 			v, err := model.GetBillingStatementVersion(ctx, *month.CurrentVersionId)

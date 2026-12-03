@@ -15,6 +15,7 @@ func TestDailyReportUpgradePreservesVerifiedDayWhileMonthRevisionIsUnverified(t 
 		rebuild           bool
 		openBaseline      bool
 		advanceLogUpper   bool
+		lateCharge        bool
 		cleanupStatus     SystemTaskStatus
 		newerCleanups     bool
 		latePartial       bool
@@ -30,6 +31,9 @@ func TestDailyReportUpgradePreservesVerifiedDayWhileMonthRevisionIsUnverified(t 
 		{name: "deployment retries eligible month fence once", automaticResume: true, publish: true},
 		{name: "deployment keeps already due ordering", automaticResume: true, alreadyDue: true, publish: true},
 		{name: "unchanged log upper", publish: true},
+		{name: "late charge enters month without dropping the day", lateCharge: true, publish: true},
+		{name: "deployment retries a candidate with a late charge", lateCharge: true, automaticResume: true, publish: true},
+		{name: "late charge cannot hide a changed prior charge", lateCharge: true, changeBillingLine: true},
 		{name: "same version usage", advanceLogUpper: true, rebuild: true},
 		{name: "previous day still open", advanceLogUpper: true, openBaseline: true},
 		{name: "overlapping failed cleanup", advanceLogUpper: true, cleanupStatus: SystemTaskStatusFailed},
@@ -104,6 +108,16 @@ func TestDailyReportUpgradePreservesVerifiedDayWhileMonthRevisionIsUnverified(t 
 			if tc.advanceLogUpper {
 				require.NoError(t, db.Create(&Log{UserId: userID, Type: LogTypeError, CreatedAt: start + billingReportDaySeconds}).Error)
 			}
+			wantCharge := int64(log.Quota)
+			wantBillingRows, wantUsageRows := int64(1), int64(2)
+			if tc.lateCharge {
+				late := Log{UserId: userID, TokenId: 11, ModelName: "text", Type: LogTypeConsume, CreatedAt: start + 3,
+					Quota: 35, PromptTokens: 4, CompletionTokens: 2, RequestId: "late-consumption"}
+				require.NoError(t, db.Create(&late).Error)
+				wantCharge += int64(late.Quota)
+				wantBillingRows++
+				wantUsageRows++
+			}
 			build()
 			if tc.latePartial {
 				markPartial()
@@ -121,7 +135,7 @@ func TestDailyReportUpgradePreservesVerifiedDayWhileMonthRevisionIsUnverified(t 
 				yesterday := today - billingReportDaySeconds
 				require.NoError(t, db.Create(&usageReportDay{Start: yesterday, AsOf: now.Unix(), Generation: "recent-usage", MeterVersion: usageReportMeterVersion}).Error)
 				require.NoError(t, db.Create(&billingReportHead{Start: yesterday, AsOf: now.Unix(), Generation: "recent-bill"}).Error)
-				rows := int64(1)
+				rows := wantBillingRows
 				retryAt := now.Add(20 * time.Hour).Unix()
 				if tc.alreadyDue {
 					retryAt = now.Add(-time.Hour).Unix()
@@ -179,24 +193,32 @@ func TestDailyReportUpgradePreservesVerifiedDayWhileMonthRevisionIsUnverified(t 
 			assert.NotEqual(t, oldUsage.Generation, usage.Generation)
 			assert.Equal(t, usageReportMeterVersion, usage.MeterVersion)
 			assert.True(t, usage.Incomplete)
-			assert.EqualValues(t, 2, usage.SourceRows)
+			assert.Equal(t, wantUsageRows, usage.SourceRows)
 			var generation billingReportGeneration
 			require.NoError(t, db.Where("id = ?", billing.Generation).Take(&generation).Error)
 			assert.Equal(t, CustomerOriginalReplayVersion, generation.OriginalReplayVersion)
 			assert.Equal(t, CustomerBillingDetailProjectionVersion, generation.DetailProjectionVersion)
 			assert.True(t, generation.Incomplete)
-			assert.EqualValues(t, 1, generation.Rows)
+			assert.Equal(t, wantBillingRows, generation.Rows)
 			var line billingReportLine
 			require.NoError(t, db.Where("generation = ? AND source_id = ?", billing.Generation, log.Id).Take(&line).Error)
 			assert.EqualValues(t, log.Quota, line.CustomerCharge)
-			_, billingReport, err := ResolveBillingReport(ctx, start, start+billingReportDaySeconds-1, "")
+			monthEnd := time.Unix(start, 0).In(UsageAnalyticsZone()).AddDate(0, 1, 0).Unix() - 1
+			billingCtx, billingReport, err := ResolveBillingReport(ctx, start, monthEnd, "")
 			require.NoError(t, err)
 			assert.Equal(t, 1, billingReport.IncompleteDays)
+			assert.Equal(t, 1, billingReport.PublishedDays)
+			assert.NotContains(t, billingReport.RebuildingDays, date)
+			assert.NotContains(t, billingReport.MissingDays, date)
+			statement, err := GetBillingCustomerStatement(billingCtx, userID, start, monthEnd, "api_key", 0, "", "")
+			require.NoError(t, err)
+			assert.Equal(t, wantCharge, statement.Summary.NetQuota)
 			period, err := ResolveUsageAnalyticsPeriod("day", date, time.Now().Unix())
 			require.NoError(t, err)
-			_, usageReport, err := GetPublishedUsageCustomer(ctx, period, userID, "")
+			usageSummary, usageReport, err := GetPublishedUsageCustomer(ctx, period, userID, "")
 			require.NoError(t, err)
 			assert.Equal(t, []string{date}, usageReport.IncompleteDays)
+			assert.EqualValues(t, wantCharge, usageSummary.Total.NetQuota)
 			assert.ErrorIs(t, VerifyBillingStatementRetention(ctx, userID, start), ErrBillingStatementSourceIncomplete)
 		})
 	}

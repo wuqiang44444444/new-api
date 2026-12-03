@@ -383,7 +383,7 @@ func FreezeUsageReportReferences(ctx context.Context, period UsageAnalyticsPerio
 }
 
 func usageReportBeforeBatch(ctx context.Context) error {
-	if final, _ := ctx.Value(dailyReportFinalValidationKey{}).(bool); final {
+	if noPark, _ := ctx.Value(dailyReportNoParkKey{}).(bool); noPark {
 		if gate, ok := ctx.Value(dailyReportValidationGateKey{}).(func(context.Context) error); ok && gate != nil {
 			return gate(ctx)
 		}

@@ -10,7 +10,7 @@ import (
 )
 
 // DailyReportStagesReady checks candidates for one rebuild date in scope order.
-// PostgreSQL candidates at the same upper boundary share a coverage query.
+// PostgreSQL candidates at the same upper boundary share a coverage snapshot.
 // Publication still samples its own boundary and rechecks every projection.
 func DailyReportStagesReady(ctx context.Context, scopes []DailyReportScope, requestedAt int64) ([]bool, error) {
 	db := usageReportMainDB(ctx).WithContext(ctx)

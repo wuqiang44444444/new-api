@@ -12,7 +12,7 @@ import (
 )
 
 type dailyReportCoverage struct {
-	Rows     int64
+	Rows     int64 `gorm:"column:source_rows"`
 	Revision string
 }
 
@@ -55,7 +55,7 @@ func dailyReportLogScanCoverage(ctx context.Context, count, revision int64) dail
 // stays the same. Scope checks to the fixed ID boundary of the current day.
 func readDailyReportCoverage(ctx context.Context, query *gorm.DB) (dailyReportCoverage, error) {
 	var coverage dailyReportCoverage
-	columns := "COUNT(*) AS rows"
+	columns := "COUNT(*) AS source_rows"
 	if query.Dialector.Name() == "postgres" {
 		columns += ", CAST(COALESCE(SUM(" + dailyReportTupleRevision + "), 0) AS text) AS revision"
 	}

@@ -53,7 +53,7 @@ func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing
 			ctx := model.WithLowPriorityDailyReport(t.Context())
 			coverageLimit := 5 * time.Second
 			if db.Dialector.Name() == "postgres" {
-				coverageLimit = 10 * time.Second
+				coverageLimit = 3 * time.Second
 			}
 			task := &model.SystemTask{TaskID: "export-fixture"}
 			const runner = "runner"

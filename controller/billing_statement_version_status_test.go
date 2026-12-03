@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,52 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestBillingVersionMonthStatusReportsSourceReasonWithoutLiftingConfirmationFence(t *testing.T) {
+	for _, tc := range []struct {
+		name, detail, reason string
+	}{
+		{"revision failure", "source revision unavailable; verification required", "revision_write_failed"},
+		{"confirmed cleanup", "source logs cleaned", "logs_cleaned"},
+		{"log write failure", "source log write failed; verification required", "log_write_failed"},
+		{"legacy evidence", "historical source gap", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, start, query := setupBillingVersionStatusTest(t)
+			const recordedAt = int64(1796222916)
+			require.NoError(t, db.Create(&model.BillingStatementRetention{
+				UserId: 11, PeriodStart: start, Status: model.BillingStatementRetentionPartial,
+				Detail: model.BillingStatementJSON(tc.detail), UpdatedAt: recordedAt,
+			}).Error)
+			for i, handler := range []gin.HandlerFunc{GetAdminBillingStatementVersionMonthStatus, GetSelfBillingStatementVersionMonthStatus} {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodGet, query, nil)
+				c.Set("id", 11)
+				handler(c)
+				var response struct {
+					Success bool `json:"success"`
+					Data    struct {
+						Status    string `json:"retention_status"`
+						Reason    string `json:"retention_reason"`
+						UpdatedAt int64  `json:"retention_updated_at"`
+					} `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.True(t, response.Success, recorder.Body.String())
+				assert.Equal(t, "partial", response.Data.Status)
+				assert.Equal(t, tc.reason, response.Data.Reason)
+				if i == 0 {
+					assert.Equal(t, recordedAt, response.Data.UpdatedAt)
+				} else {
+					assert.Zero(t, response.Data.UpdatedAt)
+				}
+				assert.NotContains(t, recorder.Body.String(), tc.detail)
+			}
+			assert.ErrorIs(t, model.VerifyBillingStatementRetention(context.Background(), 11, start), model.ErrBillingStatementSourceIncomplete)
+		})
+	}
+}
 
 func setupBillingVersionStatusTest(t *testing.T) (*gorm.DB, int64, string) {
 	t.Helper()

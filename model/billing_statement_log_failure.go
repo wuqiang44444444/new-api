@@ -31,7 +31,7 @@ func trackBillingStatementLogWriteFailure(log *Log, writeErr error) error {
 			return err
 		}
 		return tx.Model(&BillingStatementRetention{}).Where("user_id = ?", log.UserId).
-			Updates(map[string]interface{}{"status": BillingStatementRetentionPartial, "detail": "source log write failed; verification required", "updated_at": nowSeconds()}).Error
+			Updates(map[string]interface{}{"status": BillingStatementRetentionPartial, "detail": billingStatementSourceLogWriteFailed, "updated_at": nowSeconds()}).Error
 	})
 	if err != nil {
 		common.SysError("billing statement source failure fence could not be persisted; source verification required")

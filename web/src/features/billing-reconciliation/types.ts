@@ -21,6 +21,14 @@ import type { BillingUnitPrice } from '@/features/usage-logs/types'
 
 export type BillingSection = 'customer' | 'upstream'
 export type BillingDimension = 'api_key' | 'channel'
+export type BillingStatementRetention = {
+  retention_status: 'unknown' | 'none' | 'intact' | 'partial'
+  retention_reason?:
+    | 'revision_write_failed'
+    | 'log_write_failed'
+    | 'logs_cleaned'
+  retention_updated_at?: number
+}
 export const BILLING_MODES = [
   'token',
   'per_call',

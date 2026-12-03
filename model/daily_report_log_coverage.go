@@ -5,10 +5,7 @@ import (
 	"time"
 )
 
-const (
-	dailyReportCoverageTimeout        = 5 * time.Second
-	closedDailyReportLogCoverageLimit = 10 * time.Second
-)
+const dailyReportCoverageTimeout = 5 * time.Second
 
 type dailyReportLogWindow struct {
 	start int64
@@ -45,10 +42,17 @@ func (coverage dailyReportDateLogCoverage) forKind(kind string) (dailyReportCove
 	return dailyReportCoverage{Rows: coverage.BillingRows, Revision: coverage.BillingRevision}, coverage.BillingPreviousRows
 }
 
+func readPostgresDailyReportLogCoverage(ctx context.Context, window dailyReportLogWindow, bounds dailyReportLogBounds) (dailyReportDateLogCoverage, error) {
+	if lowPriorityDailyReport(ctx) && window.start+billingReportDaySeconds <= time.Now().Unix() {
+		return readPostgresDailyReportCoveragePages(ctx, window, bounds)
+	}
+	return readPostgresDailyReportCoverageStatement(ctx, window, bounds, dailyReportCoverageTimeout)
+}
+
 // Each indexable timestamp range contributes to one statement snapshot. The
 // scan includes the largest required boundary, while the filtered aggregates
 // preserve independent current and previous cutoffs.
-func readPostgresDailyReportLogCoverage(ctx context.Context, window dailyReportLogWindow, bounds dailyReportLogBounds, limit time.Duration) (dailyReportDateLogCoverage, error) {
+func readPostgresDailyReportCoverageStatement(ctx context.Context, window dailyReportLogWindow, bounds dailyReportLogBounds, limit time.Duration) (dailyReportDateLogCoverage, error) {
 	billingTypes := dailyReportLogTypes(DailyReportBilling)
 	types := billingTypes
 	if bounds.includeUsage {
@@ -90,7 +94,7 @@ func readDailyReportDateCoverage(ctx context.Context, start int64, kind string, 
 	ctx = withDailyReportBatchScope(ctx, start, kind)
 	if usageReportLogDB(ctx).Dialector.Name() == "postgres" {
 		dates, err := readPostgresDailyReportLogCoverage(ctx, dailyReportLogWindow{start, upper},
-			dailyReportLogBounds{includeUsage: kind == DailyReportUsage}, dailyReportCoverageTimeout)
+			dailyReportLogBounds{includeUsage: kind == DailyReportUsage})
 		coverage, _ := dates.forKind(kind)
 		return coverage, err
 	}

@@ -264,6 +264,7 @@ func TestDeleteOldLogMarksRetentionAndBumpsRevision(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, ret)
 	assert.Equal(t, BillingStatementRetentionPartial, ret.Status)
+	assert.Equal(t, "logs_cleaned", ret.DisplayReason())
 
 	var rev BillingStatementRevision
 	require.NoError(t, DB.Where("scope = ?", fmt.Sprintf("cm:%d:%d", 3001, monthStart)).First(&rev).Error)

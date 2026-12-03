@@ -16,7 +16,7 @@ const dailyReportAbandonedGraceSeconds = 3600
 
 type dailyReportWriteBudgetKey struct{}
 type dailyReportValidationGateKey struct{}
-type dailyReportFinalValidationKey struct{}
+type dailyReportNoParkKey struct{}
 type dailyReportLowPriorityKey struct{}
 type dailyReportCandidateLeaseKey struct{}
 type dailyReportBatchExecutorKey struct{}
@@ -37,8 +37,8 @@ func DailyReportBatchLimit(ctx context.Context) time.Duration {
 
 func executeDailyReportBatch(ctx context.Context, run func(context.Context) error) error {
 	if execute, ok := ctx.Value(dailyReportBatchExecutorKey{}).(func(context.Context, bool, func(context.Context) error) error); ok {
-		final, _ := ctx.Value(dailyReportFinalValidationKey{}).(bool)
-		return execute(ctx, !final, run)
+		noPark, _ := ctx.Value(dailyReportNoParkKey{}).(bool)
+		return execute(ctx, !noPark, run)
 	}
 	return run(ctx)
 }
@@ -89,7 +89,7 @@ func WithDailyReportWorkerBudget(ctx context.Context, gate func(context.Context)
 }
 
 // WithDailyReportValidationGate supplies a gate that yields without waiting
-// once publication starts checking mutable sources.
+// during final validation or while a shared log snapshot is open.
 func WithDailyReportValidationGate(ctx context.Context, gate func(context.Context) error) context.Context {
 	return context.WithValue(ctx, dailyReportValidationGateKey{}, gate)
 }

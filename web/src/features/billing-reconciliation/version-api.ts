@@ -27,6 +27,7 @@ import type {
   ApiResponse,
   BillingDataQuality,
   BillingDiscountCombination,
+  BillingStatementRetention,
 } from './types'
 
 // 客户月账单版本固化 API（docs/80-dev/2026-09-17 方案第 13 节）。
@@ -62,10 +63,9 @@ export type BillingStatementVersionInfo = {
   internal_note?: string
 }
 
-export type BillingStatementVersionMonthStatus = {
+export type BillingStatementVersionMonthStatus = BillingStatementRetention & {
   maintenance_active?: boolean
   topology_ok: boolean
-  retention_status: 'unknown' | 'none' | 'intact' | 'partial'
   current_version: BillingStatementVersionInfo | null
   active_draft: BillingStatementVersionInfo | null
   has_active_draft: boolean

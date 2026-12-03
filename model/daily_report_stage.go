@@ -193,7 +193,8 @@ func previousDailyReportBoundary(ctx context.Context, stage dailyReportStage) (d
 		err = db.Model(&usageReportDay{}).Select("upper_log_id, source_rows, historical_source, as_of, incomplete, meter_version").
 			Where("start = ? AND generation = ?", stage.Start, stage.Previous).Take(&old).Error
 	} else {
-		err = db.Model(&billingReportGeneration{}).Select("upper_log_id, rows AS source_rows, historical_source, as_of, incomplete, original_replay_version, detail_projection_version").
+		err = db.Model(&billingReportGeneration{}).Select("upper_log_id, ? AS source_rows, historical_source, as_of, incomplete, original_replay_version, detail_projection_version",
+			clause.Column{Name: "rows"}).
 			Where("id = ?", stage.Previous).Take(&old).Error
 	}
 	if err != nil {
@@ -206,8 +207,9 @@ func previousDailyReportBoundary(ctx context.Context, stage dailyReportStage) (d
 	}
 	closedAt := stage.Start + billingReportDaySeconds + dailyReportCloseDelay
 	monthRevisionUpgrade := versionUpgrade && !old.Incomplete && old.HistoricalSource == "" &&
-		old.AsOf >= closedAt && stage.AsOf >= closedAt && stage.SourceRows == old.SourceRows
-	// Incomplete upgrades need the old boundary witness even if the global upper ID is unchanged.
+		old.AsOf >= closedAt && stage.AsOf >= closedAt
+	// Incomplete upgrades need the old boundary witness even if the global upper
+	// ID is unchanged. Late rows above the old boundary can add to the day's total.
 	if stage.HistoricalSource != "" || old.SourceRows == 0 || old.UpperLogID == 0 ||
 		(old.HistoricalSource == "" && (stage.SourceRows < old.SourceRows || stage.UpperLogID < old.UpperLogID ||
 			(stage.UpperLogID == old.UpperLogID && !monthRevisionUpgrade))) {
@@ -283,7 +285,7 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 	}
 	// The mutable verification phase never waits for capacity. If any batch
 	// yields, the next publication attempt takes fresh witnesses for all dates.
-	ctx = context.WithValue(ctx, dailyReportFinalValidationKey{}, true)
+	ctx = context.WithValue(ctx, dailyReportNoParkKey{}, true)
 	if primaryStart != 0 && lowPriorityDailyReport(ctx) {
 		if err := usageReportBeforeBatch(ctx); err != nil {
 			return err

@@ -46,6 +46,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
+import { statementRetentionMessage } from '../statement-retention-message'
 import type { BillingDataQuality } from '../types'
 import {
   abandonAdminVersion,
@@ -162,6 +163,7 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
   const monthEnded = isEndedMonth(period.end_timestamp)
   const current = status.current_version
   const draft = isAdmin ? status.active_draft : null
+  const logsCleaned = status.retention_reason === 'logs_cleaned'
 
   const versionStatus = (
     <>
@@ -195,9 +197,16 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
         <Badge variant='secondary'>{t('Maintenance')}</Badge>
       )}
       {status.retention_status === 'partial' && (
-        <Badge variant='destructive'>
-          {t('Source logs partially cleaned; correction is blocked.')}
-        </Badge>
+        <>
+          <Badge variant={logsCleaned ? 'destructive' : 'warning'}>
+            {statementRetentionMessage(status, t)}
+          </Badge>
+          {isAdmin && !logsCleaned && (
+            <span className='text-muted-foreground text-xs'>
+              {t('Refer to engineering for investigation')}
+            </span>
+          )}
+        </>
       )}
       {props.previewVersionId && (
         <Badge variant='secondary'>
@@ -215,6 +224,7 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
           key={`${userId}:${period.start_timestamp}:${period.end_timestamp}`}
           userId={userId as number}
           period={period}
+          retentionStatus={status}
           statementDataCutoff={props.statementDataCutoff}
           disabled={!status.topology_ok}
           onVerified={refresh}

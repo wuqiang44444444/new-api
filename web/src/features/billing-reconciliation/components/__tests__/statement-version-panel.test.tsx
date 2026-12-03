@@ -129,6 +129,64 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it.each([
+  [
+    'revision_write_failed',
+    'Billing source tracking write failed',
+    'The system failed to save a change to its billing source tracking records. Send the customer, billing month, and recorded time to engineering to investigate the database write failure.',
+  ],
+  [
+    'log_write_failed',
+    'Settlement log write failed',
+    'The system failed to save a settlement log. Ask engineering to reconcile settlement records against the logs and identify any missing entries.',
+  ],
+  [
+    'logs_cleaned',
+    'Source logs partially cleaned; correction is blocked.',
+    'A log cleanup removed some settlement records. Check backups or archived logs for the affected billing month before verifying completeness.',
+  ],
+  [
+    undefined,
+    'Statement sources pending verification',
+    'The stored records do not identify the cause. Ask engineering to check the application logs and billing source records.',
+  ],
+])(
+  'shows the source warning for %s without enabling generation',
+  async (reason, message, detail) => {
+    const retention = {
+      retention_status: 'partial',
+      retention_reason: reason,
+      retention_updated_at: Date.UTC(2026, 11, 2, 14, 48, 36) / 1000,
+    }
+    api.status.mockResolvedValue({
+      success: true,
+      data: {
+        ...retention,
+        topology_ok: true,
+        current_version: null,
+        active_draft: null,
+        has_active_draft: false,
+        versions: [],
+      },
+    })
+    const close = await renderVersionPanel(retention)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Generate pending version' })
+    ).toBeDisabled()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check statement records' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText(message)).toBeInTheDocument()
+    expect(within(dialog).getByText(detail)).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/Recorded at .*22:48:36/)
+    ).toBeInTheDocument()
+    close()
+  }
+)
+
 it('lets root register source evidence before enabling generation', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
   const status = {
@@ -311,10 +369,15 @@ it('explains unsupported database topology and does not allow source verificatio
   close()
 })
 
-async function renderVersionPanel() {
+async function renderVersionPanel(retention?: {
+  retention_status: string
+  retention_reason?: string
+  retention_updated_at?: number
+}) {
   api.source.mockResolvedValue({
     success: true,
     data: {
+      ...retention,
       fingerprint: 'source-fixture',
       decision_version: 3,
       rows: 0,

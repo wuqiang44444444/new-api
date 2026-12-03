@@ -194,8 +194,8 @@ func TestDailyReportCoverageMatchesIndependentLogBoundaries(t *testing.T) {
 	stageLimit := 5 * time.Second
 	count := len(stages)
 	if db.Dialector.Name() == "postgres" {
-		stageLimit = 10 * time.Second
-		count = 1 // Paired scopes use the same boundary and statement.
+		stageLimit = 3 * time.Second
+		count = 1 // This fixture fits in one page shared by both projections.
 	}
 	require.Len(t, limits, count)
 	for _, limit := range limits {
@@ -213,7 +213,7 @@ func TestDailyReportCoverageMatchesIndependentLogBoundaries(t *testing.T) {
 	open.Previous = ""
 	_, err = readDailyReportStageLogChecks(worker, []dailyReportStage{open})
 	require.NoError(t, err)
-	assert.Equal(t, []time.Duration{5 * time.Second, 5 * time.Second, 5 * time.Second}, limits)
+	assert.Equal(t, []time.Duration{5 * time.Second, stageLimit, 5 * time.Second}, limits)
 }
 
 func TestDailyReportJointPublishRejectsOldCoverageLossDespiteReplacement(t *testing.T) {

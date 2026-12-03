@@ -61,7 +61,7 @@ func ResumeDailyReportCoverageRepairs(ctx context.Context, now time.Time, taskID
 	return ready > 0, err
 }
 
-// A pre-fix rejection with equal closed-day coverage can have come from the
+// A pre-fix rejection without a decrease in candidate rows can have come from the
 // monthly revision flag. Waking it does not bypass any publication check.
 func resumeMonthlySourceCoverageFailures(tx *gorm.DB, before, now int64) (int64, error) {
 	if billingReportReleaseVersion != monthlySourceBillingRepairVersion || !ShouldTrackBillingStatementRevision() {
@@ -77,7 +77,7 @@ func resumeMonthlySourceCoverageFailures(tx *gorm.DB, before, now int64) (int64,
 		Joins("JOIN billing_report_heads AS h ON h.start = r.start JOIN billing_report_generations AS g ON g.id = h.generation").
 		Where("(COALESCE(g.original_replay_version, 0) < ? OR COALESCE(g.detail_projection_version, 0) < ?) AND g.as_of >= r.start + ?",
 			CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion, billingReportDaySeconds+dailyReportCloseDelay).
-		Where("COALESCE(g.historical_source, '') = '' AND g.incomplete = ? AND g.rows > 0 AND g.upper_log_id > 0 AND g.rows = r.candidate_rows", false).
+		Where("COALESCE(g.historical_source, '') = '' AND g.incomplete = ? AND g.rows > 0 AND g.upper_log_id > 0 AND g.rows <= r.candidate_rows", false).
 		Pluck("r.start", &billingDays).Error; err != nil {
 		return 0, err
 	}
@@ -85,7 +85,7 @@ func resumeMonthlySourceCoverageFailures(tx *gorm.DB, before, now int64) (int64,
 		Joins("JOIN usage_report_days AS u ON u.start = r.start").
 		Where("u.meter_version >= ? AND u.meter_version < ? AND u.as_of >= r.start + ?",
 			usageReportBeforeImageRefundGrouping, usageReportMeterVersion, billingReportDaySeconds+dailyReportCloseDelay).
-		Where("COALESCE(u.historical_source, '') = '' AND u.incomplete = ? AND u.source_rows > 0 AND u.upper_log_id > 0 AND u.source_rows = r.candidate_rows", false).
+		Where("COALESCE(u.historical_source, '') = '' AND u.incomplete = ? AND u.source_rows > 0 AND u.upper_log_id > 0 AND u.source_rows <= r.candidate_rows", false).
 		Pluck("r.start", &usageDays).Error; err != nil {
 		return 0, err
 	}

@@ -71,6 +71,8 @@ type BillingSourceReview struct {
 	Pending              int                             `json:"pending"`
 	Issues               []BillingSourceIssue            `json:"issues"`
 	Retention            BillingStatementRetentionStatus `json:"retention_status"`
+	RetentionReason      string                          `json:"retention_reason,omitempty"`
+	RetentionUpdatedAt   int64                           `json:"retention_updated_at,omitempty"`
 	RetentionNeedsReview bool                            `json:"retention_needs_review,omitempty"`
 	stamp                billingSourceStamp
 	revisions            map[string]int64
@@ -165,6 +167,10 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 	}
 	if len(retention) > 0 {
 		out.Retention = retention[0].Status
+		out.RetentionReason = retention[0].DisplayReason()
+		if out.Retention == BillingStatementRetentionPartial {
+			out.RetentionUpdatedAt = retention[0].UpdatedAt
+		}
 		if out.Retention == BillingStatementRetentionIntact || out.Retention == BillingStatementRetentionNone {
 			err := verifyBillingSourceAttestation(ctx, tx, retention[0])
 			if errors.Is(err, ErrBillingStatementSourceIncomplete) {

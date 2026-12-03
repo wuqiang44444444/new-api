@@ -19,6 +19,11 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { formatBillingMonth } from '../lib'
 import { getSourceReview, type SourceIssue } from '../source-review-api'
+import {
+  statementRetentionExplanation,
+  statementRetentionMessage,
+} from '../statement-retention-message'
+import type { BillingStatementRetention } from '../types'
 import { formatShanghaiTimestamp } from '../upstream-reconciliation-utils'
 import { verifyAdminStatementSource } from '../version-api'
 import { BillingPagination } from './billing-pagination'
@@ -34,6 +39,7 @@ import { SourceReviewIssue } from './source-review-issue'
 export function StatementSourceVerification(props: {
   userId: number
   period: { start_timestamp: number; end_timestamp: number }
+  retentionStatus?: BillingStatementRetention
   statementDataCutoff?: number
   disabled: boolean
   onVerified: () => void
@@ -85,6 +91,7 @@ export function StatementSourceVerification(props: {
     refetchOnWindowFocus: false,
   })
   const report = query.data
+  const sourceRetention = report ?? props.retentionStatus
   const locale = toIntlLocale(i18n.language)
   const formatCount = new Intl.NumberFormat(locale).format
   const issues = (report?.issues ?? []).filter(
@@ -97,8 +104,6 @@ export function StatementSourceVerification(props: {
   )
   if (!monthEnded) {
     statementStatus = t('The billing month is still open.')
-  } else if (report?.retention_status === 'partial') {
-    statementStatus = t('Source logs partially cleaned; correction is blocked.')
   } else if (hasFindings) {
     statementStatus = t('Resolve pending issues before issuing the statement.')
   } else if (report?.retention_needs_review) {
@@ -208,6 +213,30 @@ export function StatementSourceVerification(props: {
               {t('Run checks again')}
             </Button>
           </div>
+          {sourceRetention?.retention_status === 'partial' && (
+            <ReportCard className='gap-1' aria-live='polite'>
+              <h3 className='text-sm font-semibold'>
+                {statementRetentionMessage(sourceRetention, t)}
+              </h3>
+              <p className='text-sm'>
+                {statementRetentionExplanation(sourceRetention, t)}
+              </p>
+              <p className='text-sm'>
+                {t(
+                  'Formal statement confirmation and corrections require verification of source completeness.'
+                )}
+              </p>
+              {!!sourceRetention.retention_updated_at && (
+                <p className='text-muted-foreground text-xs'>
+                  {t('Recorded at {{time}}', {
+                    time: formatShanghaiTimestamp(
+                      sourceRetention.retention_updated_at
+                    ),
+                  })}
+                </p>
+              )}
+            </ReportCard>
+          )}
           {query.isFetching && (
             <p role='status'>{t('Checking the full scope. Please wait.')}</p>
           )}
@@ -235,7 +264,9 @@ export function StatementSourceVerification(props: {
                       </>
                     )}
                   </p>
-                  <p className='text-sm font-medium'>{statementStatus}</p>
+                  {report.retention_status !== 'partial' && (
+                    <p className='text-sm font-medium'>{statementStatus}</p>
+                  )}
                   {!hasFindings && (
                     <p className='text-muted-foreground text-sm'>
                       {t(

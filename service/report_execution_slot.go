@@ -16,7 +16,7 @@ var errReportBatchDeferred = errors.New("report execution slot yielded before SQ
 const (
 	reportExecutionLeaseTTL = 15 * time.Second
 	reportBatchMaxTime      = 5 * time.Second
-	reportCoverageStopGrace = 2 * time.Second
+	reportBatchStopGrace    = 2 * time.Second
 )
 
 var reportExecutionSlot = struct {
@@ -50,12 +50,8 @@ func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Conte
 		}
 		return err
 	}
-	reserve := time.Second
-	if limit > reportBatchMaxTime {
-		reserve = reportCoverageStopGrace
-	}
 	now := time.Now()
-	if reportExecutionSlot.db != model.DB || !now.Add(limit+reserve).Before(reportExecutionSlot.expires) {
+	if reportExecutionSlot.db != model.DB || !now.Add(limit+reportBatchStopGrace).Before(reportExecutionSlot.expires) {
 		leaseCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 		ok, err := model.RenewReportExecutionLease(leaseCtx, reportExecutionSlot.owner, now, reportExecutionLeaseTTL)
 		cancel()
@@ -75,7 +71,7 @@ func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Conte
 	// Admission can spend lease time. Never start a batch whose full window
 	// and cancellation reserve no longer fit in this owner's lease.
 	deadline := time.Now().Add(limit)
-	if !deadline.Add(reserve).Before(reportExecutionSlot.expires) {
+	if !deadline.Add(reportBatchStopGrace).Before(reportExecutionSlot.expires) {
 		return errReportBatchDeferred
 	}
 	batchCtx, cancel := context.WithDeadline(ctx, deadline)
@@ -84,9 +80,9 @@ func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Conte
 		return err
 	}
 	err := run(batchCtx)
-	if limit > reportBatchMaxTime && (batchCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+	if batchCtx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		// pgx can report cancellation before the server finishes processing it.
-		reportExecutionSlot.drainingUntil = time.Now().Add(reserve)
+		reportExecutionSlot.drainingUntil = time.Now().Add(reportBatchStopGrace)
 	}
 	return err
 }

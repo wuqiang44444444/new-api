@@ -290,25 +290,32 @@ func bumpBillingStatementSources(tx *gorm.DB, rows []billingStatementSourceRow, 
 				UpdateColumn("generation", gorm.Expr("generation + 1")).Error; fenceErr != nil {
 				return fenceErr
 			}
+			recordedAt := nowSeconds()
 			for _, row := range rows {
 				// Cross-period evidence can affect older months. The failure fence is intentionally conservative.
 				if fenceErr := clean.Model(&BillingStatementRetention{}).Where("user_id = ?", row.UserId).
-					Updates(map[string]interface{}{"status": BillingStatementRetentionPartial, "detail": billingStatementSourceRevisionUnavailable, "updated_at": nowSeconds()}).Error; fenceErr != nil {
+					Updates(map[string]interface{}{"status": BillingStatementRetentionPartial, "detail": billingStatementSourceRevisionUnavailable, "updated_at": recordedAt}).Error; fenceErr != nil {
 					return fenceErr
 				}
 				// A first export can register reference revisions before any month
 				// has a retention row. Both Task and Log writes need a persistent
 				// fence, including when the affected export belongs to another month.
-				if fenceErr := upsertBillingStatementRetentionTx(clean, row.UserId, naturalMonthStartAt(row.CreatedAt), BillingStatementRetentionPartial, billingStatementSourceRevisionUnavailable, nowSeconds()); fenceErr != nil {
+				if fenceErr := upsertBillingStatementRetentionTx(clean, row.UserId, naturalMonthStartAt(row.CreatedAt), BillingStatementRetentionPartial, billingStatementSourceRevisionUnavailable, recordedAt); fenceErr != nil {
 					return fenceErr
 				}
 			}
-			common.SysError("billing statement source revision unavailable; source retained and confirmation fenced")
+			scopeKind, _, _ := strings.Cut(scope, ":")
+			diagnostic := recognizedDatabaseError(err)
+			if diagnostic == nil {
+				diagnostic = fmt.Errorf("unclassified database write error (%T)", err)
+			}
+			common.SysError(fmt.Sprintf("billing statement source revision write failed; confirmation fenced: source_table=%s revision_scope=%s recorded_at=%d cause=%v",
+				tx.Statement.Table, scopeKind, recordedAt, diagnostic))
 			return nil
 		}
 	}
 	for key := range affected {
-		if err := upsertBillingStatementRetentionTx(clean, key.user, key.month, BillingStatementRetentionPartial, "source logs cleaned", common.GetTimestamp()); err != nil {
+		if err := upsertBillingStatementRetentionTx(clean, key.user, key.month, BillingStatementRetentionPartial, billingStatementSourceLogsCleaned, common.GetTimestamp()); err != nil {
 			return err
 		}
 	}

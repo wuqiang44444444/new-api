@@ -139,6 +139,28 @@ func lockBillingSourceUser(tx *gorm.DB, user int) error {
 	return tx.Model(&BillingStatementRevision{}).Where("scope = ?", fmt.Sprintf("ev:%d:0", user)).UpdateColumn("revision", gorm.Expr("revision")).Error
 }
 
+const (
+	billingStatementSourceLogsCleaned    = "source logs cleaned"
+	billingStatementSourceLogWriteFailed = "source log write failed; verification required"
+)
+
+// DisplayReason exposes a stable reason for recognized partial markers without exposing the stored evidence.
+func (r *BillingStatementRetention) DisplayReason() string {
+	if r == nil || r.Status != BillingStatementRetentionPartial {
+		return ""
+	}
+	switch r.Detail {
+	case billingStatementSourceRevisionUnavailable:
+		return "revision_write_failed"
+	case billingStatementSourceLogsCleaned:
+		return "logs_cleaned"
+	case billingStatementSourceLogWriteFailed:
+		return "log_write_failed"
+	default:
+		return ""
+	}
+}
+
 // Effective retention keeps the UI and backend gate on the same contract.
 func BillingStatementEffectiveRetention(ctx context.Context, r *BillingStatementRetention) (BillingStatementRetentionStatus, error) {
 	if r == nil {

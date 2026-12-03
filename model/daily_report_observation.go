@@ -11,6 +11,7 @@ import (
 type dailyReportRunObservationKey struct{}
 type dailyReportPhaseKey struct{}
 type dailyReportBatchScopeKey struct{}
+type dailyReportBatchPartKey struct{}
 
 type dailyReportRunObservation struct {
 	taskID string
@@ -69,8 +70,9 @@ func executeObservedDailyReportBatch(ctx context.Context, limit time.Duration, r
 		slotWait = time.Since(started)
 	}
 	zone := UsageAnalyticsZone()
-	common.SysLog(fmt.Sprintf("daily report batch task_id=%s phase=%s main_date=%s batch_date=%s projections=%s reason=%s slot_wait_ms=%d sql_attempted=%t sql_elapsed_ms=%d sql_budget_ms=%d batch_limit_ms=%d",
+	part, _ := ctx.Value(dailyReportBatchPartKey{}).(int)
+	common.SysLog(fmt.Sprintf("daily report batch task_id=%s phase=%s main_date=%s batch_date=%s projections=%s reason=%s slot_wait_ms=%d sql_attempted=%t sql_elapsed_ms=%d sql_budget_ms=%d batch_limit_ms=%d batch_part=%d",
 		observation.taskID, phase, time.Unix(observation.start, 0).In(zone).Format(time.DateOnly), time.Unix(scope.Start, 0).In(zone).Format(time.DateOnly),
-		scope.Kind, reason, slotWait.Milliseconds(), !sqlStarted.IsZero(), sqlElapsed.Milliseconds(), sqlBudget.Milliseconds(), limit.Milliseconds()))
+		scope.Kind, reason, slotWait.Milliseconds(), !sqlStarted.IsZero(), sqlElapsed.Milliseconds(), sqlBudget.Milliseconds(), limit.Milliseconds(), part))
 	return err
 }

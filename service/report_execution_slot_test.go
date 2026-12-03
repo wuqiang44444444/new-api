@@ -43,7 +43,7 @@ func TestSharedReportSlotBlocksOverlapAndStopsNextBatchUnderPressure(t *testing.
 func TestHistoricalCoverageSlotWithholdsWorkWhenAdmissionConsumesLease(t *testing.T) {
 	db := setupVersionServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemTaskLock{}))
-	const limit = 10 * time.Second
+	const limit = 3 * time.Second
 	gates := 0
 	admit := func(context.Context) error {
 		gates++
@@ -58,9 +58,9 @@ func TestHistoricalCoverageSlotWithholdsWorkWhenAdmissionConsumesLease(t *testin
 	require.NoError(t, executeSharedReportBatchWithin(t.Context(), context.Context.Err, limit, func(ctx context.Context) error {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
-		assert.Greater(t, time.Until(deadline), reportBatchMaxTime)
+		assert.Positive(t, time.Until(deadline))
 		assert.LessOrEqual(t, time.Until(deadline), limit)
-		assert.True(t, deadline.Add(reportCoverageStopGrace).Before(reportExecutionSlot.expires))
+		assert.True(t, deadline.Add(reportBatchStopGrace).Before(reportExecutionSlot.expires))
 		return nil
 	}))
 }
@@ -72,7 +72,7 @@ func TestHistoricalCoverageCancellationKeepsSharedSlotReserved(t *testing.T) {
 			require.NoError(t, db.AutoMigrate(&model.SystemTaskLock{}))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			require.ErrorIs(t, executeSharedReportBatchWithin(ctx, context.Context.Err, 10*time.Second, func(batchCtx context.Context) error {
+			require.ErrorIs(t, executeSharedReportBatchWithin(ctx, context.Context.Err, 3*time.Second, func(batchCtx context.Context) error {
 				if stop == context.Canceled {
 					cancel()
 					return batchCtx.Err()

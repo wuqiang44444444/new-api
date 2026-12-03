@@ -1,6 +1,6 @@
 import { api } from '@/lib/api'
 
-import type { ApiResponse } from './types'
+import type { ApiResponse, BillingStatementRetention } from './types'
 
 export type SourceReviewScope = {
   user_id: number
@@ -70,7 +70,7 @@ export type SourceIssue = {
   actor_id: number
   reviewed_at: number
 }
-export type SourceReview = {
+export type SourceReview = BillingStatementRetention & {
   decision_version: number
   pending_requests: SourceDecisionRecord[]
   audit_issues: { id: number; actor_id: number; created_at: number }[]
@@ -84,7 +84,6 @@ export type SourceReview = {
   blockers: number
   pending: number
   issues: SourceIssue[]
-  retention_status: string
   retention_needs_review?: boolean
   history: SourceDecisionRecord[]
 }

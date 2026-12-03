@@ -21,8 +21,8 @@ type usageReportSource struct {
 	logs *gorm.DB
 }
 
-// OpenUsageReportSource uses a dedicated, single-connection read pool for
-// each source, even when the gateway and report share a database.
+// OpenUsageReportSource keeps report reads and pressure probes off the
+// foreground pools, even when the gateway and report share a database.
 func OpenUsageReportSource(ctx context.Context) (context.Context, func(), error) {
 	main, _, err := chooseDB("SQL_DSN", false)
 	if err != nil {
@@ -35,6 +35,7 @@ func OpenUsageReportSource(ctx context.Context) (context.Context, func(), error)
 	mainSQL.SetMaxOpenConns(1)
 	mainSQL.SetMaxIdleConns(1)
 	source := usageReportSource{main: main, logs: main}
+	logPool := mainSQL
 	closeSource := func() { _ = mainSQL.Close() }
 	if LOG_DB != DB {
 		logs, _, err := chooseDB("LOG_SQL_DSN", true)
@@ -49,11 +50,17 @@ func OpenUsageReportSource(ctx context.Context) (context.Context, func(), error)
 		}
 		logSQL.SetMaxOpenConns(1)
 		logSQL.SetMaxIdleConns(1)
+		logPool = logSQL
 		source.logs = logs
 		closeSource = func() {
 			_ = logSQL.Close()
 			_ = mainSQL.Close()
 		}
+	}
+	if source.logs.Dialector.Name() == "postgres" {
+		// Admission needs a fresh connection while the coverage reader holds
+		// the log snapshot on the first connection.
+		logPool.SetMaxOpenConns(2)
 	}
 	return context.WithValue(ctx, usageReportSourceKey{}, source), closeSource, nil
 }
