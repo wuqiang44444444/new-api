@@ -20,7 +20,7 @@ export function BillingReportStatus({
   let status = t('Published')
   if (report.published_days === 0) {
     status = report.rebuilding_days?.length
-      ? t('Rebuilding')
+      ? t('Awaiting the current version')
       : t('Not published')
   } else if (
     report.published_days < report.expected_days ||
@@ -68,7 +68,7 @@ export function BillingReportStatus({
       )}
       {!!report.rebuilding_days?.length && (
         <Badge variant='secondary' className={reportBadgeClassName}>
-          {t('Rebuilding days · {{days}}', {
+          {t('Awaiting the current version · {{days}}', {
             days: report.rebuilding_days.join(', '),
           })}
         </Badge>

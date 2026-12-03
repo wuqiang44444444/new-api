@@ -22,6 +22,9 @@ func TestUsageUpgradeProtectsVerifiedOutputAndAccounting(t *testing.T) {
 	assert.Equal(t, "token_submeter", retainedUsageDifference(next, prior, 0), "the exception belongs to a versioned raw-source rebuild")
 	assert.Equal(t, "token_submeter", retainedUsageDifference(next, prior, imageEvidenceUsageMeterVersion), "confirmed output of the corrected meter must never be subtracted again")
 
+	next.m.legacyImageInputAsOutput = 701
+	assert.Equal(t, "token_submeter", retainedUsageDifference(next, prior, imageEvidenceUsageMeterVersion-1), "replay cannot subtract more than the frozen output")
+	next.m.legacyImageInputAsOutput = 600
 	next.m.TokenDetails["image_output"] = 99
 	assert.Equal(t, "token_submeter", retainedUsageDifference(next, prior, imageEvidenceUsageMeterVersion-1), "known output cannot be removed")
 	next.m.TokenDetails["image_output"] = 100

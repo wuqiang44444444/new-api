@@ -42,7 +42,7 @@ func verifyRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous stri
 	return compareRetainedUsageCoverage(ctx, db, previous, agg, sameSourceVersion, nil)
 }
 
-func compareRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous string, agg *usageAggregation, sameSourceVersion int, imageInputsChanged *bool) error {
+func compareRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous string, agg *usageAggregation, sameSourceVersion int, imageChanges historicalImageChanges) error {
 	candidate := make(map[retainedUsageKey]*usageMetricsAcc)
 	// Retained task refund recovery may reclassify billing mode. A media-only
 	// upgrade of identical raw sources must preserve that dimension too.
@@ -104,7 +104,7 @@ func compareRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous str
 				if reason := retainedUsageDifference(current, older, sameSourceVersion); reason != "" {
 					return fmt.Errorf("%w: %s", errRetainedUsageEvidenceInsufficient, reason)
 				}
-				if imageInputsChanged != nil {
+				if imageChanges != nil {
 					oldInput, oldKnown := older.m.TokenDetails["image_input"]
 					newInput, newKnown := current.m.TokenDetails["image_input"]
 					oldOutput, oldOutputKnown := older.m.TokenDetails["image_output"]
@@ -112,8 +112,12 @@ func compareRetainedUsageCoverage(ctx context.Context, db *gorm.DB, previous str
 					if oldOutput != newOutput || oldOutputKnown != newOutputKnown {
 						return fmt.Errorf("%w: confirmed_image_output_changed", errRetainedUsageEvidenceInsufficient)
 					}
-					*imageInputsChanged = *imageInputsChanged || oldInput != newInput || oldKnown != newKnown ||
-						older.m.ImageInputMissingRows != current.m.ImageInputMissingRows
+					if oldInput != newInput || oldKnown != newKnown {
+						imageChanges["image_input"] = struct{}{}
+					}
+					if older.m.ImageInputMissingRows != current.m.ImageInputMissingRows {
+						imageChanges["image_input_missing_rows"] = struct{}{}
+					}
 				}
 				delete(candidate, key)
 			}
@@ -175,8 +179,14 @@ func retainedUsageDifference(next, prior *usageMetricsAcc, sameSourceVersion int
 		}
 	}
 	for meter, count := range old.TokenDetails {
+		if current.TokenDetails[meter] >= count {
+			continue // The frozen amount is still covered without applying a correction.
+		}
 		if sameSourceVersion != 0 && sameSourceVersion < imageEvidenceUsageMeterVersion && meter == "image_output" {
-			count = max(0, count-current.legacyImageInputAsOutput)
+			if current.legacyImageInputAsOutput > count {
+				return "token_submeter"
+			}
+			count -= current.legacyImageInputAsOutput
 		}
 		if current.TokenDetails[meter] < count {
 			return "token_submeter"

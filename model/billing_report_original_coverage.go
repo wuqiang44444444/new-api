@@ -7,24 +7,25 @@ import (
 // A source row count cannot detect replacement of a known customer original
 // with a missing value. Compare the pinned generations before their pointer
 // changes. Existing source and lease checks still govern publication.
-func verifyCustomerOriginalCoverage(ctx context.Context, previous, candidate string) error {
+func verifyCustomerOriginalCoverage(ctx context.Context, previous, candidate string) (int64, error) {
 	return compareCustomerBillingGenerations(ctx, previous, candidate, true)
 }
 
 func verifyBillingReportFunding(ctx context.Context, previous, candidate string) error {
-	return compareCustomerBillingGenerations(ctx, previous, candidate, false)
+	_, err := compareCustomerBillingGenerations(ctx, previous, candidate, false)
+	return err
 }
 
-func compareCustomerBillingGenerations(ctx context.Context, previous, candidate string, preserveOriginal bool) error {
+func compareCustomerBillingGenerations(ctx context.Context, previous, candidate string, preserveOriginal bool) (int64, error) {
 	db := usageReportMainDB(ctx)
 	var allowReplayCorrection bool
 	if preserveOriginal {
 		var prior, next billingReportGeneration
 		if err := db.WithContext(ctx).Select("original_replay_version", "detail_projection_version").Where("id = ?", previous).Take(&prior).Error; err != nil {
-			return err
+			return 0, err
 		}
 		if err := db.WithContext(ctx).Select("original_replay_version", "detail_projection_version").Where("id = ?", candidate).Take(&next).Error; err != nil {
-			return err
+			return 0, err
 		}
 		allowReplayCorrection = prior.OriginalReplayVersion < next.OriginalReplayVersion && prior.DetailProjectionVersion == next.DetailProjectionVersion
 	}
@@ -32,15 +33,15 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 	if preserveOriginal {
 		columns = append(columns, "request_id", "customer")
 	}
-	var cursor int64
+	var cursor, matchedRows int64
 	size := dailyReportReadBatchSize(ctx, 500)
 	var pacing reportLogCursor
 	for {
 		if err := pacing.pace(ctx); err != nil {
-			return err
+			return 0, err
 		}
 		if err := usageReportBeforeBatch(ctx); err != nil {
-			return err
+			return 0, err
 		}
 		var prior []billingReportLine
 		var next []billingReportLine
@@ -62,11 +63,14 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 				Where("generation = ? AND source_id IN ?", candidate, sourceIDs).
 				Order("source_id").Find(&next).Error
 		})
-		if err != nil || len(prior) == 0 {
-			return err
+		if err != nil {
+			return 0, err
+		}
+		if len(prior) == 0 {
+			return matchedRows, nil
 		}
 		if len(next) != len(prior) {
-			return errDailyReportCoverageDecreased
+			return 0, errDailyReportCoverageDecreased
 		}
 		for i, old := range prior {
 			current := &next[i]
@@ -74,31 +78,31 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 				current.UserID != old.UserID || current.LogType != old.LogType ||
 				current.TokenID != old.TokenID || current.ChannelID != old.ChannelID || current.CreatedAt != old.CreatedAt ||
 				current.CustomerModel != old.CustomerModel || current.FundGroup != old.FundGroup {
-				return errDailyReportCoverageDecreased
+				return 0, errDailyReportCoverageDecreased
 			}
 			if current.CustomerCharge != old.CustomerCharge {
-				return errDailyReportCoverageDecreased
+				return 0, errDailyReportCoverageDecreased
 			}
 			if !preserveOriginal {
 				continue
 			}
 			if old.RequestID != "" && current.RequestID != old.RequestID {
-				return errDailyReportCoverageDecreased
+				return 0, errDailyReportCoverageDecreased
 			}
 			if old.Customer == "" || current.Customer == old.Customer {
 				continue
 			}
 			detail, err := old.customerDetail()
 			if err != nil {
-				return err
+				return 0, err
 			}
 			if detail.Export.HasStatementInputTokenUsage() || detail.Export.RecordedOriginal != "" {
 				current, err := current.customerDetail()
 				if err != nil {
-					return err
+					return 0, err
 				}
 				if detail.Export.HasStatementInputTokenUsage() && !statementPreservesInputUsage(detail.Export, current.Export) {
-					return errDailyReportCoverageDecreased
+					return 0, errDailyReportCoverageDecreased
 				}
 				if detail.Export.RecordedOriginal != "" && current.Export.RecordedOriginal != detail.Export.RecordedOriginal {
 					// A versioned replay may correct a previously derived
@@ -108,13 +112,14 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 					wasReplay := detail.Export.OriginalSource == customerOriginalReplayed ||
 						detail.Export.OriginalSource == customerOriginalUniqueSettlement
 					if !allowReplayCorrection || !wasReplay {
-						return errDailyReportCoverageDecreased
+						return 0, errDailyReportCoverageDecreased
 					}
 				}
 			}
 		}
+		matchedRows += int64(len(prior))
 		if len(prior) < size {
-			return nil
+			return matchedRows, nil
 		}
 	}
 }

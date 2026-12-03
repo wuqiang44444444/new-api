@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+const dailyReportCoverageTimeout = 5 * time.Second
+
 type dailyReportLogWindow struct {
 	start int64
 	upper int64
@@ -13,6 +15,7 @@ type dailyReportLogWindow struct {
 type dailyReportLogBounds struct {
 	billingPrevious int64
 	usagePrevious   int64
+	includeBilling  bool
 	includeUsage    bool
 }
 
@@ -49,9 +52,7 @@ func readPostgresDailyReportLogCoverage(ctx context.Context, window dailyReportL
 		types = dailyReportLogTypes(DailyReportUsage)
 	}
 	var coverage dailyReportDateLogCoverage
-	err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+	err := executeObservedDailyReportBatch(ctx, dailyReportCoverageTimeout, func(ctx context.Context) error {
 		return usageReportLogDB(ctx).WithContext(ctx).Raw(`
 SELECT CAST(COALESCE(SUM(part.rows) FILTER (WHERE part.type IN ?), 0) AS bigint) AS billing_rows,
        CAST(COALESCE(SUM(part.revision) FILTER (WHERE part.type IN ?), 0) AS text) AS billing_revision,
@@ -83,6 +84,7 @@ func readDailyReportDateCoverage(ctx context.Context, start int64, kind string, 
 	if err := usageReportBeforeBatch(ctx); err != nil {
 		return dailyReportCoverage{}, err
 	}
+	ctx = withDailyReportBatchScope(ctx, start, kind)
 	if usageReportLogDB(ctx).Dialector.Name() == "postgres" {
 		dates, err := readPostgresDailyReportLogCoverage(ctx, dailyReportLogWindow{start, upper},
 			dailyReportLogBounds{includeUsage: kind == DailyReportUsage})

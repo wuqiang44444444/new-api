@@ -37,7 +37,7 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 		common.SysError("billing original replay discovery failed: " + replayErr.Error())
 	}
 	selectCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-	start, _, due, usageOnly, err := model.NextDailyReportDay(selectCtx, today, now.Unix())
+	start, selectedRevision, due, usageOnly, err := model.NextDailyReportDay(selectCtx, today, now.Unix())
 	stop()
 	if err != nil {
 		return err
@@ -52,9 +52,10 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 		return err
 	}
 	observeDailyReportBacklog(ctx, start)
+	ctx = model.WithDailyReportRunObservation(ctx, task.TaskID, start)
 	buildCtx, err := model.WithDailyReportLogBoundary(model.StageDailyReport(ctx))
 	var scopes []model.DailyReportScope
-	var revisions map[int64]int64
+	var revisions map[int64]model.DailyReportRebuildRevision
 	if err == nil {
 		scopeCtx, cancel := context.WithTimeout(buildCtx, 5*time.Second)
 		scopes, err = model.DailyReportScopes(scopeCtx, start, today, now.Unix(), usageOnly)
@@ -63,12 +64,31 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 		}
 		cancel()
 	}
+	if err == nil && (len(scopes) == 0 ||
+		((selectedRevision != 0 || revisions[start].RepairKind != "") && selectedRevision != revisions[start].RequestedAt)) {
+		// A changed request needs scope selection again.
+		return nil
+	}
+	if err == nil && revisions[start].RepairKind != "" {
+		var ready bool
+		buildCtx, ready, err = model.PrepareDailyReportRepair(buildCtx, start, revisions[start])
+		if err == nil && !ready {
+			return nil
+		}
+	}
 	if err == nil {
-		for _, scope := range scopes {
-			err = prepareDailyReport(buildCtx, scope, task, runnerID, gate, revisions[scope.Start])
+		// DailyReportScopes orders all projections of each date together.
+		for remaining := scopes; len(remaining) > 0; {
+			day := remaining[0].Start
+			end := 1
+			for end < len(remaining) && remaining[end].Start == day {
+				end++
+			}
+			err = prepareDailyReportsForDate(buildCtx, remaining[:end], task, runnerID, gate, revisions[day].RequestedAt)
 			if err != nil {
 				break
 			}
+			remaining = remaining[end:]
 		}
 	}
 	if err == nil {
@@ -83,7 +103,7 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 			// Publication already recorded the exact failing stage.
 			return err
 		}
-		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(buildCtx), 3*time.Second)
 		defer cancel()
 		if len(scopes) == 0 {
 			scopes = []model.DailyReportScope{{Start: start, Kind: model.DailyReportUsage}}
@@ -104,16 +124,32 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 	return nil
 }
 
-func prepareDailyReport(ctx context.Context, scope model.DailyReportScope, task *model.SystemTask, runnerID string, gate func(context.Context) error, requestedAt int64) error {
+func prepareDailyReportsForDate(ctx context.Context, scopes []model.DailyReportScope, task *model.SystemTask, runnerID string, gate func(context.Context) error, requestedAt int64) error {
+	if err := gate(ctx); err != nil {
+		return err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+	ready, err := model.DailyReportStagesReady(probeCtx, scopes, requestedAt)
+	cancel()
+	if err != nil {
+		return err
+	}
+	for i, scope := range scopes {
+		if !ready[i] {
+			if err := prepareDailyReport(ctx, scope, task, runnerID, gate); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func prepareDailyReport(ctx context.Context, scope model.DailyReportScope, task *model.SystemTask, runnerID string, gate func(context.Context) error) error {
 	if err := gate(ctx); err != nil {
 		return err
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
-	ready, err := model.GetDailyReportStage(probeCtx, scope, requestedAt)
-	if err != nil || ready {
-		return err
-	}
 	if migrated, err := model.MigrateHistoricalDailyReport(probeCtx, scope, task.TaskID, runnerID); migrated || err != nil {
 		return err
 	}

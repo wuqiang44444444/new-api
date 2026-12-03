@@ -12,6 +12,8 @@ import (
 	"gorm.io/gorm/schema"
 )
 
+const billingStatementSourceRevisionUnavailable = "source revision unavailable; verification required"
+
 // InitBillingStatementSourceTracking installs runtime callbacks on every writer,
 // independently of schema migration and the feature switch. Call after both DBs initialize.
 func InitBillingStatementSourceTracking() error {
@@ -291,13 +293,13 @@ func bumpBillingStatementSources(tx *gorm.DB, rows []billingStatementSourceRow, 
 			for _, row := range rows {
 				// Cross-period evidence can affect older months. The failure fence is intentionally conservative.
 				if fenceErr := clean.Model(&BillingStatementRetention{}).Where("user_id = ?", row.UserId).
-					Updates(map[string]interface{}{"status": BillingStatementRetentionPartial, "detail": "source revision unavailable; verification required", "updated_at": nowSeconds()}).Error; fenceErr != nil {
+					Updates(map[string]interface{}{"status": BillingStatementRetentionPartial, "detail": billingStatementSourceRevisionUnavailable, "updated_at": nowSeconds()}).Error; fenceErr != nil {
 					return fenceErr
 				}
 				// A first export can register reference revisions before any month
 				// has a retention row. Both Task and Log writes need a persistent
 				// fence, including when the affected export belongs to another month.
-				if fenceErr := upsertBillingStatementRetentionTx(clean, row.UserId, naturalMonthStartAt(row.CreatedAt), BillingStatementRetentionPartial, "source revision unavailable; verification required", nowSeconds()); fenceErr != nil {
+				if fenceErr := upsertBillingStatementRetentionTx(clean, row.UserId, naturalMonthStartAt(row.CreatedAt), BillingStatementRetentionPartial, billingStatementSourceRevisionUnavailable, nowSeconds()); fenceErr != nil {
 					return fenceErr
 				}
 			}

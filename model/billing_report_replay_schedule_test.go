@@ -31,7 +31,7 @@ func TestLateLogExpandsPendingBillingUpgradeToBothReports(t *testing.T) {
 	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}}, originalScopes)
 	originalRevisions, err := DailyReportRebuildRevisions(ctx, originalScopes)
 	require.NoError(t, err)
-	require.Positive(t, originalRevisions[start])
+	require.Positive(t, originalRevisions[start].RequestedAt)
 
 	require.NoError(t, db.Create(&Log{UserId: 7, ModelName: "image", Type: LogTypeConsume,
 		CreatedAt: start + 2, Quota: 30, RequestId: "late-image", PromptTokens: 25, CompletionTokens: 10,
@@ -45,10 +45,10 @@ func TestLateLogExpandsPendingBillingUpgradeToBothReports(t *testing.T) {
 	scopes, err := DailyReportScopes(ctx, next, today, today, usageOnly)
 	require.NoError(t, err)
 	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}, scopes)
-	require.Greater(t, revision, originalRevisions[start])
+	require.Greater(t, revision, originalRevisions[start].RequestedAt)
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	require.Equal(t, revision, revisions[start])
+	require.Equal(t, revision, revisions[start].RequestedAt)
 
 	staged, err := WithDailyReportLogBoundary(StageDailyReport(ctx))
 	require.NoError(t, err)

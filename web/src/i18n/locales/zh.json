@@ -1131,6 +1131,8 @@
     "Avg. Response": "平均响应",
     "Awaiting final settlement": "等待最终结算",
     "Awaiting final upstream usage": "待取得上游最终用量",
+    "Awaiting the current version": "等待当前版本发布",
+    "Awaiting the current version · {{days}}": "等待当前版本发布 · {{days}}",
     "Awaiting usage": "等待用量",
     "Awake engines": "已唤醒引擎数",
     "AWS": "AWS",

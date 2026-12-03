@@ -63,7 +63,7 @@ func (handler usageReportHandler) Run(parent context.Context, task *model.System
 func runScheduledDailyReportPass(sourceCtx context.Context, task *model.SystemTask, runnerID string, gate func(context.Context) error) error {
 	// Eligibility and selection share a cutoff even if admission waits.
 	selectionTime := time.Now()
-	repairReady, err := model.ResumeLegacyUsageCoverageRetries(sourceCtx, selectionTime, task.TaskID, runnerID)
+	repairReady, err := model.ResumeDailyReportCoverageRepairs(sourceCtx, selectionTime, task.TaskID, runnerID)
 	if err != nil {
 		return err
 	}

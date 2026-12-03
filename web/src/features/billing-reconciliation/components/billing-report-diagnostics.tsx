@@ -83,7 +83,7 @@ export function BillingReportDiagnostics(props: { period: BillingPeriod }) {
   if (!root) return null
   const statusLabels = {
     current: t('Published'),
-    rebuilding: t('Rebuilding'),
+    rebuilding: t('Awaiting the current version'),
     review: t('Needs review'),
     coverage_issue: t('Source coverage check failed'),
     retrying: t('Waiting to retry'),

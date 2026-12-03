@@ -6,8 +6,9 @@ import (
 )
 
 type dailyReportPreviousBoundary struct {
-	upper int64
-	rows  int64
+	upper                int64
+	rows                 int64
+	monthRevisionUpgrade bool
 }
 
 type dailyReportStageLogCheck struct {
@@ -40,6 +41,7 @@ func readDailyReportStageLogChecks(ctx context.Context, stages []dailyReportStag
 			boundary.includeUsage = true
 			boundary.usagePrevious = previous.upper
 		} else {
+			boundary.includeBilling = true
 			boundary.billingPrevious = previous.upper
 		}
 		bounds[window] = boundary
@@ -56,7 +58,13 @@ func readDailyReportStageLogChecks(ctx context.Context, stages []dailyReportStag
 					return nil, err
 				}
 				var err error
-				results, err = readPostgresDailyReportLogCoverage(ctx, window, bounds[window])
+				boundary := bounds[window]
+				kind := stage.Kind
+				if boundary.includeBilling && boundary.includeUsage {
+					kind = "billing+usage"
+				}
+				batchCtx := withDailyReportBatchScope(ctx, window.start, kind)
+				results, err = readPostgresDailyReportLogCoverage(batchCtx, window, boundary)
 				if err != nil {
 					return nil, err
 				}

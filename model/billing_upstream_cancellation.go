@@ -435,19 +435,9 @@ func SaveUpstreamUsageReceipts(ctx context.Context, input []UpstreamUsageReceipt
 }
 
 func queueUpstreamUsageRebuilds(tx *gorm.DB, days map[int64]struct{}) error {
-	revision := time.Now().UnixNano()
-	requested := clause.Column{Table: clause.CurrentTable, Name: "requested_at"}
+	starts := make([]int64, 0, len(days))
 	for day := range days {
-		// A receipt changes billing facts even when the projection schema is current.
-		if err := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "start"}},
-			DoUpdates: clause.Assignments(map[string]any{
-				"requested_at":            gorm.Expr("CASE WHEN ? < ? THEN ? ELSE ? END", requested, revision, revision, requested),
-				"original_replay_version": 0, "detail_projection_version": 0,
-			}),
-		}).Create(&billingReportRebuild{Start: day, RequestedAt: revision}).Error; err != nil {
-			return err
-		}
+		starts = append(starts, day)
 	}
-	return nil
+	return queueFullDailyReportRebuilds(tx, starts, time.Now().UnixNano(), true)
 }

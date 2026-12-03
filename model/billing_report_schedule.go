@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -27,26 +28,72 @@ func RequestBillingReportRebuild(ctx context.Context, date string) error {
 	if err != nil || day.Unix() <= 0 || day.After(time.Now()) {
 		return common.NewMessage("Invalid billing report date")
 	}
-	return DB.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "start"}}, DoUpdates: clause.AssignmentColumns([]string{"requested_at", "original_replay_version", "detail_projection_version", "repair_kind", "expected_generation"}),
-	}).Create(&billingReportRebuild{Start: day.Unix(), RequestedAt: time.Now().UnixNano()}).Error
+	return queueFullDailyReportRebuilds(DB.WithContext(ctx), []int64{day.Unix()}, time.Now().UnixNano(), true)
 }
 
-// DailyReportRebuildRevisions captures the requests this set of candidates can
-// cover. A manual correction queued during the build must remain pending.
-func DailyReportRebuildRevisions(ctx context.Context, scopes []DailyReportScope) (map[int64]int64, error) {
-	byDay := make(map[int64]int64, len(scopes))
+// Source discovery promotes an existing narrow request once. Explicit requests
+// and newly saved receipts also invalidate a pending full rebuild's candidates.
+func queueFullDailyReportRebuilds(db *gorm.DB, days []int64, requestedAt int64, refresh bool) error {
+	if len(days) == 0 {
+		return nil
+	}
+	slices.Sort(days)
+	rows := make([]billingReportRebuild, 0, len(days))
+	for _, day := range days {
+		rows = append(rows, billingReportRebuild{Start: day, RequestedAt: requestedAt})
+	}
+	updates := map[string]any{
+		"original_replay_version": 0, "detail_projection_version": 0, "repair_kind": "", "expected_generation": "",
+	}
+	conflict := clause.OnConflict{Columns: []clause.Column{{Name: "start"}}}
+	if refresh {
+		current := clause.Column{Table: clause.CurrentTable, Name: "requested_at"}
+		updates["requested_at"] = gorm.Expr("CASE WHEN ? < ? THEN ? ELSE ? + 1 END", current, requestedAt, requestedAt, current)
+		conflict.DoUpdates = clause.Assignments(updates)
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(conflict).CreateInBatches(rows, 100).Error; err != nil {
+				return err
+			}
+			return tx.Where("start IN ? AND repair_requested_at > 0", days).Delete(&dailyReportRetry{}).Error
+		})
+	}
+	// Both writes share the caller's source-cursor transaction.
+	conflict.DoNothing = true
+	if err := db.Clauses(conflict).CreateInBatches(rows, 100).Error; err != nil {
+		return err
+	}
+	updates["requested_at"] = gorm.Expr("CASE WHEN requested_at < ? THEN ? ELSE requested_at + 1 END", requestedAt, requestedAt)
+	if err := db.Model(&billingReportRebuild{}).
+		Where("start IN ? AND (original_replay_version > 0 OR COALESCE(repair_kind, '') <> '')", days).Updates(updates).Error; err != nil {
+		return err
+	}
+	return db.Where("start IN ? AND repair_requested_at > 0", days).Delete(&dailyReportRetry{}).Error
+}
+
+// DailyReportRebuildRevision binds a worker pass to the request it selected.
+type DailyReportRebuildRevision struct {
+	RequestedAt        int64
+	RepairKind         string
+	ExpectedGeneration string
+}
+
+// DailyReportRebuildRevisions captures requests before building candidates.
+func DailyReportRebuildRevisions(ctx context.Context, scopes []DailyReportScope) (map[int64]DailyReportRebuildRevision, error) {
+	byDay := make(map[int64]DailyReportRebuildRevision, len(scopes))
 	dates := make([]int64, 0, len(scopes))
 	for _, scope := range scopes {
 		if _, seen := byDay[scope.Start]; !seen {
 			dates = append(dates, scope.Start)
-			byDay[scope.Start] = 0
+			byDay[scope.Start] = DailyReportRebuildRevision{}
 		}
 	}
+	if len(dates) == 0 {
+		return byDay, nil
+	}
 	var rows []billingReportRebuild
-	err := usageReportMainDB(ctx).WithContext(ctx).Select("start", "requested_at").Where("start IN ?", dates).Find(&rows).Error
+	err := usageReportMainDB(ctx).WithContext(ctx).Select("start", "requested_at", "repair_kind", "expected_generation").Where("start IN ?", dates).Find(&rows).Error
 	for _, row := range rows {
-		byDay[row.Start] = row.RequestedAt
+		byDay[row.Start] = DailyReportRebuildRevision{row.RequestedAt, row.RepairKind, row.ExpectedGeneration}
 	}
 	return byDay, err
 }
@@ -179,7 +226,6 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 		byDay[day] = append(byDay[day], row.ID)
 	}
 	requestedAt := time.Now().UnixNano()
-	dirty := make([]billingReportRebuild, 0, len(byDay))
 	dirtyDates := make([]int64, 0, len(byDay))
 	for start, ids := range byDay {
 		var head billingReportHead
@@ -200,23 +246,14 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 				continue
 			}
 		}
-		dirty = append(dirty, billingReportRebuild{Start: start, RequestedAt: requestedAt})
 		dirtyDates = append(dirtyDates, start)
 	}
 	if len(logs) == 2000 {
 		upper = logs[len(logs)-1].ID
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if len(dirty) > 0 {
-			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "start"}}, DoNothing: true}).CreateInBatches(dirty, 100).Error; err != nil {
-				return err
-			}
-			// A late source needs both projections, even if a version upgrade
-			// for the same day could have skipped the current side.
-			if err := tx.Model(&billingReportRebuild{}).Where("start IN ? AND original_replay_version > 0", dirtyDates).
-				Updates(map[string]any{"requested_at": requestedAt, "original_replay_version": 0, "detail_projection_version": 0}).Error; err != nil {
-				return err
-			}
+		if err := queueFullDailyReportRebuilds(tx, dirtyDates, requestedAt, false); err != nil {
+			return err
 		}
 		return tx.Model(&cursor).Update("upper_log_id", max(cursor.UpperLogID, upper)).Error
 	})

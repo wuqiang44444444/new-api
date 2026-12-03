@@ -30,7 +30,7 @@ func legacyImageInputWithoutBillingMeter(other, admin map[string]any, total *int
 	path, _ := other["request_path"].(string)
 	native := path == "/v1/images/edits" && other["usage_semantic"] == "openai" &&
 		other["claude"] != true && admin["usage_billing_path"] == "upstream"
-	gemini := (path == "/v1/chat/completions" || strings.HasPrefix(path, "/v1beta/models/") && IsGeminiImageUsagePath(path)) &&
+	gemini := (path == "/v1/chat/completions" || (strings.HasPrefix(path, "/v1beta/models/") && IsGeminiImageUsagePath(path))) &&
 		other["usage_semantic"] == "gemini"
 	estimated := gemini && admin["usage_billing_path"] == "billing-usage-gemini-estimated"
 	if !native && !estimated && !(gemini && admin["usage_billing_path"] == "billing-usage-gemini") {

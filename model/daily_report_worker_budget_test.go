@@ -127,6 +127,39 @@ func TestDailyReportJointPublishRechecksUsageAfterBillingDependencies(t *testing
 	require.EqualValues(t, 2, count)
 }
 
+func TestPostgresDailyReportReusesPairedCandidatesWithOneLogSnapshot(t *testing.T) {
+	db, start, _ := setupBillingReportTest(t)
+	if db.Dialector.Name() != "postgres" {
+		t.Skip("paired coverage uses one PostgreSQL statement snapshot")
+	}
+	ctx := StageDailyReport(t.Context())
+	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
+	failed := Log{UserId: 7, CreatedAt: start + 2, Type: LogTypeError, RequestId: "usage-only-log"}
+	require.NoError(t, db.Create(&Log{UserId: 7, CreatedAt: start + 1, Type: LogTypeConsume, Quota: 10}).Error)
+	require.NoError(t, db.Create(&failed).Error)
+	require.NoError(t, BuildBillingReportDay(ctx, start, "billing-test", "runner", nil, nil))
+	require.NoError(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil))
+
+	queries := 0
+	require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:count_daily_report_coverage", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "generate_series") {
+			queries++
+		}
+	}))
+	scopes := []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}
+	ready, err := DailyReportStagesReady(ctx, scopes, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []bool{true, true}, ready)
+	assert.Equal(t, 1, queries)
+
+	// Removing an error from usage coverage leaves the billing candidate valid.
+	require.NoError(t, db.Model(&Log{}).Where("id = ?", failed.Id).Update("type", LogTypeSystem).Error)
+	ready, err = DailyReportStagesReady(ctx, scopes, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []bool{true, false}, ready)
+	assert.Equal(t, 2, queries)
+}
+
 func TestDailyReportHistoricalCopyYieldsBeforePublishingAndPreservesEvidence(t *testing.T) {
 	db, start, _ := setupBillingReportTest(t)
 	const prior = "frozen-billing"

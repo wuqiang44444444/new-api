@@ -56,7 +56,17 @@ func verifyUsageMeterUpgrade(ctx context.Context, db *gorm.DB, prior usageReport
 	if baseline.scannedLogRows != prior.SourceRows {
 		return fmt.Errorf("%w: old_source_rows (published=%d replay=%d)", errRetainedUsageEvidenceInsufficient, prior.SourceRows, baseline.scannedLogRows)
 	}
-	return verifyRetainedUsageCoverage(ctx, db, prior.Generation, baseline, prior.MeterVersion)
+	if prior.MeterVersion != usageReportMeterVersion {
+		return verifyRetainedUsageCoverage(ctx, db, prior.Generation, baseline, prior.MeterVersion)
+	}
+	changes := make(historicalImageChanges)
+	if err := compareRetainedUsageCoverage(ctx, db, prior.Generation, baseline, prior.MeterVersion, changes); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return errDailyReportSourceChanged
+	}
+	return nil
 }
 
 // A delivered refund records both balances in the same transaction as the

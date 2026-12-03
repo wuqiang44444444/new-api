@@ -34,6 +34,8 @@ func TestHistoricalImageReportReviewQueuesOnlyApprovedChangedProjection(t *testi
 	require.NoError(t, err)
 	require.Equal(t, "different", review.Usage.Status)
 	require.Equal(t, "different", review.Billing.Status)
+	assert.Contains(t, review.Usage.ChangedFields, "image_input")
+	assert.Contains(t, review.Billing.ChangedFields, "input_image_tokens")
 	require.NotEmpty(t, review.Billing.Generation)
 	var pending int64
 	require.NoError(t, db.Model(&billingReportRebuild{}).Count(&pending).Error)
@@ -48,8 +50,11 @@ func TestHistoricalImageReportReviewQueuesOnlyApprovedChangedProjection(t *testi
 	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportUsage}}, scopes)
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	require.NoError(t, BuildUsageReportDay(StageDailyReport(ctx), review.Date, taskID, runner, nil))
-	require.NoError(t, PublishScheduledDailyReport(ctx, scopes, taskID, runner, start, revisions))
+	work, ready, err := PrepareDailyReportRepair(StageDailyReport(ctx), start, revisions[start])
+	require.NoError(t, err)
+	require.True(t, ready)
+	require.NoError(t, BuildUsageReportDay(work, review.Date, taskID, runner, nil))
+	require.NoError(t, PublishScheduledDailyReport(work, scopes, taskID, runner, start, revisions))
 
 	current, err := InspectHistoricalImageReports(ctx, day)
 	require.NoError(t, err)
@@ -65,7 +70,12 @@ func TestHistoricalImageReportReviewQueuesOnlyApprovedChangedProjection(t *testi
 	assert.EqualValues(t, 100, published.Total.NetQuota)
 	require.NoError(t, db.Model(&billingReportRebuild{}).Count(&pending).Error)
 	assert.Zero(t, pending)
-	assert.Error(t, RequestHistoricalImageReportRepair(ctx, current.Date, DailyReportUsage, current.Usage.Generation))
+	require.NoError(t, RequestHistoricalImageReportRepair(ctx, current.Date, DailyReportUsage, current.Usage.Generation))
+	revisions, err = DailyReportRebuildRevisions(ctx, scopes)
+	require.NoError(t, err)
+	_, ready, err = PrepareDailyReportRepair(ctx, start, revisions[start])
+	require.NoError(t, err)
+	assert.False(t, ready, "equivalent work is discarded by the worker")
 
 	require.NoError(t, RequestHistoricalImageReportRepair(ctx, current.Date, DailyReportBilling, current.Billing.Generation))
 	scopes, err = DailyReportScopes(ctx, start, today, today+4*3600, false)
@@ -73,8 +83,11 @@ func TestHistoricalImageReportReviewQueuesOnlyApprovedChangedProjection(t *testi
 	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}}, scopes)
 	revisions, err = DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	require.NoError(t, BuildBillingReportDay(StageDailyReport(ctx), start, taskID, runner, nil, freeze))
-	require.NoError(t, PublishScheduledDailyReport(ctx, scopes, taskID, runner, start, revisions))
+	work, ready, err = PrepareDailyReportRepair(StageDailyReport(ctx), start, revisions[start])
+	require.NoError(t, err)
+	require.True(t, ready)
+	require.NoError(t, BuildBillingReportDay(work, start, taskID, runner, nil, freeze))
+	require.NoError(t, PublishScheduledDailyReport(work, scopes, taskID, runner, start, revisions))
 	both, err := InspectHistoricalImageReports(ctx, day)
 	require.NoError(t, err)
 	assert.Equal(t, current.Usage.Generation, both.Usage.Generation)
@@ -105,4 +118,49 @@ func TestDailyReportRebuildsUnpublishedSameVersionCandidateWithOldImageRules(t *
 	ready, err = GetDailyReportStage(ctx, scope, 0)
 	require.NoError(t, err)
 	assert.True(t, ready)
+}
+
+func TestHistoricalImageUsageRepairRejectsChangedConfirmedOutputAfterReview(t *testing.T) {
+	db, start, _ := setupBillingReportTest(t)
+	ctx := t.Context()
+	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
+	const taskID, runner = "billing-test", "runner"
+	const evidence = `{"request_path":"/v1/images/edits","usage_semantic":"openai","image":true,"image_ratio":1,"image_output":300,"admin_info":{"usage_billing_path":"upstream"}}`
+	const observed = `{"request_path":"/v1/images/edits","usage_semantic":"openai","image_token_usage":{"image_output":5}}`
+	legacy := Log{UserId: 7, ModelName: "image", Type: LogTypeConsume, CreatedAt: start + 1,
+		RequestId: "legacy-image", PromptTokens: 800, CompletionTokens: 10, Other: strings.Replace(evidence, `"image_ratio":1,`, "", 1)}
+	explicit := Log{UserId: 7, ModelName: "image", Type: LogTypeConsume, CreatedAt: start + 2,
+		RequestId: "recorded-image", PromptTokens: 800, CompletionTokens: 10, Other: observed}
+	require.NoError(t, db.Create(&legacy).Error)
+	require.NoError(t, db.Create(&explicit).Error)
+	require.NoError(t, BuildUsageReportDay(ctx, date, taskID, runner, nil))
+	var original usageReportDay
+	require.NoError(t, db.Where("start = ?", start).Take(&original).Error)
+
+	require.NoError(t, db.Model(&legacy).Update("other", evidence).Error)
+	require.NoError(t, RequestHistoricalImageReportRepair(ctx, date, DailyReportUsage, original.Generation))
+	scopes := []DailyReportScope{{Start: start, Kind: DailyReportUsage}}
+	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
+	require.NoError(t, err)
+	work, ready, err := PrepareDailyReportRepair(StageDailyReport(ctx), start, revisions[start])
+	require.NoError(t, err)
+	require.True(t, ready)
+
+	require.NoError(t, db.Model(&explicit).Update("other", strings.Replace(observed, ":5", ":6", 1)).Error)
+	err = BuildUsageReportDay(work, date, taskID, runner, nil)
+	require.ErrorIs(t, err, errDailyReportCoverageDecreased)
+	assert.ErrorContains(t, err, "confirmed_image_output_changed")
+	var current usageReportDay
+	require.NoError(t, db.Where("start = ?", start).Take(&current).Error)
+	assert.Equal(t, original.Generation, current.Generation)
+	var retry dailyReportRetry
+	require.NoError(t, db.Where("start = ? AND kind = ?", start, DailyReportUsage).Take(&retry).Error)
+	assert.Equal(t, revisions[start].RequestedAt, retry.RepairRequestedAt)
+	_, ready, err = PrepareDailyReportRepair(ctx, start, revisions[start])
+	require.NoError(t, err)
+	assert.False(t, ready)
+	var pending int64
+	require.NoError(t, db.Model(&dailyReportRetry{}).Where("start = ?", start).Count(&pending).Error)
+	assert.Zero(t, pending, "discarded approval cannot schedule a standalone rebuild")
+
 }

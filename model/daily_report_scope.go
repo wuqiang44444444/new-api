@@ -34,7 +34,9 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 			return nil, err
 		}
 		if current != automatic.ExpectedGeneration {
-			return nil, db.Where("start = ? AND requested_at = ?", start, automatic.RequestedAt).Delete(&billingReportRebuild{}).Error
+			return nil, discardDailyReportRepair(db, start, DailyReportRebuildRevision{
+				RequestedAt: automatic.RequestedAt, RepairKind: automatic.RepairKind, ExpectedGeneration: automatic.ExpectedGeneration,
+			})
 		}
 		set = map[DailyReportScope]bool{{Start: start, Kind: automatic.RepairKind}: true}
 	} else if !usageOnly {

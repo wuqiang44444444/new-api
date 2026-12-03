@@ -51,7 +51,7 @@ export function CustomerStatementsExportAction({
     empty: t('Published · No billing records'),
     unpublished: t('Not published'),
     in_progress: t('In Progress'),
-    rebuilding: t('Rebuilding'),
+    rebuilding: t('Awaiting the current version'),
     source_unavailable: t('Report source unavailable'),
   }
   const ready = daily

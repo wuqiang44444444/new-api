@@ -64,7 +64,7 @@ func setupBillingReportTest(t *testing.T) (*gorm.DB, int64, int64) {
 		})
 		DB, LOG_DB, db = testDB, testDB, testDB
 		common.SetDatabaseTypes(kind, kind)
-		require.NoError(t, db.AutoMigrate(&User{}, &Channel{}, &Log{}, &Task{}, &TaskBillingDelivery{}, &BatchJob{}))
+		require.NoError(t, db.AutoMigrate(&User{}, &Token{}, &Channel{}, &Log{}, &Task{}, &TaskBillingDelivery{}, &BatchJob{}))
 		require.NoError(t, migrateBillingReconciliationDB())
 	}
 	require.NoError(t, MigrateDailyReports(db))
@@ -441,7 +441,7 @@ func TestPublishedBillingReportQueuesLateOccurrenceDate(t *testing.T) {
 	require.NoError(t, BuildBillingReportDay(staged, start, "billing-test", "runner", nil, nil))
 	require.NoError(t, BuildUsageReportDay(staged, date, "billing-test", "runner", nil))
 	scopes := []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}
-	require.NoError(t, PublishScheduledDailyReport(staged, scopes, "billing-test", "runner", start, map[int64]int64{start: pending.RequestedAt}))
+	require.NoError(t, PublishScheduledDailyReport(staged, scopes, "billing-test", "runner", start, map[int64]DailyReportRebuildRevision{start: {RequestedAt: pending.RequestedAt}}))
 	bound, _, err := ResolveBillingReport(ctx, start, start+billingReportDaySeconds-1, "")
 	require.NoError(t, err)
 	statement, err := GetBillingCustomerStatement(bound, 7, start, start+billingReportDaySeconds-1, "api_key", 0, "", "")

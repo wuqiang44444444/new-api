@@ -35,7 +35,7 @@ func TestLegacyUsageCoverageRepairActivatesOldFailuresOnce(t *testing.T) {
 	var before dailyReportRetry
 	require.NoError(t, db.Where("start = ? AND kind = ?", rejectedAgainDay, DailyReportUsage).Take(&before).Error)
 
-	ready, err := ResumeLegacyUsageCoverageRetries(ctx, now, "billing-test", "runner")
+	ready, err := ResumeDailyReportCoverageRepairs(ctx, now, "billing-test", "runner")
 	require.NoError(t, err)
 	require.True(t, ready)
 	for _, day := range []int64{newerDay, olderDay} {
@@ -72,7 +72,7 @@ func TestLegacyUsageCoverageRepairActivatesOldFailuresOnce(t *testing.T) {
 	require.NoError(t, DeferDailyReportDate(ctx, olderDay, DailyReportUsage, errDailyReportCoverageDecreased))
 	var retry dailyReportRetry
 	require.NoError(t, db.Where("start = ? AND kind = ?", olderDay, DailyReportUsage).Take(&retry).Error)
-	ready, err = ResumeLegacyUsageCoverageRetries(ctx, now, "billing-test", "runner")
+	ready, err = ResumeDailyReportCoverageRepairs(ctx, now, "billing-test", "runner")
 	require.NoError(t, err)
 	assert.False(t, ready)
 	var after dailyReportRetry

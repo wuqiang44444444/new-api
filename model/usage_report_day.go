@@ -117,15 +117,14 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 		if priorHead.MeterVersion >= usageReportBeforeImageRefundGrouping && priorHead.MeterVersion < usageReportMeterVersion &&
 			priorHead.HistoricalSource == "" && priorHead.UpperLogID > 0 {
 			opts.upgradeFromLogID = priorHead.UpperLogID
-		} else if priorHead.MeterVersion == usageReportMeterVersion && priorHead.HistoricalSource == "" && priorHead.UpperLogID > 0 {
-			var request billingReportRebuild
-			if err := db.Where("start = ? AND repair_kind = ? AND expected_generation = ?",
-				period.StartTimestamp, DailyReportUsage, priorHead.Generation).Limit(1).Find(&request).Error; err != nil {
-				return err
+		}
+		if approval, ok := ctx.Value(dailyReportRepairApprovalKey{}).(dailyReportRepairApproval); ok &&
+			approval.start == period.StartTimestamp && approval.RepairKind == DailyReportUsage {
+			if priorHead.Generation != approval.ExpectedGeneration || priorHead.MeterVersion != usageReportMeterVersion ||
+				priorHead.HistoricalSource != "" || priorHead.UpperLogID <= 0 {
+				return errDailyReportSourceChanged
 			}
-			if request.RequestedAt > 0 {
-				opts.upgradeFromLogID = priorHead.UpperLogID
-			}
+			opts.upgradeFromLogID = priorHead.UpperLogID
 		}
 	}
 	incomplete, err := dailyReportKnownLogCleanup(ctx, db, period.StartTimestamp)

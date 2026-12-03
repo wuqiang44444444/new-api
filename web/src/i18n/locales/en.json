@@ -1131,6 +1131,8 @@
     "Avg. Response": "Avg. Response",
     "Awaiting final settlement": "Awaiting final settlement",
     "Awaiting final upstream usage": "Awaiting final upstream usage",
+    "Awaiting the current version": "Awaiting the current version",
+    "Awaiting the current version · {{days}}": "Awaiting the current version · {{days}}",
     "Awaiting usage": "Awaiting usage",
     "Awake engines": "Awake engines",
     "AWS": "AWS",

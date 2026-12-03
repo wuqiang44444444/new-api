@@ -59,9 +59,7 @@ func readDailyReportCoverage(ctx context.Context, query *gorm.DB) (dailyReportCo
 	if query.Dialector.Name() == "postgres" {
 		columns += ", CAST(COALESCE(SUM(" + dailyReportTupleRevision + "), 0) AS text) AS revision"
 	}
-	err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+	err := executeObservedDailyReportBatch(ctx, dailyReportCoverageTimeout, func(ctx context.Context) error {
 		return query.WithContext(ctx).Select(columns).Scan(&coverage).Error
 	})
 	return coverage, err
@@ -86,22 +84,38 @@ func dailyReportKnownLogCleanup(ctx context.Context, db *gorm.DB, start int64) (
 			return true, nil
 		}
 	}
-	var cleanups []SystemTask
-	err := db.WithContext(ctx).Select("payload").
-		Where("type = ? AND status IN ?", SystemTaskTypeLogCleanup, []SystemTaskStatus{SystemTaskStatusRunning, SystemTaskStatusSucceeded, SystemTaskStatusFailed}).
-		Order("id DESC").Limit(100).Find(&cleanups).Error
-	if err != nil {
-		return false, err
-	}
-	for _, task := range cleanups {
-		var scope struct {
-			Cutoff int64 `json:"target_timestamp"`
+	cutoff, err := dailyReportLogCleanupCutoff(ctx, db)
+	return cutoff > start, err
+}
+
+// A valid cleanup always starts at the oldest log. Seek through task metadata
+// in bounded pages so older tasks and pending cleanups can fence publication.
+func dailyReportLogCleanupCutoff(ctx context.Context, db *gorm.DB) (int64, error) {
+	const pageSize = 100
+	var cutoff int64
+	statuses := []SystemTaskStatus{SystemTaskStatusPending, SystemTaskStatusRunning, SystemTaskStatusSucceeded, SystemTaskStatusFailed}
+	for before := int64(0); ; {
+		var cleanups []SystemTask
+		query := db.WithContext(ctx).Select("id", "payload").Where("type = ? AND status IN ?", SystemTaskTypeLogCleanup, statuses)
+		if before > 0 {
+			query = query.Where("id < ?", before)
 		}
-		if common.UnmarshalJsonStr(task.Payload, &scope) == nil && scope.Cutoff > start {
-			return true, nil
+		if err := query.Order("id DESC").Limit(pageSize).Find(&cleanups).Error; err != nil {
+			return 0, err
 		}
+		for _, task := range cleanups {
+			var scope struct {
+				Cutoff int64 `json:"target_timestamp"`
+			}
+			if common.UnmarshalJsonStr(task.Payload, &scope) == nil {
+				cutoff = max(cutoff, scope.Cutoff)
+			}
+		}
+		if len(cleanups) < pageSize {
+			return cutoff, nil
+		}
+		before = cleanups[len(cleanups)-1].ID
 	}
-	return false, nil
 }
 
 var errDailyReportSourceChanged = errors.New("daily report source changed during build")
@@ -115,6 +129,7 @@ func dailyReportDependencies(ctx context.Context, start int64, kind string) (str
 	if db.Dialector.Name() != "postgres" {
 		return "", nil
 	}
+	ctx = withDailyReportBatchScope(withDailyReportPhase(ctx, "dependencies"), start, kind)
 	end := start + billingReportDaySeconds
 	month := naturalMonthStartAt(start)
 	discounts := db.Model(&ProviderChannelBillingDiscount{}).
