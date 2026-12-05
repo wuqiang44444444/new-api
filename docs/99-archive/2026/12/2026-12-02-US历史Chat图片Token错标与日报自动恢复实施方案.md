@@ -1,7 +1,13 @@
 ---
-status: implemented-pending-acceptance
+status: historical
 owner: Dev Team
 last-reviewed: 2026-12-02
+archived-at: 2026-12-05
+source-path: docs/80-dev/2026-12-02-US历史Chat图片Token错标与日报自动恢复实施方案.md
+superseded-by:
+  - docs/20-architecture/账单计费-报表日汇总架构.md
+  - docs/20-architecture/账单计费-客户与上游对账架构.md
+  - docs/50-planning/路线图.md
 ---
 
 # US 历史 Chat 图片 Token 错标与日报自动恢复实施方案
@@ -39,8 +45,8 @@ last-reviewed: 2026-12-02
 `image`、`image_ratio` 和顶层 `image_output` 一起写出。旧用量聚合按键名累计图片输出。现行写入已
 改用 `admin_info.image_billing_input_tokens`。当前历史读取要求原生 Images 路由及表达式计量佐证，Chat
 样本未进入旧错标累计；仅有顶层旧键的 Chat 行还会在聚合取值前被跳过。
-[当前写入](../../service/text_quota.go#L556-L560) · [历史证据取值](../../model/image_usage_evidence.go#L210-L250)
-· [覆盖校验](../../model/usage_report_retained_coverage.go#L119-L163)
+[当前写入](../../../../service/text_quota.go#L556-L560) · [历史证据取值](../../../../model/image_usage_evidence.go#L210-L250)
+· [覆盖校验](../../../../model/usage_report_retained_coverage.go#L119-L163)
 
 以上核对不涉及线上读写。上线验收须查询 US 和 CN 各自运行的构建版本、已发布指针、当前候选和失败登记。
 若现网样本与隔离基线不同，按现网同一来源边界独立汇总预期，记录差异来源。
@@ -68,8 +74,8 @@ last-reviewed: 2026-12-02
 - 复用账单正常生成的 `FreezeStatementInputTokens` 和冻结明细迁移的 `refreshHistoricalBillingInput`。
   原日志缺失时保留已确认分项及原有历史状态。只有旧汇总且无法核实逐笔来源的日期，沿用既有来源状态和恢复探测。
 
-[用量入口](../../model/image_usage_evidence.go#L210-L250) · [账单冻结](../../model/customer_statement_input_tokens.go#L104-L136)
-· [冻结旧明细迁移](../../model/billing_report_historical_input.go)
+[用量入口](../../../../model/image_usage_evidence.go#L210-L250) · [账单冻结](../../../../model/customer_statement_input_tokens.go#L104-L136)
+· [冻结旧明细迁移](../../../../model/billing_report_historical_input.go)
 
 ### 2. 按旧版本的真实口径校验发布
 
@@ -81,7 +87,7 @@ last-reviewed: 2026-12-02
 的 v12 升级也校验真实输出，下限为旧已证实值。`imageEvidenceUsageMeterVersion` 仍为 **12**。仅从 v11
 旧汇总迁移得到的快照保留原证据来源，继续把不可区分的输出标为未知。客户账单逐笔比对已冻结分项，真实冲突
 拦截发布，原日志缺失时沿用可信的冻结分项。
-[同源校验入口](../../model/usage_report_day.go#L134-L151) · [按维度比较](../../model/usage_report_retained_coverage.go)
+[同源校验入口](../../../../model/usage_report_day.go#L134-L151) · [按维度比较](../../../../model/usage_report_retained_coverage.go)
 
 ### 3. 线上升级与自动恢复
 
@@ -99,13 +105,13 @@ last-reviewed: 2026-12-02
    刷新报表后按现有入口新建，绑定当前发布快照。
 2. 在旧指针和新候选之间沿用现有事务发布边界。两侧都过期时，按现有任务范围完成两侧校验后发布。伴随侧
    已达当前版本则按原机制单边推进。覆盖失败保留已发布指针，并以新规则版本登记失败原因和重试时间。
-3. 部署后用现有任务状态、发布指针和重试记录追踪进度。默认页面对过渡状态按照[发布 ADR](../20-architecture/decisions/0022-日报当前版本发布与历史证据迁移.md)
+3. 部署后用现有任务状态、发布指针和重试记录追踪进度。默认页面对过渡状态按照[发布 ADR](../../../20-architecture/decisions/0022-日报当前版本发布与历史证据迁移.md)
    和现行读取合同返回。日常恢复由程序完成，运维核对即可，无需点重建、清重试记录、改库或从 CSV 触发计算。
    回退时先停止待验证版本的日报工作器。旧二进制遇到已切换的新快照会把日期显示为重建中，发布端会拒绝用旧候选
    覆盖更高版本的指针。已完成的文件继续按自己的冻结制品交付。恢复展示由修正版工作器继续推进。
 
-[选日与退避](../../model/daily_report_schedule.go) · [账单发现与游标](../../model/billing_report_replay_schedule.go)
-· [阶段校验与发布](../../model/daily_report_stage.go) · [导出来源与复用身份](../../model/customer_export_reuse.go)
+[选日与退避](../../../../model/daily_report_schedule.go) · [账单发现与游标](../../../../model/billing_report_replay_schedule.go)
+· [阶段校验与发布](../../../../model/daily_report_stage.go) · [导出来源与复用身份](../../../../model/customer_export_reuse.go)
 
 ### 4. 验收标准
 
@@ -152,7 +158,7 @@ last-reviewed: 2026-12-02
 复用 Gemini 上游计量标记、按 Token 计费、图片标记、直接证据冲突处理和两套输入总量的边界检查。
 保留原生 Images 规则。新日志由相同的结算入口保存明确的图片计量，并在上游提示、工具输入模态可完整核对时
 保存明确报告的文本量。该改动只调整账单分项证据，结算热路径保留一处调用，金额与计价表达式沿用原合同。
-[Gemini 原生结算](../../relay/gemini_handler.go) · [Responses 结算](../../relay/responses_handler.go)
+[Gemini 原生结算](../../../../relay/gemini_handler.go) · [Responses 结算](../../../../relay/responses_handler.go)
 
 复用已接入的旧日志上界校验、跨日退款前余额复核和历史分项冲突退避。仅在低于 v12 的同源旧用量基线中，
 按旧维度扣减已确认的错标量。v12 及之后的已确认输出继续受保护。使用现有 64 位汇总，最新用量计量升为

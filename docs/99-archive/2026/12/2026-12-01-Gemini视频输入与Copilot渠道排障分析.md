@@ -1,7 +1,12 @@
 ---
-status: draft
+status: historical
 owner: Dev Team
 last-reviewed: 2026-12-01
+archived-at: 2026-12-05
+source-path: docs/80-dev/2026-12-01-Gemini视频输入与Copilot渠道排障分析.md
+superseded-by:
+  - docs/20-architecture/运维-API错误日志架构.md
+  - docs/50-planning/路线图.md
 ---
 
 # Gemini 视频输入与 Copilot 渠道排障分析
@@ -14,7 +19,7 @@ last-reviewed: 2026-12-01
 
 ### 生产证据与直连复测
 
-附件中的 `southbound_send` 和 `upstream_response` 记录的是 yuan-gateway 与 CLIProxyAPI 的交换。`543076` 是内联 MP4 的 400，`542924` 是 `fileData.fileUri` 的 400，`542347` 是六段内联 MP4 的 413。下表的线上复测直接走 CLIProxyAPI，使用自制素材或公开测试素材。生产配置、两个仓库的业务代码均未因复测修改。 [请求证据架构](../20-architecture/音视频请求证据架构.md)
+附件中的 `southbound_send` 和 `upstream_response` 记录的是 yuan-gateway 与 CLIProxyAPI 的交换。`543076` 是内联 MP4 的 400，`542924` 是 `fileData.fileUri` 的 400，`542347` 是六段内联 MP4 的 413。下表的线上复测直接走 CLIProxyAPI，使用自制素材或公开测试素材。生产配置、两个仓库的业务代码均未因复测修改。 [请求证据架构](../../../20-architecture/音视频请求证据架构.md)
 
 | 请求形态 | 环境与模型 | 实际结果 |
 | --- | --- | --- |
@@ -29,15 +34,15 @@ last-reviewed: 2026-12-01
 
 ### 问题清单
 
-1. **当前 Copilot 路径的视频输入不可用。** 三个带前缀模型的线上元数据只公布 `TEXT`、`IMAGE`。CPA 将 `inlineData` 变成带 Base64 的 `video_url`，将 `fileData.fileUri` 变成 URL 形式的同一种内容块，再按账号目录选择上游推理端点。视频输入继续进入推理路径，调用方最终只收到通用 400。历史同文案报错和大输入 token 数不足以判定媒体类型。 [CPA Gemini 转换器](../../../cpa/CLIProxyAPI/internal/translator/openai/gemini/openai_gemini_request.go#L409) [CPA 端点与能力投影](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/models.go#L204)
-2. **413 与转换后的媒体载荷有关。** 同尺寸对照能区分本次的 CPA 入口字节限制与转换后上游链路拒绝。CPA 入口按长度拒绝时使用 `http: request body too large`。复测的 413 回包匹配 Copilot 插件的上游状态封装。`9,998,222 B` 是已失败的 CPA 入站样本。精确阈值、出站字节数及限额组件仍需 CPA 的同次上游尝试记录。本次可用凭据访问 CPA 管理配置返回 401。 [CPA 入口限额](../../../cpa/CLIProxyAPI/internal/api/server_middleware.go#L316) [Copilot 上游响应](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L219)
-3. **已确认的代码问题是错误状态映射和响应协议。** CPA 有意向调用方隐藏上游内部错误文本，400 使用 `Invalid inference request`，413 使用泛化消息 `Unable to complete the request`。CPA 的 Gemini 映射缺少 413 分支，回落为 `INTERNAL`，丢失请求过大的分类。yuan-gateway 同步 Gemini 入口先按 OpenAI DTO 读错误对象，再返回 OpenAI 结构，丢掉 Gemini `error.status`。这两个问题影响诊断及客户端按协议处理错误。视频为何被拒绝仍需 CPA 到 GitHub Copilot 这一跳的端点和上游错误证据。 [CPA 对外错误脱敏](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/plugin/plugin.go#L117) [CPA Gemini 状态映射](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/errors.go#L50) [网关错误解析](../../relaykit/dto/error.go#L41) [网关响应出口](../../controller/relay.go#L120)
-4. **历史 413 停止重试尚未证实为代码故障。** 默认状态表排除 400，并将 413 纳入 `409–499`。实际决策还受运行时 `AutomaticRetryStatusCodes`、渠道状态码映射、剩余次数及会话或渠道约束影响。如果 413 当次的同步策略事件确实是 `status_not_retryable`，该原因指向参与判断的状态码未命中当时的重试范围。次数不足、固定渠道等有各自的原因。附件只给出汇总结论，缺少原始策略事件和历史生效配置。 [同步重试决策](../../service/relay_error.go#L20) [默认范围](../../setting/operation_setting/status_code_ranges.go#L19) [状态码映射](../../relay/gemini_handler.go#L145) [运行时选项](../../model/option.go#L770)
-5. **Debug 输出完整正文是代码缺陷，1,428 B 差值尚不能归因。** 证据 543076 中 `1,811,255 B` 是客户端请求头声明的 `Content-Length`，`1,812,683 B` 是附件时间线记录的大小，附件未说明其对应的数据库字段或采集阶段。网关为 `north_receive` 和 `southbound_send` 分别采集正文，出站也可能经历重新序列化或参数覆盖。须核对同一条证据的事件、正文字节数和实际转发模式后才能判断大小差值的来源。代码已确认在非透传分支遇到 `DEBUG=true` 会把完整出站 JSON 写入普通日志，可能包含提示词、视频 Base64 和签名 URL，违反原文仅允许进入受保护请求证据的边界。生产是否启用及是否实际输出未核实。 [入站采集](../../service/api_request_evidence.go#L36) [出站采集](../../service/api_request_evidence.go#L164) [Gemini 正文与日志](../../relay/gemini_handler.go#L92) [Debug 开关](../../common/init.go#L89) [请求证据边界](../00-context/硬约束.md#L177)
+1. **当前 Copilot 路径的视频输入不可用。** 三个带前缀模型的线上元数据只公布 `TEXT`、`IMAGE`。CPA 将 `inlineData` 变成带 Base64 的 `video_url`，将 `fileData.fileUri` 变成 URL 形式的同一种内容块，再按账号目录选择上游推理端点。视频输入继续进入推理路径，调用方最终只收到通用 400。历史同文案报错和大输入 token 数不足以判定媒体类型。 [CPA Gemini 转换器](../../../../../cpa/CLIProxyAPI/internal/translator/openai/gemini/openai_gemini_request.go#L409) [CPA 端点与能力投影](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/models.go#L204)
+2. **413 与转换后的媒体载荷有关。** 同尺寸对照能区分本次的 CPA 入口字节限制与转换后上游链路拒绝。CPA 入口按长度拒绝时使用 `http: request body too large`。复测的 413 回包匹配 Copilot 插件的上游状态封装。`9,998,222 B` 是已失败的 CPA 入站样本。精确阈值、出站字节数及限额组件仍需 CPA 的同次上游尝试记录。本次可用凭据访问 CPA 管理配置返回 401。 [CPA 入口限额](../../../../../cpa/CLIProxyAPI/internal/api/server_middleware.go#L316) [Copilot 上游响应](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L219)
+3. **已确认的代码问题是错误状态映射和响应协议。** CPA 有意向调用方隐藏上游内部错误文本，400 使用 `Invalid inference request`，413 使用泛化消息 `Unable to complete the request`。CPA 的 Gemini 映射缺少 413 分支，回落为 `INTERNAL`，丢失请求过大的分类。yuan-gateway 同步 Gemini 入口先按 OpenAI DTO 读错误对象，再返回 OpenAI 结构，丢掉 Gemini `error.status`。这两个问题影响诊断及客户端按协议处理错误。视频为何被拒绝仍需 CPA 到 GitHub Copilot 这一跳的端点和上游错误证据。 [CPA 对外错误脱敏](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/plugin/plugin.go#L117) [CPA Gemini 状态映射](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/errors.go#L50) [网关错误解析](../../../../relaykit/dto/error.go#L41) [网关响应出口](../../../../controller/relay.go#L120)
+4. **历史 413 停止重试尚未证实为代码故障。** 默认状态表排除 400，并将 413 纳入 `409–499`。实际决策还受运行时 `AutomaticRetryStatusCodes`、渠道状态码映射、剩余次数及会话或渠道约束影响。如果 413 当次的同步策略事件确实是 `status_not_retryable`，该原因指向参与判断的状态码未命中当时的重试范围。次数不足、固定渠道等有各自的原因。附件只给出汇总结论，缺少原始策略事件和历史生效配置。 [同步重试决策](../../../../service/relay_error.go#L20) [默认范围](../../../../setting/operation_setting/status_code_ranges.go#L19) [状态码映射](../../../../relay/gemini_handler.go#L145) [运行时选项](../../../../model/option.go#L770)
+5. **Debug 输出完整正文是代码缺陷，1,428 B 差值尚不能归因。** 证据 543076 中 `1,811,255 B` 是客户端请求头声明的 `Content-Length`，`1,812,683 B` 是附件时间线记录的大小，附件未说明其对应的数据库字段或采集阶段。网关为 `north_receive` 和 `southbound_send` 分别采集正文，出站也可能经历重新序列化或参数覆盖。须核对同一条证据的事件、正文字节数和实际转发模式后才能判断大小差值的来源。代码已确认在非透传分支遇到 `DEBUG=true` 会把完整出站 JSON 写入普通日志，可能包含提示词、视频 Base64 和签名 URL，违反原文仅允许进入受保护请求证据的边界。生产是否启用及是否实际输出未核实。 [入站采集](../../../../service/api_request_evidence.go#L36) [出站采集](../../../../service/api_request_evidence.go#L164) [Gemini 正文与日志](../../../../relay/gemini_handler.go#L92) [Debug 开关](../../../../common/init.go#L89) [请求证据边界](../../../00-context/硬约束.md#L177)
 
 ### `copilot/` 前缀归属
 
-渠道 267 的 `model_mapping` 在 yuan-gateway 将客户模型名映射到 `copilot/<模型名>`，Gemini adapter 以映射结果拼出站 URL，并使用渠道凭据。CLIProxyAPI 内置 Copilot 插件定义默认命名空间 `copilot/`，接到请求后恢复模型目录中的上游原生 ID。普通 Gemini 渠道的 `channel.update` 审计记录操作者和渠道 ID，变更字段列表未单列 `model_mapping`。确定具体保存者需要历史配置差异和审计记录。 [网关映射](../../relay/helper/model_mapped.go#L19) [Gemini URL](../../relay/channel/gemini/adaptor.go#L191) [CPA 命名空间](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/model_namespace.go#L11) [渠道审计](../../controller/channel.go#L1586)
+渠道 267 的 `model_mapping` 在 yuan-gateway 将客户模型名映射到 `copilot/<模型名>`，Gemini adapter 以映射结果拼出站 URL，并使用渠道凭据。CLIProxyAPI 内置 Copilot 插件定义默认命名空间 `copilot/`，接到请求后恢复模型目录中的上游原生 ID。普通 Gemini 渠道的 `channel.update` 审计记录操作者和渠道 ID，变更字段列表未单列 `model_mapping`。确定具体保存者需要历史配置差异和审计记录。 [网关映射](../../../../relay/helper/model_mapped.go#L19) [Gemini URL](../../../../relay/channel/gemini/adaptor.go#L191) [CPA 命名空间](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/model_namespace.go#L11) [渠道审计](../../../../controller/channel.go#L1586)
 
 ### GitHub Copilot 官方客户端的视频附件
 
@@ -82,9 +87,9 @@ macOS GitHub Copilot App 1.5.0，使用已登录账号、`This computer`、`Chat
 
 GitHub 的 Issue / PR 附件支持 MP4，`gh --attach` 返回供正文引用和播放的 URL。Copilot Spaces 接受多种内容作为空间上下文，官方列出的本地上传类型包括图片、文本、富文档和表格。Copilot SDK 则公开以路径或 Base64 向会话提交附件，文档描述的实验性 `fetch` 文件模式是将 HTTP 响应写到运行时主机路径。以上公开合同都没有给出上传 MP4 后把其 ID 作为 Copilot 模型输入的流程。 [GitHub CLI 附件](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli) [Copilot Spaces 文件来源](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/copilot-spaces/create-copilot-spaces) [SDK fetch 说明](https://github.com/github/copilot-sdk/blob/0057fcf340feaf44d5340f9ddbef7d66459dd178/nodejs/README.md#L276-L297) [Copilot REST API](https://docs.github.com/en/rest/copilot)
 
-CLIProxyAPI 当前内置 Copilot 插件只会选择 `/chat/completions`、`/responses` 或 `/v1/messages` 推理。通用 `HTTP` 分派显式返回 501。通用 OpenAI 协议转换器中的 `file_id` 负责保留已有的文件引用，插件没有创建、查询或绑定 GitHub Copilot 视频文件的实现。现有证据下没有可接入的原生视频文件 ID 接口。若供应商后续公开此合同，需要确认上传认证与文件归属、MP4 就绪状态、可引用的模型和请求格式，再在 Copilot provider 层接入并按画面内容验收。接入官方 SDK 作为 Agent 工具运行时可以另作产品设计，复测所见的附件行为不会由此变成原生视频推理。 [Copilot 推理端点](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/models.go#L204) [HTTP 分派](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L617) [通用 `file_id` 字段转换](../../../cpa/CLIProxyAPI/internal/translator/openai/openai/responses/openai_openai-responses_request.go#L511)
+CLIProxyAPI 当前内置 Copilot 插件只会选择 `/chat/completions`、`/responses` 或 `/v1/messages` 推理。通用 `HTTP` 分派显式返回 501。通用 OpenAI 协议转换器中的 `file_id` 负责保留已有的文件引用，插件没有创建、查询或绑定 GitHub Copilot 视频文件的实现。现有证据下没有可接入的原生视频文件 ID 接口。若供应商后续公开此合同，需要确认上传认证与文件归属、MP4 就绪状态、可引用的模型和请求格式，再在 Copilot provider 层接入并按画面内容验收。接入官方 SDK 作为 Agent 工具运行时可以另作产品设计，复测所见的附件行为不会由此变成原生视频推理。 [Copilot 推理端点](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/models.go#L204) [HTTP 分派](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L617) [通用 `file_id` 字段转换](../../../../../cpa/CLIProxyAPI/internal/translator/openai/openai/responses/openai_openai-responses_request.go#L511)
 
-如果要求应用只提交一次请求，且原始 MP4 的画面、音轨理解和最终回复全部由 GitHub Copilot 完成，当前 CLIProxyAPI 路径无法交付。桌面 App 本机 Chat 只把文件名相关文本送入 Gemini，VS Code 默认模式传递本地路径，Local 模式还提供文件头文本。这三条实测路径均无可复用的推理文件 ID。现有 CPA 路径把内联 MP4 和 HTTPS MP4 转成 `video_url`，两种输入都实测返回 400。下面的工具循环验证使用了预置视频证据，不能作为全 Copilot 视频能力的验收。 [CPA 外链媒体转换](../../../cpa/CLIProxyAPI/internal/translator/openai/gemini/openai_gemini_request.go#L478)
+如果要求应用只提交一次请求，且原始 MP4 的画面、音轨理解和最终回复全部由 GitHub Copilot 完成，当前 CLIProxyAPI 路径无法交付。桌面 App 本机 Chat 只把文件名相关文本送入 Gemini，VS Code 默认模式传递本地路径，Local 模式还提供文件头文本。这三条实测路径均无可复用的推理文件 ID。现有 CPA 路径把内联 MP4 和 HTTPS MP4 转成 `video_url`，两种输入都实测返回 400。下面的工具循环验证使用了预置视频证据，不能作为全 Copilot 视频能力的验收。 [CPA 外链媒体转换](../../../../../cpa/CLIProxyAPI/internal/translator/openai/gemini/openai_gemini_request.go#L478)
 
 ## 优化方案
 
@@ -92,15 +97,15 @@ CLIProxyAPI 当前内置 Copilot 插件只会选择 `/chat/completions`、`/resp
 
 1. **模型名由管理员配置。** 管理员通过渠道模型清单和 `model_mapping` 自定义发布名称与南向模型。裸名是可选配置方式。yuan-gateway 按既有行为转发和记录模型元数据，CPA 根据其自身的模型命名空间和别名配置解析请求。
 2. **修复第 3 条。** CPA 将 HTTP 413 映射为明确的 `Request payload is too large`，Gemini 错误体使用 `INVALID_ARGUMENT`。yuan-gateway 的 Gemini relay 保留上游标准错误状态，并按最终 HTTP 状态输出 `error.code`、脱敏的 `error.message` 和 `error.status`。本地错误或上游未提供 Gemini 状态时按最终 HTTP 状态生成。已打开的 Gemini 流使用同样的错误对象。上游原始错误详情继续由既有证据机制处理。
-3. **在 os-ai-proxy 保留完整正文日志。** 使用既有 `plugins.configs.observability.archive.enabled` 请求正文归档，为已鉴权请求保存客户端输入、CPA 写回内容及各次实际尝试的上游输入和已读取输出。归档默认关闭，归档卷用量达到 90% 且回收后仍处于该水位时暂停保存新正文。yuan-gateway 的普通 Debug 日志和受保护请求证据沿用各自边界。 [os-ai-proxy 请求日志](../../../cpa/CLIProxyAPI/docs/10-product/请求日志.md) [正文归档配置](../../../cpa/CLIProxyAPI/docs/20-architecture/请求日志架构.md#配置与启停)
+3. **在 os-ai-proxy 保留完整正文日志。** 使用既有 `plugins.configs.observability.archive.enabled` 请求正文归档，为已鉴权请求保存客户端输入、CPA 写回内容及各次实际尝试的上游输入和已读取输出。归档默认关闭，归档卷用量达到 90% 且回收后仍处于该水位时暂停保存新正文。yuan-gateway 的普通 Debug 日志和受保护请求证据沿用各自边界。 [os-ai-proxy 请求日志](../../../../../cpa/CLIProxyAPI/docs/10-product/请求日志.md) [正文归档配置](../../../../../cpa/CLIProxyAPI/docs/20-architecture/请求日志架构.md#配置与启停)
 4. **验收。** 用合成上游验证 413、已有 400、流式错误、管理员自定义模型映射和 os-ai-proxy 四段正文归档。第 4 条重试规则及 1,428 B 差值留待历史证据核对，本轮不修改。
 
 ### 本地实施结果
 
-- CPA 内置 Copilot 插件保留 HTTP 413，明确报告 `Request payload is too large`。Gemini 错误状态为 `INVALID_ARGUMENT`。变更位于现有的消息和 Gemini 状态映射。 [CPA 消息映射](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/plugin/plugin.go#L163) [CPA Gemini 状态映射](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/errors.go#L50)
-- yuan-gateway 复用现有上游错误读取和状态码映射，在同步 Gemini 中继的 HTTP 和已打开的 SSE 响应出口投影原生错误对象。只读取可信的标准状态值，沿用错误消息脱敏；非 Gemini 中继继续使用各自错误协议。接线在既有请求及响应出口，错误投影主体位于独立文件，上游合并冲突限于这些接线点。 [Gemini 错误投影](../../service/gemini_relay_error.go) [网关响应出口](../../controller/relay.go#L105)
-- 已撤回基于 `copilot/` 的响应、错误消息和客户日志模型名改写。合成上游验证管理员配置的客户别名仍映射到指定 CPA 模型。yuan-gateway 的 Gemini 生成和嵌入普通 Debug 日志不记录完整正文。 [网关映射与日志回归](../../relay/gemini_request_security_test.go)
-- os-ai-proxy 本地启用请求正文归档，合成上游返回 HTTP 413。从管理接口读取客户端输入、CPA 写回内容、上游请求和上游原始响应，四段归档正文均与对应的实收或实发字节一致。 [os-ai-proxy 归档回归](../../../cpa/CLIProxyAPI/test/copilot_gemini_archive_e2e_test.go)
+- CPA 内置 Copilot 插件保留 HTTP 413，明确报告 `Request payload is too large`。Gemini 错误状态为 `INVALID_ARGUMENT`。变更位于现有的消息和 Gemini 状态映射。 [CPA 消息映射](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/plugin/plugin.go#L163) [CPA Gemini 状态映射](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/errors.go#L50)
+- yuan-gateway 复用现有上游错误读取和状态码映射，在同步 Gemini 中继的 HTTP 和已打开的 SSE 响应出口投影原生错误对象。只读取可信的标准状态值，沿用错误消息脱敏；非 Gemini 中继继续使用各自错误协议。接线在既有请求及响应出口，错误投影主体位于独立文件，上游合并冲突限于这些接线点。 [Gemini 错误投影](../../../../service/gemini_relay_error.go) [网关响应出口](../../../../controller/relay.go#L105)
+- 已撤回基于 `copilot/` 的响应、错误消息和客户日志模型名改写。合成上游验证管理员配置的客户别名仍映射到指定 CPA 模型。yuan-gateway 的 Gemini 生成和嵌入普通 Debug 日志不记录完整正文。 [网关映射与日志回归](../../../../relay/gemini_request_security_test.go)
+- os-ai-proxy 本地启用请求正文归档，合成上游返回 HTTP 413。从管理接口读取客户端输入、CPA 写回内容、上游请求和上游原始响应，四段归档正文均与对应的实收或实发字节一致。 [os-ai-proxy 归档回归](../../../../../cpa/CLIProxyAPI/test/copilot_gemini_archive_e2e_test.go)
 
 本轮验证覆盖本地代码和合成上游。生产环境的实际归档开关状态待核对。
 
@@ -116,9 +121,9 @@ CLIProxyAPI 当前内置 Copilot 插件只会选择 `/chat/completions`、`/resp
 
 | 候选 | 能力与输入 | 在现有网关的接入判断 |
 | --- | --- | --- |
-| Google 官方 Gemini / Vertex | Vertex 的标准 Gemini 3 及以后模型文档支持单请求最多 10 段、视频内音轨和时间定位。`gemini-3.7-flash` 的模型卡也列出结构化输出。可用合规的 `gs://` 引用或可访问的 HTTPS URL，具体模型、区域及短签名地址需实测。 [Vertex 视频理解](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/video-understanding) [Gemini 3.7 Flash](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-7-flash) | 最接近现有 `generateContent` 请求。已存在 Gemini 和 Vertex 适配器，媒体输入可继续使用 `fileData` 和 `videoMetadata`。先以六段素材和既有剪辑提示词验证目标模型。 [Vertex 适配器](../../relay/channel/vertex/adaptor.go#L57) [Gemini 媒体 DTO](../../relaykit/dto/gemini.go#L333) |
-| 阿里云百炼 `qwen3.8-omni-flash` | 文档明确支持北京区，单次最多 64 个视频输入，直接传可访问的 MP4 链接并理解画面与内嵌声音。Chat Completions 使用 `video_url`，Responses 使用 `input_video`。Chat 文档提供 JSON Mode，模型不支持服务端 JSON Schema 模式，剪辑字段需要应用校验。 [Qwen-Omni 调用与限制](https://help.aliyun.com/zh/model-studio/qwen-omni) | 如果使用阿里侧 OSS 或需要国内服务，优先验证现有素材 HTTPS 短签名链接。应用可切到网关 `/v1/responses` 或 `/v1/chat/completions`。当前 Ali adapter 有两类上游入口，Gemini 入站转换尚未实现。 [Ali 协议和 URL](../../relay/channel/ali/adaptor.go#L49) [Ali Responses 转换](../../relay/channel/ali/adaptor.go#L188) |
-| 火山方舟 `doubao-seed-2-1-lite-260915` | 视频理解 API 支持 HTTP(S) 视频和 Files API。上传后使用处于 `active` 状态的 `file_id`。带音轨的 Files 预处理需指定支持音频的模型，官方音频指南有该模型的完整示例。六段同请求的音画输出和直接链接路径的音轨效果需实测。 [方舟视频理解](https://console.volcengine.com/ark/region:cn-beijing/docs/video-understanding) [视频内嵌音频](https://docs.volcengine.com/docs/ark/audio-understanding?lang=zh) [Responses 文件引用](https://docs.volcengine.com/docs/ark/create-model-responses-api?lang=zh) | 已有 VolcEngine `/v1/responses` 转发路径，Responses DTO 以原始 JSON 保存 `input`。首轮可在应用从方舟取得 `file_id` 后走网关发推理。网关现有 `/files` 路由未提供上传端点。 [VolcEngine Responses URL](../../relay/channel/volcengine/adaptor.go#L274) [Responses DTO](../../relaykit/dto/openai_request.go#L1060) [文件路由](../../router/relay-router.go#L169) |
+| Google 官方 Gemini / Vertex | Vertex 的标准 Gemini 3 及以后模型文档支持单请求最多 10 段、视频内音轨和时间定位。`gemini-3.7-flash` 的模型卡也列出结构化输出。可用合规的 `gs://` 引用或可访问的 HTTPS URL，具体模型、区域及短签名地址需实测。 [Vertex 视频理解](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/video-understanding) [Gemini 3.7 Flash](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-7-flash) | 最接近现有 `generateContent` 请求。已存在 Gemini 和 Vertex 适配器，媒体输入可继续使用 `fileData` 和 `videoMetadata`。先以六段素材和既有剪辑提示词验证目标模型。 [Vertex 适配器](../../../../relay/channel/vertex/adaptor.go#L57) [Gemini 媒体 DTO](../../../../relaykit/dto/gemini.go#L333) |
+| 阿里云百炼 `qwen3.8-omni-flash` | 文档明确支持北京区，单次最多 64 个视频输入，直接传可访问的 MP4 链接并理解画面与内嵌声音。Chat Completions 使用 `video_url`，Responses 使用 `input_video`。Chat 文档提供 JSON Mode，模型不支持服务端 JSON Schema 模式，剪辑字段需要应用校验。 [Qwen-Omni 调用与限制](https://help.aliyun.com/zh/model-studio/qwen-omni) | 如果使用阿里侧 OSS 或需要国内服务，优先验证现有素材 HTTPS 短签名链接。应用可切到网关 `/v1/responses` 或 `/v1/chat/completions`。当前 Ali adapter 有两类上游入口，Gemini 入站转换尚未实现。 [Ali 协议和 URL](../../../../relay/channel/ali/adaptor.go#L49) [Ali Responses 转换](../../../../relay/channel/ali/adaptor.go#L188) |
+| 火山方舟 `doubao-seed-2-1-lite-260915` | 视频理解 API 支持 HTTP(S) 视频和 Files API。上传后使用处于 `active` 状态的 `file_id`。带音轨的 Files 预处理需指定支持音频的模型，官方音频指南有该模型的完整示例。六段同请求的音画输出和直接链接路径的音轨效果需实测。 [方舟视频理解](https://console.volcengine.com/ark/region:cn-beijing/docs/video-understanding) [视频内嵌音频](https://docs.volcengine.com/docs/ark/audio-understanding?lang=zh) [Responses 文件引用](https://docs.volcengine.com/docs/ark/create-model-responses-api?lang=zh) | 已有 VolcEngine `/v1/responses` 转发路径，Responses DTO 以原始 JSON 保存 `input`。首轮可在应用从方舟取得 `file_id` 后走网关发推理。网关现有 `/files` 路由未提供上传端点。 [VolcEngine Responses URL](../../../../relay/channel/volcengine/adaptor.go#L274) [Responses DTO](../../../../relaykit/dto/openai_request.go#L1060) [文件路由](../../../../router/relay-router.go#L169) |
 
 TwelveLabs 适合单视频的带时间戳分段或批量逐条分析。其同步分析单次接收一个视频，批量 API 为每个视频生成独立任务。当前业务需要六段一起比较并取舍，优先验证能把多个源视频放进同次请求的服务。 [TwelveLabs 分析接口](https://docs.twelvelabs.io/api-reference/analyze-videos) [批量任务语义](https://beta.docs.twelvelabs.io/api-reference/analyze-videos/batch-analysis/create-batch)
 
@@ -128,13 +133,13 @@ TwelveLabs 适合单视频的带时间戳分段或批量逐条分析。其同步
 
 **复用 GitHub Copilot 的工具执行循环。** GitHub 官方说明桌面 App 基于 Copilot CLI 和 SDK。客户端发一条会话消息，CLI 运行内部循环。Copilot 模型决定要调用哪些工具以及何时结束，运行时执行工具并把结果交回模型，最终给出答案。视频附件的 UI 和会话文件能力已有证据，原始 MP4 进入 GitHub Copilot 模型做原生推理仍无可用证据。 [GitHub Copilot Agents 说明](https://docs.github.com/en/copilot/responsible-use/agents) [官方 Agent 循环](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/agent-loop)
 
-**CLIProxyAPI 的现状。** 已有 Copilot 插件能够传递工具声明、调用及结果。工具结果续轮根据协议结构标记 `X-Initiator: agent`。现有 `Execute` 完成一次推理并返回结果，运行工具和继续会话需要外部宿主。不能仅在请求加 `tools` 字段就期待现有同步 `generateContent` 自行执行工具。 [现有 Copilot 执行器](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L44) [工具结果续轮](../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L667)
+**CLIProxyAPI 的现状。** 已有 Copilot 插件能够传递工具声明、调用及结果。工具结果续轮根据协议结构标记 `X-Initiator: agent`。现有 `Execute` 完成一次推理并返回结果，运行工具和继续会话需要外部宿主。不能仅在请求加 `tools` 字段就期待现有同步 `generateContent` 自行执行工具。 [现有 Copilot 执行器](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L44) [工具结果续轮](../../../../../cpa/CLIProxyAPI/internal/plugins/githubcopilot/provider/executor.go#L667)
 
 **本轮概念验证。** 本地临时 `generateContent` 入口接收两个合成 `fileData` 引用，使用官方 Copilot SDK `1.0.34` 启动一次会话，向模型提供唯一的 `analyze_video_clips` 工具。工具返回预置的片段、起止时间和两句中文口播。确定性模拟上游和真实 CPA `copilot/gemini-3.8-flash` 各通过一次。真实用例中，应用发送一次 HTTP 请求，SDK 只提交一次会话消息，现有 CPA Chat Completions 收到两次推理调用并均返回 200，工具执行一次。续轮收到两段工具结果，应用最终收到一个 Gemini 形状的响应，其中两段剪辑 JSON 的片段、时间及口播与工具结果一致。MP4 URL 未进入模型请求。
 
-随后直接测试真实 CPA 的同一个原生 Gemini `generateContent` 模型入口。首轮用 `functionDeclarations` 收到 `analyze_video_clips` 的 `functionCall`，次轮带回 `functionResponse` 得到使用两段口播证据的 `STOP` 回包，两轮均为 200。在线探针采用测试替身提供工具结果。真实视频供应商、生产一请求入口、客户端集成和正式计费尚未验收。现有 CPA 的 Gemini 控制和工具结果协议定向测试也通过。 [现有 Gemini handler](../../../cpa/CLIProxyAPI/sdk/api/handlers/gemini/gemini_handlers.go#L352)
+随后直接测试真实 CPA 的同一个原生 Gemini `generateContent` 模型入口。首轮用 `functionDeclarations` 收到 `analyze_video_clips` 的 `functionCall`，次轮带回 `functionResponse` 得到使用两段口播证据的 `STOP` 回包，两轮均为 200。在线探针采用测试替身提供工具结果。真实视频供应商、生产一请求入口、客户端集成和正式计费尚未验收。现有 CPA 的 Gemini 控制和工具结果协议定向测试也通过。 [现有 Gemini handler](../../../../../cpa/CLIProxyAPI/sdk/api/handlers/gemini/gemini_handlers.go#L352)
 
-**最小接入边界。** 把流程放在 CPA 的显式启用路径或它背后的服务，保持 yuan-gateway 对原生 Gemini 请求的转发行为。客户可继续向相同 API 地址发一个 `generateContent` 请求。试点应通过明确的渠道或模型配置启用。宿主把每段已授权的媒体绑定到本请求内的 `clip_id`，模型只接收编号、客户的剪辑要求和受控工具声明。工具内部批量调用确认支持音视频的供应商，返回带片段 ID、时间区间、画面与口播证据的结果。Copilot 根据这些证据决定裁剪、编排和最终输出。复用官方 SDK 可以沿用完整工具循环。现有 Gemini 路线已经实测工具往返，若上线范围仅含同步视频剪辑，也可使用受控的两轮执行，复用原有执行器和凭据选择。 [SDK BYOK](https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/byok) [CPA 决策边界](../../../cpa/CLIProxyAPI/docs/00-context/智能体边界规范.md)
+**最小接入边界。** 把流程放在 CPA 的显式启用路径或它背后的服务，保持 yuan-gateway 对原生 Gemini 请求的转发行为。客户可继续向相同 API 地址发一个 `generateContent` 请求。试点应通过明确的渠道或模型配置启用。宿主把每段已授权的媒体绑定到本请求内的 `clip_id`，模型只接收编号、客户的剪辑要求和受控工具声明。工具内部批量调用确认支持音视频的供应商，返回带片段 ID、时间区间、画面与口播证据的结果。Copilot 根据这些证据决定裁剪、编排和最终输出。复用官方 SDK 可以沿用完整工具循环。现有 Gemini 路线已经实测工具往返，若上线范围仅含同步视频剪辑，也可使用受控的两轮执行，复用原有执行器和凭据选择。 [SDK BYOK](https://docs.github.com/en/copilot/how-tos/copilot-sdk/auth/byok) [CPA 决策边界](../../../../../cpa/CLIProxyAPI/docs/00-context/智能体边界规范.md)
 
 候选实现属于 `hybrid`。Copilot 负责需要哪些证据、如何取舍和成稿，宿主保证素材归属、唯一工具执行入口、调用预算、失败返回及输出结构。首轮以一次工具批量处理六段作为常规开销，测量两次 Copilot 推理和一次视频供应商调用的总延迟，并核对调用次数、实际成本和中断行为。若模型跳过工具、缺少片段证据或工具失败，返回明确失败。先验收非流式 `generateContent`，再单独验证流式最终内容、错误与取消。
 
@@ -146,4 +151,4 @@ TwelveLabs 适合单视频的带时间戳分段或批量逐条分析。其同步
 
 OSS 可保存原片、为应用处理提供输入，也可为支持远程取件的上游减少生成请求正文。当前 CPA 的外链会被转换为同一种 `video_url` 内容块，公开外链已返回 400。单独替换托管域名无法补齐视频输入能力，也不适合通过网关静默抽帧或更换渠道来维持原生请求的表面成功。
 
-待核验事项包括 CPA 到 Copilot 的原始错误和正式限额、渠道 267 的实际重试策略及配置历史、替代渠道对真实剪辑样例的效果，以及当前生产是否开启完整正文 Debug 日志。签名地址须遵循已有请求证据和普通日志边界。 [项目硬约束](../00-context/硬约束.md)
+待核验事项包括 CPA 到 Copilot 的原始错误和正式限额、渠道 267 的实际重试策略及配置历史、替代渠道对真实剪辑样例的效果，以及当前生产是否开启完整正文 Debug 日志。签名地址须遵循已有请求证据和普通日志边界。 [项目硬约束](../../../00-context/硬约束.md)

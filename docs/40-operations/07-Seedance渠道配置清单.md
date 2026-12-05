@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-05
 ---
 
 # 07 Seedance 渠道配置清单
@@ -22,6 +22,7 @@ Affinity、随机选渠、失败重选和 fallback 均不参与。
 | `modelark_v3_volcengine` | 火山方舟国内官方 | 官方 `/api/v3/contents/generations/tasks` |
 | `modelark_v3_byteplus` | BytePlus 官方 | 官方 `/api/v3/contents/generations/tasks` |
 | `modelark_v3_cmcc` | 移动云 AICC | `/api/v3/contents/generations/tasks` 与单项查询 |
+| `jdcloud_modelark_v3` | 京东云 ry、hz | `/v1/task/contents/generations/tasks` 与单项查询 |
 | `nexhina_modelark_v3` | Nexhina Seedance Mini | `/seedance/api/v3/contents/generations/tasks` 与单项查询 |
 | `tokensave_media_task_v1` | TokenSave 2.0 | `/v1/media/generations`、`/v1/media/tasks/{task_id}` |
 | `moxing_modelark_media_v1` | 墨行 2.0、Fast、Mini、2.5 | `/v1/media/generations`、`/v1/media/tasks/{task_id}` |
@@ -34,6 +35,11 @@ Affinity、随机选渠、失败重选和 fallback 均不参与。
 视频和素材的管理可选项来自 `plugins/seedance-link/plugin.js` 的 `channelConfiguration`，
 历史任务按冻结版本履约。这些路径不出现在管理员 JSON 配置中。不要把第三方协议挂回 `DoubaoVideo`，也不要让客户端调用第三方
 私有路径。
+
+京东云按线路建立独立渠道，选择 `jdcloud_modelark_v3` 视频协议和 `none` 素材协议。
+管理员填写客户模型及其映射。已验证的 ry 目标为 `sdan-2.0-ry`、`sdan-2.5-ry`，
+hz 目标为 `sdan-2.0-hz`、`sdan-2.5-hz`。素材管理使用本站托管库，生成时托管引用签发为 HTTPS，
+京东已有的不透明素材引用交由所选渠道解析。正式计价、供应商账单与灰度验收见[路线图](../50-planning/路线图.md)。
 
 墨行统一为 `moxing_modelark_media_v1` 单协议，四个精确 Provider 模型
 （`doubao-seedance-2-0-260128-0818`、`...-fast-260128`、`...-mini-260615`、`doubao-seedance-2-5-260628`）

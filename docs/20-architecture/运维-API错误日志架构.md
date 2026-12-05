@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-04
+last-reviewed: 2026-12-05
 ---
 
 # API 错误日志架构
@@ -65,6 +65,11 @@ Link 托管视频 `/v1/videos/{task_id}/content` 的 GET/HEAD 正常交付等待
 - 错误详情可按任务／请求 ID 展开既有请求证据；有 HTTP 快照不妨碍查询，原文不复制到错误表。
   HTTP 诊断快照与受保护原文证据分别读取；原文的权限、审计与清理复用
   [请求证据架构](音视频请求证据架构.md)；无证据时明确提示，不根据事件类型推断是否保存正文。
+
+Gemini 同步中继的 HTTP 错误和已开始的 SSE 共用脱敏错误投影。`error.code` 取最终 HTTP 状态，
+`error.message` 经过脱敏。上游错误码、上游 HTTP 状态和最终 HTTP 状态一致且 `error.status`
+为可信标准值时沿用该值，其余按最终 HTTP 状态映射。生成和嵌入的普通 Debug 日志均不输出请求正文。
+[错误投影](../../service/gemini_relay_error.go) · [正文日志回归](../../relay/gemini_request_security_test.go)
 
 ## HTTP 诊断快照的处理边界
 

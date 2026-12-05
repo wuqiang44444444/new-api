@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-22
+last-reviewed: 2026-12-05
 ---
 
 # 09 Azure GPT-5.6 Chat 与 Responses 兼容运维手册
@@ -152,6 +152,18 @@ OpenAI/Azure Chat 参数兼容由 adapter 能力表（`GetOpenAIChatCapabilities
   客户权限、计费、容量与续接语义，再切入已验收的等价渠道。
 - 灰度按客户端检查第二轮 4xx、吞吐、首帧、帧间延迟与总时延。若原样回传产生新增拒绝或发生可归因的
   性能回退，停止扩大灰度，按现有部署流程回到已验证制品。客户端需能读取字段缺失及值为 `null` 的响应。
+
+### 多模型 Responses 的摘要、取消与结算核验
+
+按实际命中的渠道分别记录可见摘要、思考用量、缓存读写和协议终态。摘要可为空。
+在转换到 Claude 或 Gemini 的 Responses 请求中，由客户端回传完整历史。用同一请求核对最终 SSE 事件、
+消费日志的 `response_status` 与 `end_reason`、钱包和 Key 实扣。因输出预算正常截断时可以同时出现
+`response.incomplete` 和正常 EOF，按已取得用量结算。
+
+同步文本请求在网关等候上游响应头时收到客户端取消，应停止后续尝试并核对预扣释放。
+网关已取得有效上游响应后断开，即使客户端尚未收到正文，也按已有结算规则核对。
+断流且缺少最终用量时区分供应商实报和本地估算。以网关收头时序判断，客户端超时本身不足以判定退款。
+[传输边界](../../service/synchronous_text_transport.go) · [渠道验收待办](../50-planning/路线图.md)
 
 ## 5. 参考
 
