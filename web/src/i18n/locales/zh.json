@@ -8929,6 +8929,7 @@
     "This base URL points at a private or local network host. Make sure it is an upstream you control.": "该 Base URL 指向内网或本机地址，请确认这是你可控的上游服务。",
     "This base URL uses plain HTTP, so the channel key is sent unencrypted.": "该 Base URL 使用明文 HTTP，渠道密钥将以未加密方式发送。",
     "This bill exceeds the precise amount display range.": "此账单金额超出页面可精确展示的范围。",
+    "This billing report has changed. Refresh the report and try again.": "这份账单日报已更新，请刷新报表后重试。",
     "This callback URL updates from the slug field and is the value to register with your provider.": "此回调 URL 会根据 slug 字段实时更新，请将它注册到你的提供商。",
     "This change affects {{contracts}} active contracts and {{rules}} model rules in groups: {{groups}}.": "此更改将影响 {{contracts}} 个生效合同、{{rules}} 条模型规则，涉及渠道组：{{groups}}。",
     "This changelog is not available in your language. Showing English.": "此更新日志暂无当前语言版本，现显示英文。",

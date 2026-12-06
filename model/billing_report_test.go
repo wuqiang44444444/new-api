@@ -202,8 +202,9 @@ func TestPublishedBillingReportPinsSummaryDetailsAndExportAfterSourceChanges(t *
 	require.NoError(t, err)
 	assert.EqualValues(t, 55, latestStatement.Summary.NetQuota)
 	require.NoError(t, db.Where("created_at >= ?", start).Delete(&Log{}).Error)
-	old, _, err := ResolveBillingReport(ctx, start, end, report.Version)
-	require.NoError(t, err)
+	_, _, err = ResolveBillingReport(ctx, start, end, report.Version)
+	require.Error(t, err)
+	old := pinned
 	statement, err = GetBillingCustomerStatement(old, 7, start, end, "api_key", 0, "", "")
 	require.NoError(t, err)
 	assert.EqualValues(t, 60, statement.Summary.NetQuota)
@@ -436,7 +437,7 @@ func TestPublishedBillingReportQueuesLateOccurrenceDate(t *testing.T) {
 	var coalesced billingReportRebuild
 	require.NoError(t, db.Where("start = ?", start).Take(&coalesced).Error)
 	assert.Equal(t, pending, coalesced)
-	staged := StageDailyReport(ctx)
+	staged := WithDailyReportRebuildRevisions(StageDailyReport(ctx), map[int64]DailyReportRebuildRevision{start: {RequestedAt: pending.RequestedAt}})
 	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
 	require.NoError(t, BuildBillingReportDay(staged, start, "billing-test", "runner", nil, nil))
 	require.NoError(t, BuildUsageReportDay(staged, date, "billing-test", "runner", nil))

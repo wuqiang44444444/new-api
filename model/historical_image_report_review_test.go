@@ -50,7 +50,7 @@ func TestHistoricalImageReportReviewQueuesOnlyApprovedChangedProjection(t *testi
 	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportUsage}}, scopes)
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	work, ready, err := PrepareDailyReportRepair(StageDailyReport(ctx), start, revisions[start])
+	work, ready, err := PrepareDailyReportRepair(WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions), start, revisions[start])
 	require.NoError(t, err)
 	require.True(t, ready)
 	require.NoError(t, BuildUsageReportDay(work, review.Date, taskID, runner, nil))
@@ -83,7 +83,7 @@ func TestHistoricalImageReportReviewQueuesOnlyApprovedChangedProjection(t *testi
 	require.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}}, scopes)
 	revisions, err = DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	work, ready, err = PrepareDailyReportRepair(StageDailyReport(ctx), start, revisions[start])
+	work, ready, err = PrepareDailyReportRepair(WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions), start, revisions[start])
 	require.NoError(t, err)
 	require.True(t, ready)
 	require.NoError(t, BuildBillingReportDay(work, start, taskID, runner, nil, freeze))
@@ -142,7 +142,7 @@ func TestHistoricalImageUsageRepairRejectsChangedConfirmedOutputAfterReview(t *t
 	scopes := []DailyReportScope{{Start: start, Kind: DailyReportUsage}}
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	work, ready, err := PrepareDailyReportRepair(StageDailyReport(ctx), start, revisions[start])
+	work, ready, err := PrepareDailyReportRepair(WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions), start, revisions[start])
 	require.NoError(t, err)
 	require.True(t, ready)
 

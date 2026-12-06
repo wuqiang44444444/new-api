@@ -58,7 +58,9 @@ func TestDailyReportDeploymentRepairsMonthlyCoverageWithoutManualQueue(t *testin
 	require.Zero(t, queued)
 	require.NoError(t, model.MigrateDailyReports(db))
 
-	require.NoError(t, runScheduledDailyReportPass(ctx, &model.SystemTask{TaskID: taskID}, runner, context.Context.Err))
+	again, passErr := runScheduledDailyReportPass(ctx, &model.SystemTask{TaskID: taskID}, runner, context.Context.Err)
+	require.NoError(t, passErr)
+	require.False(t, again)
 	var afterBilling, afterUsage string
 	require.NoError(t, db.Table("billing_report_heads").Select("generation").Where("start = ?", start).Scan(&afterBilling).Error)
 	require.NoError(t, db.Table("usage_report_days").Select("generation").Where("start = ?", start).Scan(&afterUsage).Error)

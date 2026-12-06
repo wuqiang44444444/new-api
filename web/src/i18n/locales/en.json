@@ -8929,6 +8929,7 @@
     "This base URL points at a private or local network host. Make sure it is an upstream you control.": "This base URL points at a private or local network host. Make sure it is an upstream you control.",
     "This base URL uses plain HTTP, so the channel key is sent unencrypted.": "This base URL uses plain HTTP, so the channel key is sent unencrypted.",
     "This bill exceeds the precise amount display range.": "This bill exceeds the precise amount display range.",
+    "This billing report has changed. Refresh the report and try again.": "This billing report has changed. Refresh the report and try again.",
     "This callback URL updates from the slug field and is the value to register with your provider.": "This callback URL updates from the slug field and is the value to register with your provider.",
     "This change affects {{contracts}} active contracts and {{rules}} model rules in groups: {{groups}}.": "This change affects {{contracts}} active contracts and {{rules}} model rules in groups: {{groups}}.",
     "This changelog is not available in your language. Showing English.": "This changelog is not available in your language. Showing English.",

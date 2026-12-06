@@ -124,10 +124,14 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 		monthStart, monthEnd := customerExportMonth(filters.StartTimestamp)
 		if version != "" && (filters.StartTimestamp != monthStart || filters.EndTimestamp != monthEnd) {
 			_, report, err := model.ResolveBillingReport(revisionCtx, monthStart, monthEnd-1, version)
-			if err != nil {
+			switch {
+			case err == nil:
+				version = report.VersionForDays(filters.StartTimestamp, filters.EndTimestamp)
+			case !errors.Is(err, model.ErrBillingReportChanged):
 				return nil, err
 			}
-			version = report.VersionForDays(filters.StartTimestamp, filters.EndTimestamp)
+			// A caller may also bind the selected dates directly. The freeze
+			// below requires that exact current range before accepting the job.
 		}
 		if _, err := freezeBillingExportReport(revisionCtx, &filters, version); err != nil {
 			return nil, err
@@ -510,7 +514,7 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 		sourceVersion, err = model.CustomerStatementExportSourceVersion(ctx, job.TargetUserId, job.JobType, filters)
 	}
 	if err == nil && filters.BillingReportVersion != "" {
-		ctx, _, err = model.ResolveBillingReport(ctx, filters.StartTimestamp, filters.EndTimestamp-1, filters.BillingReportVersion)
+		ctx, _, err = model.ResolveAcceptedBillingExport(ctx, filters.StartTimestamp, filters.EndTimestamp-1, filters.BillingReportVersion, job.JobID)
 	}
 	var artifact *model.CustomerExportArtifact
 	workDir := filepath.Join(customerExportTemporaryRoot(), job.JobID)

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
@@ -70,12 +71,17 @@ func pruneDailyReportPayload(ctx context.Context, db *gorm.DB, generation string
 	if lowPriorityDailyReport(ctx) {
 		limit = 4
 	}
-	err := db.WithContext(ctx).Where("generation = ?", generation).Select("generation, kind, scope_id, part").Limit(limit).Find(&parts).Error
+	readCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	err := db.WithContext(readCtx).Where("generation = ?", generation).Select("generation, kind, scope_id, part").Limit(limit).Find(&parts).Error
 	if err != nil || len(parts) == 0 {
 		return false, err
 	}
 	if err := beforeDailyReportWrite(ctx, len(parts)); err != nil {
 		return false, err
 	}
-	return true, db.WithContext(ctx).Delete(&parts).Error
+	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	result := db.WithContext(writeCtx).Delete(&parts)
+	return result.RowsAffected > 0, result.Error
 }

@@ -14,13 +14,14 @@ type dailyReportBatchScopeKey struct{}
 type dailyReportBatchPartKey struct{}
 
 type dailyReportRunObservation struct {
-	taskID string
-	start  int64
+	taskID   string
+	runnerID string
+	start    int64
 }
 
 // WithDailyReportRunObservation attributes database work to its scheduled run.
-func WithDailyReportRunObservation(ctx context.Context, taskID string, start int64) context.Context {
-	return context.WithValue(ctx, dailyReportRunObservationKey{}, dailyReportRunObservation{taskID, start})
+func WithDailyReportRunObservation(ctx context.Context, taskID, runnerID string, start int64) context.Context {
+	return context.WithValue(ctx, dailyReportRunObservationKey{}, dailyReportRunObservation{taskID, runnerID, start})
 }
 
 func withDailyReportPhase(ctx context.Context, phase string) context.Context {
@@ -75,4 +76,12 @@ func executeObservedDailyReportBatch(ctx context.Context, limit time.Duration, r
 		observation.taskID, phase, time.Unix(observation.start, 0).In(zone).Format(time.DateOnly), time.Unix(scope.Start, 0).In(zone).Format(time.DateOnly),
 		scope.Kind, reason, slotWait.Milliseconds(), !sqlStarted.IsZero(), sqlElapsed.Milliseconds(), sqlBudget.Milliseconds(), limit.Milliseconds(), part))
 	return err
+}
+
+func logDailyReportPhase(ctx context.Context, start int64, phase string, began time.Time, rows int64) {
+	run, ok := ctx.Value(dailyReportRunObservationKey{}).(dailyReportRunObservation)
+	if !ok {
+		return
+	}
+	common.SysLog(fmt.Sprintf("daily report progress task_id=%s date=%s phase=%s rows=%d elapsed_ms=%d", run.taskID, time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly), phase, rows, time.Since(began).Milliseconds()))
 }

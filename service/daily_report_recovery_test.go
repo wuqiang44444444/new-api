@@ -131,3 +131,22 @@ func TestDailyReportCleanupChecksPressureBeforeWritePacing(t *testing.T) {
 		assert.Zero(t, time.Since(start))
 	})
 }
+
+func TestDailyReportCleanupAdmitsAfterIdleSampleAndYieldsOnNextReduction(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		healthyAt := time.Now().Add(reportObservationInterval)
+		busy := false
+		budget := dailyReportBudget{admission: func(context.Context) reportAdmissionDecision {
+			if busy || time.Now().Before(healthyAt) {
+				return reportAdmissionDecision{pressure: reportReduce, at: time.Now()}
+			}
+			return reportAdmissionDecision{pressure: reportHealthy, at: time.Now()}
+		}}
+		ctx := context.WithValue(t.Context(), dailyReportCleanupWorkKey{}, true)
+		require.NoError(t, budget.gate(ctx))
+		busy = true
+		start := time.Now()
+		require.ErrorIs(t, budget.gate(ctx), model.ErrDailyReportResourcePressure)
+		assert.Zero(t, time.Since(start))
+	})
+}

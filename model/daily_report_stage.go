@@ -22,7 +22,9 @@ type dailyReportStage struct {
 	Start                   int64  `gorm:"primaryKey;autoIncrement:false"`
 	Kind                    string `gorm:"primaryKey;size:12"`
 	Generation              string `gorm:"size:32;index"`
-	Previous                string `gorm:"size:32"`
+	RequestRevision         *int64
+	RequestGeneration       *string `gorm:"size:32"`
+	Previous                string  `gorm:"size:32"`
 	AsOf                    int64
 	UpperLogID              int64
 	SourceRows              int64
@@ -44,6 +46,9 @@ type dailyReportStage struct {
 	BillingBuildRows       int64
 	BillingBuildDigest     string `gorm:"size:64"`
 	BillingBuildSummaries  bool
+	ComparisonKey          string `gorm:"size:64"`
+	ComparisonAfter        int64
+	ComparisonRows         int64
 }
 
 func (stage dailyReportStage) copyingHistory() bool {
@@ -55,6 +60,23 @@ func (stage dailyReportStage) unfinished() bool {
 }
 
 type dailyReportStageKey struct{}
+type dailyReportRevisionsKey struct{}
+
+// WithDailyReportRebuildRevisions carries the scheduler's exact per-date selection
+// through both fresh builds and checkpoint takeover.
+func WithDailyReportRebuildRevisions(ctx context.Context, revisions map[int64]DailyReportRebuildRevision) context.Context {
+	return context.WithValue(ctx, dailyReportRevisionsKey{}, revisions)
+}
+
+func dailyReportRequestRevision(ctx context.Context, start int64) int64 {
+	revisions, _ := ctx.Value(dailyReportRevisionsKey{}).(map[int64]DailyReportRebuildRevision)
+	return revisions[start].RequestedAt
+}
+
+func (stage dailyReportStage) matchesRequest(revision int64) bool {
+	return stage.RequestGeneration != nil && *stage.RequestGeneration == stage.Generation &&
+		stage.RequestRevision != nil && *stage.RequestRevision == revision
+}
 
 // Stored only on unpublished candidates. The published meter and projection
 // versions remain independent of revisions to the worker's build rules.
@@ -97,6 +119,8 @@ func persistDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReport
 	if err := usageReportBeforeBatch(ctx); err != nil {
 		return err
 	}
+	revision := dailyReportRequestRevision(ctx, stage.Start)
+	stage.RequestRevision, stage.RequestGeneration = &revision, &stage.Generation
 	if stage.unfinished() {
 		// A worker without checkpoint support must reject an unfinished
 		// stage even if it can take over the lease after a rollback.
@@ -257,7 +281,7 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 	originalMatchedRows := make([]int64, len(stages))
 	for i := range stages {
 		stage := &stages[i]
-		if stage.unfinished() || !dailyReportStageVersionCurrent(*stage) {
+		if !stage.matchesRequest(revisions[stage.Start].RequestedAt) || stage.unfinished() || !dailyReportStageVersionCurrent(*stage) {
 			return errDailyReportSourceChanged
 		}
 		if stage.Start == primaryStart && stage.Kind == approval.RepairKind {
@@ -269,7 +293,7 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 		// Stage reuse only establishes that the candidate is worth retaining.
 		// Finish the immutable checks before sampling volatile source coverage.
 		if stage.Kind == DailyReportBilling && stage.Previous != "" {
-			originalMatchedRows[i], originalChecks[i] = verifyCustomerOriginalCoverage(ctx, stage.Previous, stage.Generation)
+			originalMatchedRows[i], originalChecks[i] = verifyCustomerOriginalCoverage(ctx, *stage, taskID, runnerID)
 			if err := originalChecks[i]; err != nil && !errors.Is(err, errDailyReportCoverageDecreased) {
 				return err
 			}
@@ -304,7 +328,13 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 			return err
 		}
 	}
+	coverageStarted := time.Now()
 	checks, err := readDailyReportStageLogChecks(withDailyReportPhase(ctx, "final_coverage"), stages)
+	if err == nil {
+		for i, stage := range stages {
+			logDailyReportPhase(ctx, stage.Start, "final_coverage_"+stage.Kind, coverageStarted, checks[i].current.Rows)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -331,7 +361,11 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 		return err
 	}
 	var failed dailyReportStage
+	var commitAttempted bool
+	consumedRevisions := make(map[int64]int64)
+
 	publicationCtx := withDailyReportBatchScope(withDailyReportPhase(ctx, "publication"), primaryStart, "joint")
+	publishStarted := time.Now()
 	err = executeObservedDailyReportBatch(publicationCtx, 5*time.Second, func(ctx context.Context) error {
 		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var lease SystemTaskLock
@@ -348,7 +382,7 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 				required[stage.Start]++
 			}
 			for i, stage := range stages {
-				removed := tx.Where("generation = ?", stage.Generation).Delete(&stage)
+				removed := tx.Where("generation = ? AND request_generation = ? AND request_revision = ?", stage.Generation, stage.Generation, revisions[stage.Start].RequestedAt).Delete(&stage)
 				if removed.Error != nil {
 					return removed.Error
 				}
@@ -360,6 +394,7 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 					err = publishDailyReportStage(tx, stage, monthRevisionUpgrades[i])
 				}
 				if canPreserve(stage, err) {
+					coverageLost[DailyReportScope{Start: stage.Start, Kind: stage.Kind}] = true
 					if err := deferDailyReportDate(tx, stage.Start, stage.Kind, err, &stage.SourceRows); err != nil {
 						return err
 					}
@@ -397,14 +432,31 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 				if consumed.Error != nil {
 					return consumed.Error
 				}
+				if consumed.RowsAffected == 1 {
+					consumedRevisions[stage.Start] = revision.RequestedAt
+				}
 				if revision.RepairKind != "" && consumed.RowsAffected != 1 {
 					// Roll back the head changes if the approval was superseded.
 					return errDailyReportSourceChanged
 				}
 			}
+			commitAttempted = true
 			return nil
 		})
 	})
+	if err == nil {
+		logDailyReportPhase(ctx, primaryStart, "publication", publishStarted, int64(len(stages)))
+	}
+	if err != nil && commitAttempted {
+		// COMMIT may have reached the database before its acknowledgement was lost.
+		// Read back the same immutable heads and conditional acknowledgements.
+		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		confirmed := confirmDailyReportPublication(db.WithContext(probe), stages, coverageLost, consumedRevisions)
+		if confirmed {
+			return nil
+		}
+	}
 	return recordDailyReportCoverageIssue(ctx, failed, err)
 }
 

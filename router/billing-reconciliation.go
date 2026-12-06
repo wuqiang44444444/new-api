@@ -39,7 +39,6 @@ func registerBillingReconciliationRoutes(apiRouter *gin.RouterGroup) {
 	{
 		adminRoute.GET("/reports/diagnostics", middleware.RootAuth(), controller.GetBillingReportDiagnostics)
 		adminRoute.POST("/reports/rebuild", middleware.RootAuth(), controller.PostBillingReportRebuild)
-		adminRoute.POST("/reports/rollback", middleware.RootAuth(), controller.PostBillingReportRollback)
 		adminRoute.GET("/customer-statements", controller.GetAdminCustomerBillingStatements)
 		adminRoute.GET("/customer-statement-export-days", controller.GetAdminCustomerStatementExportDays)
 		adminRoute.GET("/customer-detail-export-days", controller.GetAdminCustomerStatementDetailExportDays)

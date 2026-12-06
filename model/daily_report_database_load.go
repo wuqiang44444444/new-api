@@ -13,6 +13,7 @@ type DailyReportDatabaseLoad struct {
 	Pool         sql.DBStats
 	WALBytes     int64
 	Transactions int64
+	LockWaiters  int64
 	Probe        time.Duration
 }
 
@@ -26,6 +27,7 @@ const (
 type dailyReportProbeTransactionKey struct{}
 
 func beforeDailyReportCleanupWrite(ctx context.Context, tx *gorm.DB) error {
+	ctx = context.WithValue(ctx, dailyReportNoParkKey{}, true)
 	return usageReportBeforeBatch(context.WithValue(ctx, dailyReportProbeTransactionKey{}, tx))
 }
 
@@ -84,7 +86,7 @@ func DailyReportDatabaseSampler(ctx context.Context) (func(context.Context) ([]D
 				src.probeSQL, err = dailyReportLoadProbeSQL(read.WithContext(probeCtx))
 			}
 			if err == nil {
-				err = read.WithContext(probeCtx).Raw(src.probeSQL).Row().Scan(&samples[i].WALBytes, &samples[i].Transactions)
+				err = read.WithContext(probeCtx).Raw(src.probeSQL).Row().Scan(&samples[i].WALBytes, &samples[i].Transactions, &samples[i].LockWaiters)
 			}
 			// A database driver may return its own error without wrapping the deadline.
 			if err != nil && probeCtx.Err() == context.DeadlineExceeded {
@@ -102,7 +104,7 @@ func DailyReportDatabaseSampler(ctx context.Context) (func(context.Context) ([]D
 
 func dailyReportLoadProbeSQL(db *gorm.DB) (string, error) {
 	if db.Dialector.Name() != "postgres" {
-		return "SELECT 0, 0", nil
+		return "SELECT 0, 0, 0", nil
 	}
 	var version int
 	if err := db.Raw("SELECT CAST(current_setting('server_version_num') AS integer)").Scan(&version).Error; err != nil {
@@ -113,6 +115,7 @@ func dailyReportLoadProbeSQL(db *gorm.DB) (string, error) {
 		wal = "pg_xlog_location_diff(pg_current_xlog_insert_location(), '0/0')"
 	}
 	return "SELECT CASE WHEN pg_is_in_recovery() THEN 0 ELSE CAST(" + wal + " AS bigint) END, " +
-		"CASE WHEN current_setting('track_counts') = 'on' THEN xact_commit + xact_rollback ELSE -1 END " +
+		"CASE WHEN current_setting('track_counts') = 'on' THEN xact_commit + xact_rollback ELSE -1 END, " +
+		"(SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock') " +
 		"FROM pg_stat_database WHERE datname = current_database()", nil
 }

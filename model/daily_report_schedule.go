@@ -93,7 +93,9 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 		err := query.Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = report.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now).
 			Where(source.predicate, source.args...).Limit(1).Take(&found).Error
 		if err == nil {
-			return found.Start, 0, true, false, nil
+			var queued billingReportRebuild
+			err := db.Where("start = ?", found.Start).Limit(1).Find(&queued).Error
+			return found.Start, queued.RequestedAt, true, false, err
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, 0, false, false, err

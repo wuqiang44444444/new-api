@@ -95,7 +95,6 @@ func init() {
 		"POST /api/billing/admin/ark-prefix-cache-hours":                               accessTokenScopeRule("billing:write"),
 		"DELETE /api/billing/admin/ark-cache-responses/:response_id":                   accessTokenScopeRule("billing:write"),
 		"POST /api/billing/admin/reports/rebuild":                                      accessTokenScopeRule("billing:write"),
-		"POST /api/billing/admin/reports/rollback":                                     accessTokenScopeRule("billing:write"),
 		"POST /api/billing/admin/upstream-discounts/initialize":                        accessTokenScopeRule("billing:write"),
 		"POST /api/billing/admin/upstream-exports":                                     accessTokenScopeRule("billing:write"),
 		"POST /api/billing/exports":                                                    accessTokenScopeRule("usage:read"),

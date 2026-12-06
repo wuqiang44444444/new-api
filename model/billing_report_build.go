@@ -67,12 +67,16 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
+	attemptStarted := time.Now()
+	detailStarted := attemptStarted
+	var prefixRows int64
 	var checkpoint *billingReportCheckpoint
 	if lowPriorityDailyReport(ctx) {
 		checkpoint, err = beginBillingReportCheckpoint(ctx, db, &generation, prior.Generation, dependencies, taskID, runnerID, buildTime)
 		if err != nil {
 			return err
 		}
+		prefixRows = checkpoint.stage.BillingBuildRows
 		now, upper = generation.AsOf, generation.UpperLogID
 		buildTime = time.Unix(0, checkpoint.stage.CopyingStartedAt)
 		ctx = context.WithValue(ctx, dailyReportCandidateLeaseKey{}, checkpoint)
@@ -171,6 +175,10 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 				}
 			}
 			reused, err := checkpoint.observe(ctx, db, line, rootTask)
+			if err == nil && reused && checkpoint.processed == prefixRows {
+				logDailyReportPhase(ctx, start, "prefix_recheck", attemptStarted, prefixRows)
+				detailStarted = time.Now()
+			}
 			if err != nil || reused {
 				return err
 			}
@@ -271,6 +279,7 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	if err := flushWrites(); err != nil {
 		return err
 	}
+	logDailyReportPhase(ctx, start, "detail_build", detailStarted, generation.Rows-prefixRows)
 	coverage := dailyReportLogScanCoverage(ctx, generation.Rows, sourceRevision)
 	if checkpoint != nil {
 		if err := checkpoint.prepareSummaries(ctx, db, coverage); err != nil {

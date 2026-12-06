@@ -211,7 +211,7 @@ func TestCustomerStatementInputTokensMatchPageAndExportAcrossParts(t *testing.T)
 	staleRequest := request
 	staleRequest.ReportVersion = oldReport.Version
 	_, err = SubmitCustomerExportJob(42, 42, staleRequest)
-	require.ErrorIs(t, err, ErrCustomerExportInvalidRequest)
+	require.ErrorIs(t, err, model.ErrBillingReportChanged)
 	job, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
 	filters, err := job.DecodeFilters()

@@ -43,11 +43,10 @@ func TestDailyReportTargetedRepairDoesNotSuppressReceiptRebuild(t *testing.T) {
 	assert.ElementsMatch(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}, scopes)
 }
 
-func TestDailyReportTargetedRepairCannotPublishAfterRollback(t *testing.T) {
+func TestDailyReportTargetedRepairCannotPublishAfterHeadReplacement(t *testing.T) {
 	db, start, _ := setupBillingReportTest(t)
 	ctx := t.Context()
 	today := start + 120*billingReportDaySeconds
-	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
 	const taskID, runner = "billing-test", "runner"
 	require.NoError(t, db.Create(&Log{UserId: 7, CreatedAt: start + 1, Type: LogTypeConsume, Quota: 100}).Error)
 	require.NoError(t, BuildBillingReportDay(ctx, start, taskID, runner, nil, nil))
@@ -64,12 +63,14 @@ func TestDailyReportTargetedRepairCannotPublishAfterRollback(t *testing.T) {
 	require.NoError(t, err)
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	require.NoError(t, RestoreBillingReportGeneration(ctx, date, approved.Generation, earlier.Generation))
-	require.NoError(t, BuildBillingReportDay(StageDailyReport(ctx), start, taskID, runner, nil, nil))
+	require.NoError(t, BuildBillingReportDay(ctx, start, taskID, runner, nil, nil))
+	var replacement billingReportHead
+	require.NoError(t, db.Where("start = ?", start).Take(&replacement).Error)
+	require.NoError(t, BuildBillingReportDay(WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions), start, taskID, runner, nil, nil))
 	require.ErrorIs(t, PublishScheduledDailyReport(ctx, scopes, taskID, runner, start, revisions), errDailyReportSourceChanged)
 	var current billingReportHead
 	require.NoError(t, db.Where("start = ?", start).Take(&current).Error)
-	assert.Equal(t, earlier.Generation, current.Generation)
+	assert.Equal(t, replacement.Generation, current.Generation)
 }
 
 func TestDailyReportTargetedRepairKeepsNewFullRequest(t *testing.T) {
@@ -86,7 +87,7 @@ func TestDailyReportTargetedRepairKeepsNewFullRequest(t *testing.T) {
 	scopes := []DailyReportScope{{Start: start, Kind: DailyReportBilling}}
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	require.NoError(t, BuildBillingReportDay(StageDailyReport(ctx), start, taskID, runner, nil, nil))
+	require.NoError(t, BuildBillingReportDay(WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions), start, taskID, runner, nil, nil))
 	require.NoError(t, queueUpstreamUsageRebuilds(db, map[int64]struct{}{start: {}}))
 	require.ErrorIs(t, PublishScheduledDailyReport(ctx, scopes, taskID, runner, start, revisions), errDailyReportSourceChanged)
 	var current billingReportHead

@@ -7,13 +7,20 @@ import (
 )
 
 type reportForegroundWindow struct {
-	snapshot    common.ReportForegroundSnapshot
-	average     [3]float64
-	tail95      [3]time.Duration
-	tail99      [3]time.Duration
-	requestRate float64
-	pressure    reportPressureObservation
-	at          time.Time
+	snapshot     common.ReportForegroundSnapshot
+	average      [3]float64
+	tail95       [3]time.Duration
+	tail99       [3]time.Duration
+	requestRate  float64
+	arrivalRate  float64
+	cleanupBurst bool
+	pressure     reportPressureObservation
+	at           time.Time
+}
+
+// Completed plus in-flight requests includes arrivals that finish between observations.
+func reportCleanupSurge(previous float64, arrivals int64, elapsed time.Duration) bool {
+	return arrivals >= 10 && elapsed > 0 && float64(arrivals)/elapsed.Seconds() >= max(10, 2*previous)
 }
 
 func (w *reportForegroundWindow) observe(at time.Time, next common.ReportForegroundSnapshot, learn bool) reportPressure {
@@ -87,9 +94,12 @@ func (w *reportForegroundWindow) observe(at time.Time, next common.ReportForegro
 	}
 	if !w.at.IsZero() && at.Sub(w.at) <= maxGap {
 		count := next.Operations[common.ReportForegroundRequest].Completed - w.snapshot.Operations[common.ReportForegroundRequest].Completed
+		arrivals := max(0, count+next.Active-w.snapshot.Active)
+		w.cleanupBurst = reportCleanupSurge(w.arrivalRate, arrivals, at.Sub(w.at))
+		w.arrivalRate = float64(arrivals) / at.Sub(w.at).Seconds()
 		w.requestRate = float64(max(0, count)) / at.Sub(w.at).Seconds()
 	} else {
-		w.requestRate = 0
+		w.requestRate, w.arrivalRate, w.cleanupBurst = 0, 0, false
 	}
 	w.snapshot, w.at, w.pressure = next, at, pressure
 	return pressure.level

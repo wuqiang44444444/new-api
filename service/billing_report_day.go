@@ -52,7 +52,7 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 		return err
 	}
 	observeDailyReportBacklog(ctx, start)
-	ctx = model.WithDailyReportRunObservation(ctx, task.TaskID, start)
+	ctx = model.WithDailyReportRunObservation(ctx, task.TaskID, runnerID, start)
 	buildCtx, err := model.WithDailyReportLogBoundary(model.StageDailyReport(ctx))
 	var scopes []model.DailyReportScope
 	var revisions map[int64]model.DailyReportRebuildRevision
@@ -65,9 +65,12 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 		cancel()
 	}
 	if err == nil && (len(scopes) == 0 ||
-		((selectedRevision != 0 || revisions[start].RepairKind != "") && selectedRevision != revisions[start].RequestedAt)) {
+		selectedRevision != revisions[start].RequestedAt) {
 		// A changed request needs scope selection again.
 		return nil
+	}
+	if err == nil {
+		buildCtx = model.WithDailyReportRebuildRevisions(buildCtx, revisions)
 	}
 	if err == nil && revisions[start].RepairKind != "" {
 		var ready bool

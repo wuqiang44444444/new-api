@@ -50,7 +50,7 @@ func TestLateLogExpandsPendingBillingUpgradeToBothReports(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, revision, revisions[start].RequestedAt)
 
-	staged, err := WithDailyReportLogBoundary(StageDailyReport(ctx))
+	staged, err := WithDailyReportLogBoundary(WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions))
 	require.NoError(t, err)
 	require.NoError(t, BuildBillingReportDay(staged, start, taskID, runner, nil, nil))
 	require.NoError(t, BuildUsageReportDay(staged, date, taskID, runner, nil))

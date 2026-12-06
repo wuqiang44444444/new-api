@@ -30,7 +30,7 @@ func TestHistoricalStatementPreservesAllChargesAndUsesSurvivingInputEvidence(t *
 			row.CustomerInputTokenBreakdown = &CustomerInputTokenBreakdown{InputImageTokens: common.GetPointer(int64(70))}
 		}
 	}))
-	_, old, err := ResolveBillingReport(t.Context(), start, end, "")
+	pinned, old, err := ResolveBillingReport(t.Context(), start, end, "")
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&billingReportGeneration{}).Where("id = ?", old.Version).Update("detail_projection_version", 0).Error)
 	require.NoError(t, db.Delete(&[]Log{logs[0], logs[2]}).Error)
@@ -56,8 +56,8 @@ func TestHistoricalStatementPreservesAllChargesAndUsesSurvivingInputEvidence(t *
 		}
 		assert.Equal(t, want, row.StatementInputTokenBreakdown(), row.RequestId)
 	}
-	pinned, _, err := ResolveBillingReport(t.Context(), start, end, old.Version)
-	require.NoError(t, err)
+	_, _, err = ResolveBillingReport(t.Context(), start, end, old.Version)
+	require.Error(t, err)
 	rows, _, err = ReadBillingReportCustomerExportBatch(pinned, 7, CustomerExportFilters{StartTimestamp: start, EndTimestamp: end + 1}, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 3)

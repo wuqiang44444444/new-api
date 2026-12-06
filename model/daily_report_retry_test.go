@@ -105,7 +105,6 @@ func TestUnpublishedReportAutomaticallyRetriesAndClearsTheDiagnosticAfterPublica
 	statement, err := GetBillingCustomerStatement(reportCtx, 7, start, end-1, "api_key", 0, "", "")
 	require.NoError(t, err)
 	assert.EqualValues(t, 100, statement.Summary.NetQuota)
-	_, original, err := ResolveBillingReport(ctx, start, end-1, frozen.Version)
-	require.NoError(t, err)
-	assert.Equal(t, frozen.MissingDays, original.MissingDays)
+	_, _, err = ResolveBillingReport(ctx, start, end-1, frozen.Version)
+	require.ErrorIs(t, err, ErrBillingReportChanged)
 }

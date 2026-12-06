@@ -31,14 +31,12 @@ func DailyReportStagesReady(ctx context.Context, scopes []DailyReportScope, requ
 			return nil, err
 		}
 		expired := time.Since(time.Unix(stage.AsOf, 0)) > keep
-		superseded := (requestedAt > 0 && stage.AsOf <= requestedAt/int64(time.Second)) ||
-			stage.CopyingReleaseVersion != stage.buildRevision()
+		superseded := !stage.matchesRequest(requestedAt) || (!stage.unfinished() && stage.CopyingReleaseVersion != stage.buildRevision())
 		if stage.unfinished() {
-			expired = common.GetTimestamp()-stage.AsOf >= 8*billingReportDaySeconds
-			superseded = requestedAt > stage.CopyingStartedAt
+			expired = stage.Kind != DailyReportBilling && common.GetTimestamp()-stage.AsOf >= 8*billingReportDaySeconds
 		}
 		if !dailyReportStageVersionCurrent(stage) || stage.AsOf < stage.Start+billingReportDaySeconds+dailyReportCloseDelay || expired || superseded {
-			if err := db.Where("generation = ?", stage.Generation).Delete(&stage).Error; err != nil {
+			if err := discardDailyReportStage(ctx, db, stage); err != nil {
 				return nil, err
 			}
 			continue
@@ -65,7 +63,7 @@ func DailyReportStagesReady(ctx context.Context, scopes []DailyReportScope, requ
 			// The publisher owns the decision to preserve a related date.
 			ready[positions[i]] = true
 		case errors.Is(err, errDailyReportSourceChanged):
-			if err := db.Where("generation = ?", stage.Generation).Delete(&stage).Error; err != nil {
+			if err := discardDailyReportStage(ctx, db, stage); err != nil {
 				return nil, err
 			}
 		default:
@@ -73,4 +71,12 @@ func DailyReportStagesReady(ctx context.Context, scopes []DailyReportScope, requ
 		}
 	}
 	return ready, nil
+}
+
+func discardDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReportStage) error {
+	discard := func(tx *gorm.DB) error { return tx.Where("generation = ?", stage.Generation).Delete(&stage).Error }
+	if run, ok := ctx.Value(dailyReportRunObservationKey{}).(dailyReportRunObservation); ok {
+		return dailyReportStageTransaction(ctx, db, run.taskID, run.runnerID, discard)
+	}
+	return discard(db)
 }

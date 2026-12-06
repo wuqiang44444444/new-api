@@ -2,38 +2,51 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 // A source row count cannot detect replacement of a known customer original
 // with a missing value. Compare the pinned generations before their pointer
 // changes. Existing source and lease checks still govern publication.
-func verifyCustomerOriginalCoverage(ctx context.Context, previous, candidate string) (int64, error) {
-	return compareCustomerBillingGenerations(ctx, previous, candidate, true)
-}
-
-func verifyBillingReportFunding(ctx context.Context, previous, candidate string) error {
-	_, err := compareCustomerBillingGenerations(ctx, previous, candidate, false)
-	return err
-}
-
-func compareCustomerBillingGenerations(ctx context.Context, previous, candidate string, preserveOriginal bool) (int64, error) {
+func verifyCustomerOriginalCoverage(ctx context.Context, stage dailyReportStage, taskID, runnerID string) (int64, error) {
+	ctx = withDailyReportBatchScope(withDailyReportPhase(ctx, "funding_comparison"), stage.Start, stage.Kind)
 	db := usageReportMainDB(ctx)
-	var allowReplayCorrection bool
-	if preserveOriginal {
-		var prior, next billingReportGeneration
-		if err := db.WithContext(ctx).Select("original_replay_version", "detail_projection_version").Where("id = ?", previous).Take(&prior).Error; err != nil {
-			return 0, err
+	previous, candidate := stage.Previous, stage.Generation
+	var prior, next billingReportGeneration
+	if err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
+		read, cancel := context.WithTimeout(ctx, dailyReportBatchTimeout(ctx))
+		defer cancel()
+		projections := db.WithContext(read).Select("original_replay_version", "detail_projection_version").Session(&gorm.Session{})
+		if err := projections.Where("id=?", previous).Take(&prior).Error; err != nil {
+			return err
 		}
-		if err := db.WithContext(ctx).Select("original_replay_version", "detail_projection_version").Where("id = ?", candidate).Take(&next).Error; err != nil {
-			return 0, err
-		}
-		allowReplayCorrection = prior.OriginalReplayVersion < next.OriginalReplayVersion && prior.DetailProjectionVersion == next.DetailProjectionVersion
+		return projections.Where("id=?", candidate).Take(&next).Error
+	}); err != nil {
+		return 0, err
 	}
-	columns := []string{"source_id", "customer_charge", "log_type", "user_id", "token_id", "channel_id", "created_at", "customer_model", "fund_group"}
-	if preserveOriginal {
-		columns = append(columns, "request_id", "customer")
+	allowReplayCorrection := prior.OriginalReplayVersion < next.OriginalReplayVersion && prior.DetailProjectionVersion == next.DetailProjectionVersion
+	columns := []string{"source_id", "customer_charge", "log_type", "user_id", "token_id", "channel_id", "created_at", "customer_model", "fund_group", "request_id", "customer"}
+	// Both completed projections are immutable. A new candidate, comparison
+	// rule, selected request or source boundary invalidates all saved progress.
+	binding, err := common.Marshal([]any{1, previous, candidate, *stage.RequestRevision, stage.UpperLogID, stage.SourceRows, stage.SourceRevision, stage.Dependencies,
+		prior.OriginalReplayVersion, prior.DetailProjectionVersion, next.OriginalReplayVersion, next.DetailProjectionVersion})
+	if err != nil {
+		return 0, err
 	}
+	key := fmt.Sprintf("%x", sha256.Sum256(binding))
 	var cursor, matchedRows int64
+	if stage.ComparisonKey == key {
+		cursor, matchedRows = stage.ComparisonAfter, stage.ComparisonRows
+	}
+	started := time.Now()
+	resumedRows := matchedRows
+	defer func() { logDailyReportPhase(ctx, stage.Start, "funding_comparison", started, matchedRows-resumedRows) }()
+	savedRows := matchedRows
 	size := dailyReportReadBatchSize(ctx, 500)
 	var pacing reportLogCursor
 	for {
@@ -83,9 +96,6 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 			if current.CustomerCharge != old.CustomerCharge {
 				return 0, errDailyReportCoverageDecreased
 			}
-			if !preserveOriginal {
-				continue
-			}
 			if old.RequestID != "" && current.RequestID != old.RequestID {
 				return 0, errDailyReportCoverageDecreased
 			}
@@ -118,6 +128,28 @@ func compareCustomerBillingGenerations(ctx context.Context, previous, candidate 
 			}
 		}
 		matchedRows += int64(len(prior))
+		if lowPriorityDailyReport(ctx) && (savedRows == 0 || matchedRows-savedRows >= 2048 || len(prior) < size) {
+			if err := beforeDailyReportWrite(ctx, 1); err != nil {
+				return 0, err
+			}
+			err := executeObservedDailyReportBatch(ctx, dailyReportBatchTimeout(ctx), func(batch context.Context) error {
+				return dailyReportStageTransaction(batch, db, taskID, runnerID, func(tx *gorm.DB) error {
+					changed := tx.Model(&dailyReportStage{}).Where("generation = ? AND previous = ? AND request_generation = ? AND request_revision = ?", candidate, previous, candidate, *stage.RequestRevision).
+						Updates(map[string]any{"comparison_key": key, "comparison_after": cursor, "comparison_rows": matchedRows})
+					if changed.Error != nil {
+						return changed.Error
+					}
+					if changed.RowsAffected != 1 {
+						return errDailyReportSourceChanged
+					}
+					return nil
+				})
+			})
+			if err != nil {
+				return 0, err
+			}
+			savedRows = matchedRows
+		}
 		if len(prior) < size {
 			return matchedRows, nil
 		}

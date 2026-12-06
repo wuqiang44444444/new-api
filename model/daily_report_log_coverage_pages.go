@@ -54,16 +54,18 @@ func readPostgresDailyReportCoveragePages(ctx context.Context, window dailyRepor
 	end := window.start + billingReportDaySeconds
 	var coverage dailyReportDateLogCoverage
 	var billingRevision, usageRevision int64
-	err := usageReportLogDB(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var tx *gorm.DB
+	defer func() {
+		if tx != nil {
+			tx.Rollback()
+		}
+	}()
+	err := func() error {
 		lastAt, lastID := window.start-1, int64(0)
 		pageCtx := ctx
 		for pageNumber := 1; ; pageNumber++ {
-			// On entry to the first batch there is no snapshot yet. Once
-			// reading starts, yield immediately if admission or the slot is busy.
-			if pageNumber == 2 {
-				pageCtx = context.WithValue(ctx, dailyReportNoParkKey{}, true)
-			}
 			if pageNumber > 1 {
+				pageCtx = context.WithValue(ctx, dailyReportNoParkKey{}, true)
 				if err := usageReportBeforeBatch(pageCtx); err != nil {
 					return err
 				}
@@ -77,6 +79,12 @@ func readPostgresDailyReportCoveragePages(ctx context.Context, window dailyRepor
 			}
 			batch := context.WithValue(pageCtx, dailyReportBatchPartKey{}, pageNumber)
 			err := executeObservedDailyReportBatch(batch, dailyReportCoveragePageLimit, func(sqlCtx context.Context) error {
+				if tx == nil {
+					tx = usageReportLogDB(ctx).WithContext(ctx).Begin(&sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+					if tx.Error != nil {
+						return tx.Error
+					}
+				}
 				return tx.WithContext(sqlCtx).Raw(postgresDailyReportCoveragePageSQL,
 					window.upper, window.start, end, lastAt, lastID, maxID, logTypes, dailyReportCoveragePageRows,
 					window.upper, billingTypes, billingTypes, bounds.billingPrevious, billingTypes,
@@ -92,11 +100,13 @@ func readPostgresDailyReportCoveragePages(ctx context.Context, window dailyRepor
 			usageRevision += page.UsageRevision
 			coverage.UsagePreviousRows += page.UsagePreviousRows
 			if page.PageRows < dailyReportCoveragePageRows {
-				return nil
+				err := tx.Commit().Error
+				tx = nil
+				return err
 			}
 			lastAt, lastID = page.LastAt, page.LastID
 		}
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}()
 	if err != nil {
 		if ctx.Err() != nil {
 			return dailyReportDateLogCoverage{}, ctx.Err()

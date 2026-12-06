@@ -75,7 +75,7 @@ func TestDailyReportRetriesCoverageTimeoutAndPublishesBothRefundDates(t *testing
 			// Candidates built after the request's timestamp should be reusable.
 			require.NoError(t, db.Table("billing_report_rebuilds").Where("start = ?", refund.Unix()).
 				Update("requested_at", now.Add(-time.Minute).UnixNano()).Error)
-			stageCtx := model.StageDailyReport(ctx)
+			stageCtx := model.WithDailyReportRebuildRevisions(model.StageDailyReport(ctx), map[int64]model.DailyReportRebuildRevision{refund.Unix(): {RequestedAt: now.Add(-time.Minute).UnixNano()}})
 			require.NoError(t, model.BuildBillingReportDay(stageCtx, refund.Unix(), task.TaskID, runner, nil, nil))
 			for _, date := range []time.Time{completion, refund} {
 				require.NoError(t, model.BuildUsageReportDay(stageCtx, date.Format(time.DateOnly), task.TaskID, runner, nil))

@@ -609,7 +609,7 @@ func PruneUsageReportRows(ctx context.Context, now int64) (bool, error) {
 				return err
 			}
 			var active int64
-			if err := activeDailyReportExports(tx, marker.Generation).Count(&active).Error; err != nil {
+			if err := activeDailyReportExports(tx).Where("ref.generation = ?", marker.Generation).Count(&active).Error; err != nil {
 				return err
 			}
 			if active > 0 {

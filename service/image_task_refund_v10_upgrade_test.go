@@ -86,7 +86,7 @@ func TestImageFullRefundV10UpgradePreservesOtherUnknownCalls(t *testing.T) {
 				"coverage_issue": true, "failure_reason": "coverage", "retry_at": retryAt,
 			}).Error)
 
-			err = runScheduledDailyReportPass(ctx, &model.SystemTask{TaskID: taskID}, runner, context.Context.Err)
+			_, err = runScheduledDailyReportPass(ctx, &model.SystemTask{TaskID: taskID}, runner, context.Context.Err)
 			if tc.priorVersion == 10 {
 				var retained int64
 				require.NoError(t, db.Table("billing_report_lines").Where("generation = ?", retiredGeneration).Count(&retained).Error)

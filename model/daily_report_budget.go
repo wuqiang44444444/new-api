@@ -95,7 +95,7 @@ func WithDailyReportValidationGate(ctx context.Context, gate func(context.Contex
 }
 
 func beforeDailyReportWrite(ctx context.Context, rows int) error {
-	if pace, ok := ctx.Value(dailyReportWriteBudgetKey{}).(func(context.Context, int) error); ok {
+	if pace, ok := ctx.Value(dailyReportWriteBudgetKey{}).(func(context.Context, int) error); ok && pace != nil {
 		return pace(ctx, rows)
 	}
 	return usageReportBeforeBatch(ctx)

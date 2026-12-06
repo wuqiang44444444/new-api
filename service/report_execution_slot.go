@@ -98,6 +98,14 @@ func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run fun
 	if limit == 0 {
 		limit = reportBatchMaxTime
 	}
+	if b.unpacedBuild(ctx) {
+		if err := b.validationGate(ctx); err != nil {
+			return err
+		}
+		batch, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		return run(batch)
+	}
 	for {
 		err := executeSharedReportBatchWithin(ctx, b.validationGate, limit, func(ctx context.Context) error {
 			started := time.Now()
@@ -115,6 +123,9 @@ func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run fun
 			return err
 		}
 		if !allowPark || !resumable {
+			if billing, _ := ctx.Value(billingReportCleanupWorkKey{}).(bool); billing && !b.calibrating && !b.pressure {
+				b.cleanupDeferred = []string{"source=execution_slot trigger=batch_deferred"}
+			}
 			return model.ErrDailyReportResourcePressure
 		}
 		if err := waitDailyReportBudget(ctx, 100*time.Millisecond); err != nil {

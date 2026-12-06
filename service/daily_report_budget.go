@@ -3,23 +3,32 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
 type dailyReportResumableWorkKey struct{}
 type dailyReportCleanupWorkKey struct{}
+type billingReportCleanupWorkKey struct{}
 
 const (
-	reportInitialWriteRate = 25
-	reportMaxWriteRate     = 800
-	reportRecoveryWait     = 10 * time.Second
+	billingCleanupRowsPerSecond = 2000
+	reportInitialWriteRate      = 25
+	reportMaxWriteRate          = 800
+	reportRecoveryWait          = 10 * time.Second
 )
 
 type dailyReportBudget struct {
+	localUnpaced     bool
+	deletedLines     int64
+	cleanupBatches   int64
+	cleanupTimings   model.BillingReportCleanupBatch
 	admission        func(context.Context) reportAdmissionDecision
 	speed            adaptiveReportRate
 	nextWriteAt      time.Time
@@ -28,7 +37,44 @@ type dailyReportBudget struct {
 	calibrating      bool
 	recovering       bool
 	recoveryWaitUsed bool
+	cleanupChecked   bool
+	cleanupIdle      bool
+	cleanupDeferred  []string
 	pauseReasons     []string
+}
+
+var lastReportBudget struct {
+	sync.Mutex
+	db          *gorm.DB
+	nextWriteAt time.Time
+}
+
+func (b *dailyReportBudget) withWorkerContext(ctx context.Context) context.Context {
+	ctx = model.WithBillingReportCleanupBudget(ctx, model.BillingReportCleanupBatchSize, b.recordBillingCleanup)
+	ctx = model.WithDailyReportWorkerBudget(ctx, b.gate, b.pace)
+	ctx = model.WithDailyReportValidationGate(ctx, b.validationGate)
+	return model.WithDailyReportBatchExecutor(ctx, b.execute)
+}
+
+func (b *dailyReportBudget) recordBillingCleanup(batch model.BillingReportCleanupBatch) {
+	b.deletedLines += batch.Rows
+	b.cleanupBatches++
+	b.cleanupTimings.Selection += batch.Selection
+	b.cleanupTimings.QuotaWait += batch.QuotaWait
+	b.cleanupTimings.SlotWait += batch.SlotWait
+	b.cleanupTimings.Delete += batch.Delete
+}
+
+func (b *dailyReportBudget) finish() {
+	if b.deletedLines > 0 {
+		common.SysLog(fmt.Sprintf("billing report cleanup committed_detail_rows=%d batches=%d select_ms=%d quota_wait_ms=%d slot_wait_ms=%d delete_commit_ms=%d", b.deletedLines, b.cleanupBatches, b.cleanupTimings.Selection.Milliseconds(), b.cleanupTimings.QuotaWait.Milliseconds(), b.cleanupTimings.SlotWait.Milliseconds(), b.cleanupTimings.Delete.Milliseconds()))
+	} else if b.cleanupChecked {
+		logDailyReportPressure(fmt.Sprintf("billing report cleanup committed_detail_rows=0 batches=%d", b.cleanupBatches), b.cleanupDeferred)
+	}
+	lastReportBudget.Lock()
+	defer lastReportBudget.Unlock()
+	lastReportBudget.db = model.DB
+	lastReportBudget.nextWriteAt = b.nextWriteAt
 }
 
 func newDailyReportBudget(ctx context.Context) (*dailyReportBudget, error) {
@@ -36,14 +82,30 @@ func newDailyReportBudget(ctx context.Context) (*dailyReportBudget, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &dailyReportBudget{
-		admission: func(ctx context.Context) reportAdmissionDecision { return checkReportAdmission(ctx, sample) },
-	}, nil
+	budget := &dailyReportBudget{
+		localUnpaced: skipDailyReportResourceBudget(),
+		admission:    func(ctx context.Context) reportAdmissionDecision { return checkReportAdmission(ctx, sample) },
+	}
+	lastReportBudget.Lock()
+	defer lastReportBudget.Unlock()
+	if lastReportBudget.db == model.DB {
+		budget.nextWriteAt = lastReportBudget.nextWriteAt
+	}
+	return budget, nil
 }
 
 func (b *dailyReportBudget) gate(ctx context.Context) error {
 	if cleanup, _ := ctx.Value(dailyReportCleanupWorkKey{}).(bool); cleanup {
-		return b.validationGate(ctx)
+		first := !b.cleanupChecked
+		b.cleanupChecked = true
+		err := b.validationGate(ctx)
+		// The first sample after an idle scheduler interval is reduce-only:
+		// there is no recent pool delta. Give it one fresh observation without
+		// holding a transaction. Once work starts, always yield immediately.
+		if first && errors.Is(err, model.ErrDailyReportResourcePressure) && !b.pressure && !b.calibrating && !b.recovering {
+			return b.waitForRecovery(ctx)
+		}
+		return err
 	}
 	resumable, _ := ctx.Value(dailyReportResumableWorkKey{}).(bool)
 	for {
@@ -89,6 +151,9 @@ func (b *dailyReportBudget) validationGate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return b.pressureContextError(err)
 	}
+	if b.unpacedBuild(ctx) {
+		return ctx.Err()
+	}
 	decision := b.admission(ctx)
 	wasRecovering := b.recovering
 	b.calibrating = decision.calibrating
@@ -97,19 +162,44 @@ func (b *dailyReportBudget) validationGate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return b.pressureContextError(err)
 	}
+	billingCleanup, _ := ctx.Value(billingReportCleanupWorkKey{}).(bool)
 	if decision.calibrating {
-		b.speed.last = decision.at
+		if billingCleanup {
+			b.cleanupDeferred = []string{"source=admission trigger=calibration"}
+		} else {
+			b.speed.last = decision.at
+		}
 		return model.ErrDailyReportResourcePressure
 	}
-	b.speed.advance(decision, reportInitialWriteRate, reportMaxWriteRate)
+	cleanup, _ := ctx.Value(dailyReportCleanupWorkKey{}).(bool)
+	if billingCleanup {
+		live := common.CurrentReportForeground()
+		completions := live.Operations[common.ReportForegroundRequest].Completed - decision.localCompleted
+		arrivals := completions + live.Active - decision.localActive
+		activeRequestSpike := live.Active >= max(10, 2*decision.localActive)
+		if decision.cleanupBurst || activeRequestSpike ||
+			reportCleanupSurge(decision.localArrivalRate, arrivals, time.Since(decision.at)) {
+			decision.pressure = reportPause
+			b.pauseReasons = append(append([]string(nil), decision.reasons...), "source=foreground trigger=cleanup_request_surge")
+		}
+		b.cleanupIdle = decision.pressure == reportHealthy && decision.foregroundStillIdle(live)
+		if decision.pressure == reportPause {
+			b.cleanupDeferred = b.pauseReasons
+		}
+	} else {
+		b.speed.advance(decision, reportInitialWriteRate, reportMaxWriteRate)
+	}
 	paused := decision.pressure == reportPause
 	if paused && (!b.pressure || wasRecovering && !decision.recovering) {
-		logDailyReportPressure("daily report yielded to resource pressure", decision.reasons)
+		logDailyReportPressure("daily report yielded to resource pressure", b.pauseReasons)
 	} else if !paused && b.pressure {
 		common.SysLog("daily report resumed after resource pressure")
 	}
 	b.pressure = paused
-	if paused {
+	if paused || (cleanup && !billingCleanup && decision.pressure == reportReduce) {
+		if !billingCleanup {
+			b.speed.rate, b.speed.healthy = reportInitialWriteRate, 0
+		}
 		return model.ErrDailyReportResourcePressure
 	}
 	return nil
@@ -129,19 +219,39 @@ func (b *dailyReportBudget) pressureContextError(err error) error {
 	return err
 }
 
+func (b *dailyReportBudget) unpacedBuild(ctx context.Context) bool {
+	cleanup, _ := ctx.Value(billingReportCleanupWorkKey{}).(bool)
+	return b.localUnpaced && !cleanup
+}
+
 func (b *dailyReportBudget) pace(ctx context.Context, rows int) error {
-	if cleanup, _ := ctx.Value(dailyReportCleanupWorkKey{}).(bool); cleanup && time.Now().Before(b.nextWriteAt) {
-		if err := b.validationGate(ctx); err != nil {
-			return err
+	if b.unpacedBuild(ctx) {
+		return b.gate(ctx)
+	}
+	billing, _ := ctx.Value(billingReportCleanupWorkKey{}).(bool)
+	cleanup, _ := ctx.Value(dailyReportCleanupWorkKey{}).(bool)
+	if !cleanup {
+		if err := waitDailyReportBudget(ctx, time.Until(b.nextWriteAt)); err != nil {
+			return b.pressureContextError(err)
 		}
 	}
-	if err := waitDailyReportBudget(ctx, time.Until(b.nextWriteAt)); err != nil {
-		return b.pressureContextError(err)
-	}
-	if err := b.gate(ctx); err != nil {
-		return err
+	for {
+		if err := b.gate(ctx); err != nil {
+			return err
+		}
+		delay := time.Until(b.nextWriteAt)
+		if delay <= 0 || billing && b.cleanupIdle {
+			break
+		}
+		if err := waitDailyReportBudget(ctx, delay); err != nil {
+			return b.pressureContextError(err)
+		}
 	}
 	rate := max(reportInitialWriteRate, b.speed.rate)
+	if billing {
+		rate = billingCleanupRowsPerSecond
+	}
+	// Keep the last grant even when idle so arriving traffic gets paced immediately.
 	b.nextWriteAt = time.Now().Add(time.Duration(rows) * time.Second / time.Duration(rate))
 	return nil
 }
@@ -158,4 +268,18 @@ func waitDailyReportBudget(ctx context.Context, duration time.Duration) error {
 	case <-timer.C:
 		return ctx.Err()
 	}
+}
+
+func (d reportAdmissionDecision) foregroundStillIdle(live common.ReportForegroundSnapshot) bool {
+	return d.idle && live.Active == 0 && live.Operations[common.ReportForegroundRequest].Completed == d.localCompleted
+}
+
+func (b *dailyReportBudget) canContinueBillingCleanup(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	d := b.admission(ctx)
+	// The periodic quiet baseline also blocks actual deletes in the next pass.
+	// It does not require an extra minute between two otherwise idle windows.
+	return ctx.Err() == nil && !d.cleanupBurst && (d.pressure == reportHealthy || d.quietBaselineOnly) && d.foregroundStillIdle(common.CurrentReportForeground())
 }

@@ -29,11 +29,17 @@ const (
 )
 
 type reportAdmissionDecision struct {
-	calibrating bool
-	recovering  bool
-	pressure    reportPressure
-	at          time.Time
-	reasons     []string
+	quietBaselineOnly bool
+	idle              bool
+	localCompleted    int64
+	localActive       int64
+	localArrivalRate  float64
+	cleanupBurst      bool
+	calibrating       bool
+	recovering        bool
+	pressure          reportPressure
+	at                time.Time
+	reasons           []string
 }
 
 // Keep the triggers at the highest observed pressure. A recovery hold also
@@ -189,7 +195,13 @@ func checkReportAdmission(ctx context.Context, sample func(context.Context) ([]m
 		recovery := fmt.Sprintf("source=admission trigger=recovery_healthy_samples sample=%d threshold=%d", state.healthy, reportRecoverySamples)
 		pressure.reasons = append([]string{recovery}, pressure.reasons...)
 	}
-	state.decision = reportAdmissionDecision{pressure: level, at: now, calibrating: calibrating, recovering: recovering, reasons: pressure.reasons}
+	idle := state.local.requestRate == 0 && currentForeground.Active == 0
+	cleanupBurst := state.local.cleanupBurst
+	for _, peer := range state.peers {
+		cleanupBurst = cleanupBurst || peer.cleanupBurst
+		idle = idle && peer.requestRate == 0 && peer.snapshot.Active == 0
+	}
+	state.decision = reportAdmissionDecision{quietBaselineOnly: calibrating && pressure.level == reportHealthy, idle: idle, localCompleted: currentForeground.Operations[common.ReportForegroundRequest].Completed, localActive: currentForeground.Active, localArrivalRate: state.local.arrivalRate, cleanupBurst: cleanupBurst, pressure: level, at: now, calibrating: calibrating, recovering: recovering, reasons: pressure.reasons}
 	return state.decision
 }
 
@@ -210,7 +222,7 @@ func (r *adaptiveReportRate) advance(d reportAdmissionDecision, minimum, maximum
 		case reportHealthy:
 			r.healthy++
 			if r.healthy >= 3 {
-				r.rate = min(maximum, r.rate+max(1, r.rate/4))
+				r.rate += min(maximum-r.rate, max(1, r.rate/4))
 				r.healthy = 0
 			}
 		case reportReduce:

@@ -86,7 +86,7 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 			retrying := scope.Kind == DailyReportUsage && retryUsage[scope.Start] ||
 				scope.Kind == DailyReportBilling && retryBilling[scope.Start]
 			if retrying && scope.Start < start {
-				issues, err := dailyReportCoverageIssues(ctx, scope.Kind, scope.Start, scope.Start+billingReportDaySeconds)
+				issues, err := dailyReportCoverageIssues(usageReportMainDB(ctx).WithContext(ctx), scope.Kind, scope.Start, scope.Start+billingReportDaySeconds)
 				if err != nil {
 					return nil, err
 				}

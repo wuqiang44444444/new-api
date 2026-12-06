@@ -32,10 +32,9 @@ func beginBillingReportCheckpoint(ctx context.Context, db *gorm.DB, generation *
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	resumed := stage.unfinished() && stage.BillingBuildVersion == billingReportCheckpointVersion &&
+	resumed := stage.matchesRequest(dailyReportRequestRevision(ctx, generation.Start)) && stage.unfinished() && stage.BillingBuildVersion == billingReportCheckpointVersion &&
 		dailyReportStageVersionCurrent(stage) && stage.Previous == previous && stage.Dependencies == dependencies &&
-		stage.Incomplete == generation.Incomplete && stage.UpperLogID <= generation.UpperLogID &&
-		started.Unix()-stage.AsOf < 8*billingReportDaySeconds
+		stage.Incomplete == generation.Incomplete && stage.UpperLogID <= generation.UpperLogID
 	if resumed {
 		generation.ID, generation.AsOf, generation.UpperLogID = stage.Generation, stage.AsOf, stage.UpperLogID
 	} else {

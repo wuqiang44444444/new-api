@@ -102,6 +102,8 @@ type BillingReportManifest struct {
 	generations    []billingReportGeneration
 }
 
+var ErrBillingReportChanged = common.NewMessage("This billing report has changed. Refresh the report and try again.")
+
 type billingReportContextKey struct{}
 
 func BillingReportFromContext(ctx context.Context) *BillingReportManifest {
@@ -110,23 +112,25 @@ func BillingReportFromContext(ctx context.Context) *BillingReportManifest {
 }
 
 // ResolveBillingReport pins the date map once. A requested generation must have
-// been published for a day within this period. Empty coverage has its own token.
+// match the current date map for the entire period. Empty coverage has its own token.
 func ResolveBillingReport(ctx context.Context, start, end int64, version string) (context.Context, *BillingReportManifest, error) {
+	return resolveBillingReport(ctx, DB.WithContext(ctx), start, end, version, "")
+}
+
+// ResolveAcceptedBillingExport reads only generations pinned by this active job.
+func ResolveAcceptedBillingExport(ctx context.Context, start, end int64, version, jobID string) (context.Context, *BillingReportManifest, error) {
+	if jobID == "" || version == "" {
+		return ctx, nil, common.NewMessage("Invalid billing report version")
+	}
+	return resolveBillingReport(ctx, DB.WithContext(ctx), start, end, version, jobID)
+}
+
+func resolveBillingReport(ctx context.Context, db *gorm.DB, start, end int64, version, jobID string) (context.Context, *BillingReportManifest, error) {
 	if start <= 0 || end < start || end-start > 31*billingReportDaySeconds {
 		return ctx, nil, common.NewMessage("Invalid time range")
 	}
 
-	now := common.GetTimestamp()
-	today := time.Unix(now, 0).In(UsageAnalyticsZone())
-	todayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location()).Unix()
-	report := &BillingReportManifest{Version: "-"}
-	for day := start; day <= min(end, todayStart); day += billingReportDaySeconds {
-		report.ExpectedDays++
-	}
-	var rows []billingReportGeneration
-	switch {
-	case version == "-":
-	case version != "":
+	if version != "" && version != "-" {
 		ids := strings.Split(version, ",")
 		if len(ids) > 31 {
 			return ctx, nil, common.NewMessage("Invalid billing report version")
@@ -136,15 +140,29 @@ func ResolveBillingReport(ctx context.Context, start, end int64, version string)
 				return ctx, nil, common.NewMessage("Invalid billing report version")
 			}
 		}
-		if err := DB.WithContext(ctx).Where("id IN ? AND published = ? AND start >= ? AND start <= ? AND original_replay_version = ?", ids, true, start, end, CustomerOriginalReplayVersion).
-			Order("start ASC").Find(&rows).Error; err != nil {
+	}
+	now := common.GetTimestamp()
+	today := time.Unix(now, 0).In(UsageAnalyticsZone())
+	todayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location()).Unix()
+	report := &BillingReportManifest{Version: "-"}
+	for day := start; day <= min(end, todayStart); day += billingReportDaySeconds {
+		report.ExpectedDays++
+	}
+	var rows []billingReportGeneration
+	switch {
+	case jobID != "" && version == "-":
+	case jobID != "":
+		ids := strings.Split(version, ",")
+		query := db.Where("id IN ? AND published = ? AND start >= ? AND start <= ?", ids, true, start, end).
+			Where("EXISTS (?)", activeDailyReportExports(db).Select("1").Where("ref.job_id = ? AND ref.generation = billing_report_generations.id", jobID))
+		if err := query.Order("start ASC").Find(&rows).Error; err != nil {
 			return ctx, nil, err
 		}
 		if len(rows) != len(ids) {
 			return ctx, nil, common.NewMessage("Billing report version is unavailable")
 		}
 	default:
-		if err := DB.WithContext(ctx).Table("billing_report_generations AS generation").Select("generation.*").
+		if err := db.Table("billing_report_generations AS generation").Select("generation.*").
 			Joins("JOIN billing_report_heads AS head ON head.generation = generation.id").
 			Where("head.start >= ? AND head.start <= ?", start, min(end, todayStart)).
 			Order("head.start ASC").Find(&rows).Error; err != nil {
@@ -154,7 +172,7 @@ func ResolveBillingReport(ctx context.Context, start, end int64, version string)
 	var issues map[int64]bool
 	if len(rows) > 0 {
 		var err error
-		issues, err = dailyReportCoverageIssues(ctx, DailyReportBilling, start, end+1)
+		issues, err = dailyReportCoverageIssues(db.Session(&gorm.Session{NewDB: true}), DailyReportBilling, start, end+1)
 		if err != nil {
 			return ctx, nil, err
 		}
@@ -164,21 +182,21 @@ func ResolveBillingReport(ctx context.Context, start, end int64, version string)
 	selected := rows[:0]
 	for _, row := range rows {
 		date := time.Unix(row.Start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
-		if row.OriginalReplayVersion != CustomerOriginalReplayVersion ||
-			(version == "" && row.DetailProjectionVersion != CustomerBillingDetailProjectionVersion) {
+		if jobID == "" && (row.OriginalReplayVersion != CustomerOriginalReplayVersion ||
+			row.DetailProjectionVersion != CustomerBillingDetailProjectionVersion) {
 			report.RebuildingDays = append(report.RebuildingDays, date)
 			seen[row.Start] = true
 			continue
 		}
 		if row.HistoricalSource == dailyReportSourceMissing {
-			if version != "" {
+			if jobID != "" {
 				return ctx, nil, common.NewMessage("Billing report version is unavailable")
 			}
 			report.SourceUnavailableDays = append(report.SourceUnavailableDays, date)
 			seen[row.Start] = true
 			continue
 		}
-		if version == "" && row.Start < todayStart && row.AsOf < row.Start+billingReportDaySeconds+dailyReportCloseDelay {
+		if jobID == "" && row.Start < todayStart && row.AsOf < row.Start+billingReportDaySeconds+dailyReportCloseDelay {
 			continue
 		}
 		row.Incomplete = row.Incomplete || issues[row.Start]
@@ -207,6 +225,9 @@ func ResolveBillingReport(ctx context.Context, start, end int64, version string)
 	}
 	if len(ids) > 0 {
 		report.Version = strings.Join(ids, ",")
+	}
+	if jobID == "" && version != "" && version != report.Version {
+		return ctx, nil, ErrBillingReportChanged
 	}
 	report.PublishedDays = len(ids)
 	report.generations = selected

@@ -123,9 +123,9 @@ func storeDailyReportRetry(db *gorm.DB, start int64, kind string, failure error,
 	}).Create(&row).Error
 }
 
-func dailyReportCoverageIssues(ctx context.Context, kind string, start, end int64) (map[int64]bool, error) {
+func dailyReportCoverageIssues(db *gorm.DB, kind string, start, end int64) (map[int64]bool, error) {
 	var days []int64
-	err := usageReportMainDB(ctx).WithContext(ctx).Model(&dailyReportRetry{}).
+	err := db.Model(&dailyReportRetry{}).
 		Where("kind = ? AND coverage_issue = ? AND release_version = ? AND start >= ? AND start < ?", kind, true, dailyReportReleaseVersion(kind), start, end).Pluck("start", &days).Error
 	out := make(map[int64]bool, len(days))
 	for _, day := range days {

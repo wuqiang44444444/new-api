@@ -98,15 +98,53 @@ func DailyReportRebuildRevisions(ctx context.Context, scopes []DailyReportScope)
 	return byDay, err
 }
 
+// BillingReportCleanupBatchSize caps the detail rows in one old-generation delete.
+const BillingReportCleanupBatchSize = 2000
+
+// BillingReportCleanupBatch describes one committed detail deletion.
+type BillingReportCleanupBatch struct {
+	Rows                                   int64
+	Selection, QuotaWait, SlotWait, Delete time.Duration
+}
+
+type billingReportCleanupBudget struct {
+	limit     int
+	committed func(BillingReportCleanupBatch)
+}
+type billingReportCleanupKey struct{}
+
+// WithBillingReportCleanupBudget applies only to retired billing detail rows.
+func WithBillingReportCleanupBudget(ctx context.Context, limit int, committed func(BillingReportCleanupBatch)) context.Context {
+	return context.WithValue(ctx, billingReportCleanupKey{}, billingReportCleanupBudget{limit, committed})
+}
+
 func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error) {
 	db := usageReportMainDB(ctx).WithContext(ctx)
-	cutoff := now - 8*billingReportDaySeconds
+	policy, hasBudget := ctx.Value(billingReportCleanupKey{}).(billingReportCleanupBudget)
+	limit := dailyReportWriteBatchSize(ctx, BillingReportCleanupBatchSize)
+	if hasBudget {
+		limit = min(BillingReportCleanupBatchSize, policy.limit)
+	}
+	if limit <= 0 {
+		return false, nil
+	}
+	selectionStarted := time.Now()
 	var row billingReportGeneration
-	err := db.Where("(retired_at > 0 AND retired_at < ?) OR (published = ? AND created_at < ? AND retired_at < ?)",
-		cutoff, false, now-dailyReportAbandonedGraceSeconds, now-60).
-		Where("NOT EXISTS (SELECT 1 FROM billing_report_heads head WHERE head.generation = billing_report_generations.id)").
-		Where("NOT EXISTS (SELECT 1 FROM daily_report_stages stage WHERE stage.generation = billing_report_generations.id AND stage.as_of >= ?)", cutoff).
-		Take(&row).Error
+	scanCtx, stopScan := context.WithTimeout(ctx, 3*time.Second)
+	defer stopScan()
+	eligible := func(db *gorm.DB) *gorm.DB {
+		pinned := activeDailyReportExports(db).Select("1").Where("ref.generation = billing_report_generations.id")
+		candidates := db.Model(&billingReportGeneration{})
+		if run, ok := ctx.Value(dailyReportRunObservationKey{}).(dailyReportRunObservation); ok {
+			candidates = candidates.Where("EXISTS (?)", db.Model(&SystemTaskLock{}).Select("1").
+				Where("type = ? AND task_id = ? AND locked_by = ? AND locked_until >= ?", UsageReportTaskType, run.taskID, run.runnerID, common.GetTimestamp()))
+		}
+		return candidates.Where("published = ? OR retired_at IS NULL OR retired_at < ?", true, now-60).
+			Where("NOT EXISTS (SELECT 1 FROM billing_report_heads head WHERE head.generation = billing_report_generations.id)").
+			Where("NOT EXISTS (SELECT 1 FROM daily_report_stages stage WHERE stage.generation = billing_report_generations.id)").
+			Where("NOT EXISTS (?)", pinned)
+	}
+	err := eligible(db.WithContext(scanCtx)).Order("published ASC, created_at ASC, id ASC").Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -119,37 +157,63 @@ func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error)
 		if err := beforeDailyReportWrite(ctx, 1); err != nil {
 			return false, err
 		}
-		return false, db.Transaction(func(tx *gorm.DB) error {
-			// Rollback can reactivate this generation after the initial scan.
+		var marked bool
+		writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		err := db.WithContext(writeCtx).Transaction(func(tx *gorm.DB) error {
+			// Export acceptance also locks this generation before binding its reference.
 			var retired billingReportGeneration
-			if err := lockForUpdate(tx).Where("id = ? AND published = ? AND retired_at > 0 AND retired_at < ?", row.ID, true, cutoff).Take(&retired).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := lockForUpdate(tx).Where("id = ? AND published = ?", row.ID, true).Take(&retired).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			} else if err != nil {
 				return err
 			}
-			var active int64
-			if err := activeDailyReportExports(tx, row.ID).Count(&active).Error; err != nil {
+			if err := beforeDailyReportCleanupWrite(writeCtx, tx); err != nil {
 				return err
 			}
-			if active > 0 {
-				return nil
-			}
-			if err := beforeDailyReportCleanupWrite(ctx, tx); err != nil {
+			var count int64
+			if err := eligible(tx).Where("id = ?", row.ID).Count(&count).Error; err != nil || count == 0 {
 				return err
 			}
-			return tx.Model(&retired).Where("published = ? AND retired_at = ?", true, retired.RetiredAt).
-				Updates(map[string]any{"published": false, "retired_at": now}).Error
+			update := tx.Model(&retired).Where("published = ?", true).
+				Updates(map[string]any{"published": false, "retired_at": max(now, common.GetTimestamp())})
+			marked = update.RowsAffected == 1
+			return update.Error
 		})
+		return err == nil && marked, err
+	}
+	// Build this predicate at execution time, after waiting for the batch.
+	stillUnused := func(tx *gorm.DB) *gorm.DB {
+		return eligible(tx.Session(&gorm.Session{NewDB: true})).Select("1").Where("id = ? AND (published = ? OR published IS NULL)", row.ID, false)
 	}
 	var ids []int64
-	if err := db.Model(&billingReportLine{}).Where("generation = ?", row.ID).Limit(dailyReportWriteBatchSize(ctx, 500)).Pluck("source_id", &ids).Error; err != nil {
+	if err := db.WithContext(scanCtx).Model(&billingReportLine{}).Where("generation = ?", row.ID).Order("source_id").Limit(limit).Pluck("source_id", &ids).Error; err != nil {
 		return false, err
 	}
 	if len(ids) > 0 {
+		batchStats := BillingReportCleanupBatch{Selection: time.Since(selectionStarted)}
+		quotaStarted := time.Now()
 		if err := beforeDailyReportWrite(ctx, len(ids)); err != nil {
 			return false, err
 		}
-		return true, db.Where("generation = ? AND source_id IN ?", row.ID, ids).Delete(&billingReportLine{}).Error
+		// Pace outside the shared execution slot so exports can use it between deletes.
+		batchStats.QuotaWait = time.Since(quotaStarted)
+		slotStarted := time.Now()
+		err := executeObservedDailyReportBatch(ctx, 3*time.Second, func(batch context.Context) error {
+			batchStats.SlotWait = time.Since(slotStarted)
+			sqlStarted := time.Now()
+			defer func() { batchStats.Delete = time.Since(sqlStarted) }()
+			db := db.WithContext(batch)
+			// Pacing and slot admission can outlive the initial metadata observation.
+			// Check references again in the deleting statement's database snapshot.
+			result := db.Where("generation = ? AND source_id IN ?", row.ID, ids).Where("EXISTS (?)", stillUnused(db)).Delete(&billingReportLine{})
+			batchStats.Rows = result.RowsAffected
+			return result.Error
+		})
+		if err == nil && policy.committed != nil {
+			policy.committed(batchStats)
+		}
+		return err == nil && batchStats.Rows > 0, err
 	}
 	for _, table := range []struct {
 		model any
@@ -158,28 +222,46 @@ func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error)
 		{&billingReportCustomerDay{}, "user_id"}, {&billingReportUpstreamDay{}, "channel_id"},
 	} {
 		var ids []int
-		if err := db.Model(table.model).Where("generation = ?", row.ID).Limit(dailyReportWriteBatchSize(ctx, 200)).Pluck(table.key, &ids).Error; err != nil {
+		if err := db.WithContext(scanCtx).Model(table.model).Where("generation = ?", row.ID).Limit(dailyReportWriteBatchSize(ctx, 200)).Pluck(table.key, &ids).Error; err != nil {
 			return false, err
 		}
 		if len(ids) > 0 {
 			if err := beforeDailyReportWrite(ctx, len(ids)); err != nil {
 				return false, err
 			}
-			return true, db.Where("generation = ? AND "+table.key+" IN ?", row.ID, ids).Delete(table.model).Error
+			writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			write := db.WithContext(writeCtx)
+			result := write.Where("generation = ? AND "+table.key+" IN ?", row.ID, ids).Where("EXISTS (?)", stillUnused(write)).Delete(table.model)
+			return result.RowsAffected > 0, result.Error
 		}
 	}
-	if pruned, err := pruneDailyReportPayload(ctx, db, row.ID); err != nil || pruned {
+	if pruned, err := pruneDailyReportPayload(ctx, db.Scopes(func(tx *gorm.DB) *gorm.DB { return tx.Where("EXISTS (?)", stillUnused(tx)) }), row.ID); err != nil || pruned {
 		return pruned, err
 	}
 	if err := beforeDailyReportWrite(ctx, 2); err != nil {
 		return false, err
 	}
-	return true, db.Transaction(func(tx *gorm.DB) error {
+	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var removed bool
+	err = db.WithContext(writeCtx).Transaction(func(tx *gorm.DB) error {
+		var unused billingReportGeneration
+		err := lockForUpdate(eligible(tx)).Where("id = ? AND (published = ? OR published IS NULL)", row.ID, false).Take(&unused).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if err := tx.Where("generation = ?", row.ID).Delete(&dailyReportExportReference{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&row).Error
+		result := tx.Delete(&unused)
+		removed = result.RowsAffected == 1
+		return result.Error
 	})
+	return err == nil && removed, err
 }
 
 // A bounded append cursor discovers historical rows even when their created_at

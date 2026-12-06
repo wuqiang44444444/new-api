@@ -123,18 +123,28 @@ func TestCustomerStatementScopedExportUsesOriginalPublishedDay(t *testing.T) {
 	}, days)
 	_, err = CustomerStatementDetailExportDays(ctx, 42, 43, start, end, report.Version, "", false)
 	require.ErrorIs(t, err, model.ErrCustomerExportNotFound)
-	job, err := SubmitCustomerExportJob(42, 42, CustomerExportRequest{
+	request := CustomerExportRequest{
 		JobType: model.CustomerExportJobTypeStatementDetails, StartTimestamp: next, EndTimestamp: next + 2*86400,
 		ReportVersion: report.Version, RequestId: "req", ModelName: "chat", TokenName: "prod", Language: "zh",
-	})
+	}
+	job, err := SubmitCustomerExportJob(42, 42, request)
 	require.NoError(t, err)
 	filters, err := job.DecodeFilters()
 	require.NoError(t, err)
 	assert.NotEqual(t, report.Version, filters.BillingReportVersion)
 	require.Equal(t, 1, filters.BillingReportCoverage.PublishedDays)
 	require.Equal(t, 2, filters.BillingReportCoverage.ExpectedDays)
+	request.ReportVersion = filters.BillingReportVersion
+	same, err := SubmitCustomerExportJob(42, 42, request)
+	require.NoError(t, err)
+	require.Equal(t, job.JobID, same.JobID)
 	require.NoError(t, db.Create(&model.Log{UserId: 42, RequestId: "req", TokenName: "prod", ModelName: "chat",
 		CreatedAt: next + 5, Type: model.LogTypeConsume, Quota: 140}).Error)
+	require.NoError(t, model.BuildBillingReportDay(ctx, next, "export-fixture", "runner", nil, func(log *model.Log, row *model.CustomerExportRow) {
+		attachCustomerExportBillingExplanation(log, row, common.QuotaPerUnit)
+	}))
+	_, err = SubmitCustomerExportJob(42, 42, request)
+	require.ErrorIs(t, err, model.ErrBillingReportChanged)
 
 	claimed, err := model.ClaimNextQueuedCustomerExportJob("scope-test", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)

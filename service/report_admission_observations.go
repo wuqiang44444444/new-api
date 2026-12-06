@@ -20,6 +20,9 @@ func observeReportDatabasePressure(pressure *reportPressureObservation, samples,
 		if i > 0 {
 			source = model.DailyReportLogDatabaseSource
 		}
+		if current.LockWaiters > 0 {
+			pressure.record(reportReduce, "source=%s trigger=db_lock_waiters sample=%d threshold=1", source, current.LockWaiters)
+		}
 		if current.Probe >= probePause {
 			pressure.record(reportPause, "source=%s trigger=db_probe_latency sample=%s threshold=%s", source, current.Probe, probePause)
 		} else if current.Probe >= probeReduce {

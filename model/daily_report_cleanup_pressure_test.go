@@ -85,7 +85,7 @@ func TestDailyReportCleanupYieldsBeforeGenerationWrites(t *testing.T) {
 				}
 				pruned, err = prune(ctx, now)
 				require.NoError(t, err)
-				assert.Equal(t, !retire, pruned)
+				assert.Equal(t, kind == "billing" || !retire, pruned)
 			})
 		}
 	}

@@ -162,6 +162,7 @@ func TestPostgresDailyReportReusesPairedCandidatesWithOneLogSnapshot(t *testing.
 
 func TestDailyReportHistoricalCopyYieldsBeforePublishingAndPreservesEvidence(t *testing.T) {
 	db, start, _ := setupBillingReportTest(t)
+	require.NoError(t, db.AutoMigrate(&CustomerExportJob{}))
 	const prior = "frozen-billing"
 	const lineCount = 105
 	ctx := t.Context()
@@ -206,7 +207,7 @@ func TestDailyReportHistoricalCopyYieldsBeforePublishingAndPreservesEvidence(t *
 	require.True(t, checkpoint.copyingHistory())
 	require.NotEqual(t, CustomerOriginalReplayVersion, checkpoint.OriginalReplayVersion,
 		"a worker without checkpoint support must also reject an unfinished generation")
-	ready, err := GetDailyReportStage(ctx, scope, checkpoint.CopyingStartedAt-1)
+	ready, err := GetDailyReportStage(ctx, scope, 0)
 	require.NoError(t, err)
 	require.False(t, ready)
 	require.ErrorIs(t, PublishDailyReportStages(ctx, []DailyReportScope{scope}, "billing-test", "runner"), errDailyReportSourceChanged)

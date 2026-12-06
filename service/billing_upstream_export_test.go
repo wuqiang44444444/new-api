@@ -256,4 +256,15 @@ func TestUpstreamEvidenceExportFreezesGlobalCategoryAndResubmission(t *testing.T
 	request.UpstreamEvidenceFilter = "typo"
 	_, err = SubmitUpstreamExportJob(context.Background(), actor.Id, request, nil, "")
 	require.ErrorIs(t, err, ErrCustomerExportInvalidRequest)
+	accepted, err := ResubmitUpstreamExportJob(actor.Id, job.JobID)
+	require.NoError(t, err)
+	require.NoError(t, model.BuildBillingReportDay(t.Context(), start, "export-fixture", "runner", nil, func(log *model.Log, row *model.CustomerExportRow) {
+		attachCustomerExportBillingExplanation(log, row, common.QuotaPerUnit)
+	}))
+	_, err = ResubmitUpstreamExportJob(actor.Id, job.JobID)
+	require.ErrorIs(t, err, model.ErrBillingReportChanged, "a new resubmission must validate the current pointer even if its old filters match an active job")
+	accepted, err = model.GetCustomerExportJobForOwner(accepted.JobID, actor.Id)
+	require.NoError(t, err)
+	require.Equal(t, model.CustomerExportJobStatusQueued, accepted.Status)
+
 }

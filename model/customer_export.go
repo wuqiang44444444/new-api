@@ -362,12 +362,12 @@ func createCustomerExportJobOnce(userId int, targetUserId int, jobType string, f
 		if job, err := findReusableCustomerExport(tx, userId, targetUserId, jobType, filters, filtersText, reuse); err != nil {
 			return err
 		} else if job != nil {
-			return errCustomerExportDuplicate(job.JobID)
+			return duplicateCurrentCustomerExport(tx, filters, job.JobID)
 		}
 		if activeErr == nil {
 			// 本人相同申请返回原记录；不同申请返回忙碌，不重复扫描。
 			if existing.JobType == jobType && existing.TargetUserId == targetUserId && (!reuse.RequireExactActiveFilters || existing.Filters == filtersText) && sameActiveCustomerExportFilters(jobType, existing.Filters, filtersText) {
-				return errCustomerExportDuplicate(existing.JobID)
+				return duplicateCurrentCustomerExport(tx, filters, existing.JobID)
 			}
 			return ErrCustomerExportUserBusy
 		}

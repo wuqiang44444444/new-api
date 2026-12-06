@@ -23,7 +23,7 @@ func selectUsageReportDays(ctx context.Context, period UsageAnalyticsPeriod, ref
 	}
 	var issues map[int64]bool
 	if len(refs) == 0 && len(heads) > 0 {
-		issues, err = dailyReportCoverageIssues(ctx, DailyReportUsage, period.StartTimestamp, period.EndTimestamp)
+		issues, err = dailyReportCoverageIssues(usageReportMainDB(ctx).WithContext(ctx), DailyReportUsage, period.StartTimestamp, period.EndTimestamp)
 		if err != nil {
 			return nil, meta, err
 		}

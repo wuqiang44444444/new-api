@@ -90,7 +90,7 @@ func TestUpstreamCancellationUsagePublishesWithoutChangingSettlement(t *testing.
 	require.Contains(t, scopes, DailyReportScope{Start: start, Kind: DailyReportBilling})
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
-	staged := StageDailyReport(ctx)
+	staged := WithDailyReportRebuildRevisions(StageDailyReport(ctx), revisions)
 	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
 	require.NoError(t, BuildUsageReportDay(staged, date, "billing-test", "runner", nil))
 	require.NoError(t, BuildBillingReportDay(staged, start, "billing-test", "runner", nil, nil))

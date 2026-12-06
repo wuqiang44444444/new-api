@@ -141,10 +141,10 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, err
 	}
-	resume := checkpoint.copyingHistory() && dailyReportStageVersionCurrent(checkpoint) &&
+	resume := checkpoint.matchesRequest(dailyReportRequestRevision(ctx, scope.Start)) && checkpoint.copyingHistory() && dailyReportStageVersionCurrent(checkpoint) &&
 		checkpoint.Previous == stage.Previous && checkpoint.HistoricalMeterVersion == stage.HistoricalMeterVersion &&
 		(stage.Kind != DailyReportBilling || checkpoint.SourceRows == stage.SourceRows && checkpoint.SourceRevision == stage.SourceRevision) &&
-		stage.AsOf-checkpoint.AsOf < 8*billingReportDaySeconds
+		(scope.Kind == DailyReportBilling || stage.AsOf-checkpoint.AsOf < 8*billingReportDaySeconds)
 	var initialize any
 	if resume {
 		stage.Generation, stage.CopyingStartedAt = checkpoint.Generation, checkpoint.CopyingStartedAt

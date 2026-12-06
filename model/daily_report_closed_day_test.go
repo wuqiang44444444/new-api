@@ -81,6 +81,7 @@ func TestDailyReportAcknowledgesOnlyCoveredCorrectionRevisions(t *testing.T) {
 	}
 	revisions, err := DailyReportRebuildRevisions(ctx, scopes)
 	require.NoError(t, err)
+	ctx = WithDailyReportRebuildRevisions(ctx, revisions)
 	for _, scope := range scopes {
 		if scope.Kind == DailyReportBilling {
 			require.NoError(t, BuildBillingReportDay(ctx, scope.Start, "billing-test", "runner", nil, nil))
