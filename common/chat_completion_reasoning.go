@@ -20,14 +20,14 @@ func ChatCompletionMessageJSON(c *gin.Context, data []byte) []byte {
 	return data
 }
 
-// ChatCompletionDeltaJSON operates on one SSE data payload before framing.
+// ChatCompletionDeltaJSON prepares one outgoing SSE data payload before framing.
 func ChatCompletionDeltaJSON(c *gin.Context, data string) string {
 	if isChatCompletionDelivery(c) {
 		if patched := completeChatReasoning(data, "delta"); patched != "" {
-			return patched
+			data = patched
 		}
 	}
-	return data
+	return FilterSSEUsage(c, data, "usage")
 }
 
 func isChatCompletionDelivery(c *gin.Context) bool {

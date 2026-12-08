@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestChannelUpstreamHeaderFiltersSaveAndClear(t *testing.T) {
+func TestChannelResponseFiltersSaveAndClear(t *testing.T) {
 	rootID := setupChannelCreateTest(t)
 	channel := model.Channel{
 		Name: "upstream header filters", Group: "default", Models: "test-model",
 		Type: constant.ChannelTypeOpenAI, Key: "test-channel-key",
-		Setting: common.GetPointer(`{"upstream_response_header_filters":[" x-gm-* "," ","x-private"],"future_setting":{"keep":true}}`),
+		Setting: common.GetPointer(`{"upstream_response_header_filters":[" x-gm-* "," ","x-private"],"response_usage_filters":[" usage.cost "," ","usage.cache_read_input_tokens"],"future_setting":{"keep":true}}`),
 	}
 	createdPayload, err := common.Marshal(AddChannelRequest{Mode: "single", Channel: &channel})
 	require.NoError(t, err)
@@ -38,7 +38,7 @@ func TestChannelUpstreamHeaderFiltersSaveAndClear(t *testing.T) {
 	saved, err := model.GetChannelById(result.Data.ID, true)
 	require.NoError(t, err)
 	require.NotNil(t, saved.Setting)
-	assert.JSONEq(t, `{"upstream_response_header_filters":["x-gm-*","x-private"],"future_setting":{"keep":true}}`, *saved.Setting)
+	assert.JSONEq(t, `{"upstream_response_header_filters":["x-gm-*","x-private"],"response_usage_filters":["usage.cost","usage.cache_read_input_tokens"],"future_setting":{"keep":true}}`, *saved.Setting)
 	assert.Equal(t, []string{"x-gm-*", "x-private"}, saved.GetSetting().UpstreamResponseHeaderFilters)
 
 	for _, test := range []struct {
@@ -48,6 +48,7 @@ func TestChannelUpstreamHeaderFiltersSaveAndClear(t *testing.T) {
 		{setting: `{"upstream_response_header_filters":["x-*-private"]}`, key: "Use a header name or a prefix ending in * on each line"},
 		{setting: `{"upstream_response_header_filters":["*"]}`, key: "Use a header name or a prefix ending in * on each line"},
 		{setting: `{"upstream_response_header_filters":"x-gm-*"}`, key: "Invalid channel settings format: {{error}}"},
+		{setting: `{"response_usage_filters":["usage.*"]}`, key: "Use an exact usage field path on each line, such as usage.cost"},
 	} {
 		channel.Setting = &test.setting
 		invalidCreatePayload, err := common.Marshal(AddChannelRequest{Mode: "single", Channel: &channel})
@@ -57,7 +58,7 @@ func TestChannelUpstreamHeaderFiltersSaveAndClear(t *testing.T) {
 		require.Contains(t, invalidCreate.Body.String(), `"message_key":"`+test.key+`"`)
 	}
 
-	update := map[string]any{"id": saved.Id, "type": saved.Type, "setting": `{"upstream_response_header_filters":["x-*-private"]}`}
+	update := map[string]any{"id": saved.Id, "type": saved.Type, "setting": `{"response_usage_filters":["content.cost"]}`}
 	invalidUpdatePayload, err := common.Marshal(update)
 	require.NoError(t, err)
 	invalidUpdate := putUpdateChannel(t, rootID, common.RoleRootUser, string(invalidUpdatePayload))
@@ -74,4 +75,5 @@ func TestChannelUpstreamHeaderFiltersSaveAndClear(t *testing.T) {
 	updated, err := model.GetChannelById(saved.Id, true)
 	require.NoError(t, err)
 	assert.Empty(t, updated.GetSetting().UpstreamResponseHeaderFilters)
+	assert.Empty(t, updated.GetSetting().ResponseUsageFilters)
 }

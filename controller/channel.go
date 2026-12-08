@@ -661,7 +661,7 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	}
 
 	setting := channel.GetSetting()
-	if err := channel.NormalizeUpstreamResponseHeaderFilters(setting.UpstreamResponseHeaderFilters); err != nil {
+	if err := channel.NormalizeResponseFilters(setting); err != nil {
 		return err
 	}
 	if len(setting.RequestPlugins) > 0 {

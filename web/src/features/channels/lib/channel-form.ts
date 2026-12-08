@@ -66,11 +66,18 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
   'socks5h:',
 ])
 
-function parseUpstreamResponseHeaderFilters(value?: string): string[] {
+function parseResponseFilterLines(value?: string): string[] {
   return (value ?? '')
     .split('\n')
     .map((rule) => rule.trim())
     .filter(Boolean)
+}
+
+function readResponseFilterLines(value: unknown): string {
+  if (!Array.isArray(value)) return ''
+  return value
+    .filter((rule: unknown): rule is string => typeof rule === 'string')
+    .join('\n')
 }
 
 function isOptionalProxyURL(value: string | undefined): boolean {
@@ -277,10 +284,20 @@ export const channelFormSchema = z
       .optional()
       .refine(
         (value) =>
-          parseUpstreamResponseHeaderFilters(value).every((rule) =>
+          parseResponseFilterLines(value).every((rule) =>
             /^[!#$%&'+.^_`|~0-9A-Za-z-]+\*?$/.test(rule)
           ),
         'Use a header name or a prefix ending in * on each line'
+      ),
+    response_usage_filters: z
+      .string()
+      .optional()
+      .refine(
+        (value) =>
+          parseResponseFilterLines(value).every((rule) =>
+            /^usage(?:\.[A-Za-z_][A-Za-z0-9_-]*)+$/.test(rule)
+          ),
+        'Use an exact usage field path on each line, such as usage.cost'
       ),
     settings: z
       .string()
@@ -582,6 +599,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   param_override: '',
   header_override: '',
   upstream_response_header_filters: '',
+  response_usage_filters: '',
   settings: '{}',
   other: '',
   multi_key_mode: 'single',
@@ -652,6 +670,7 @@ export function transformChannelToFormDefaults(
     task_extend_plugin_keys: [] as string[],
     request_plugins: [] as string[],
     upstream_response_header_filters: '',
+    response_usage_filters: '',
     force_format: false,
     thinking_to_content: false,
     proxy: '',
@@ -679,15 +698,12 @@ export function transformChannelToFormDefaults(
               (id: unknown): id is string => typeof id === 'string'
             )
           : [],
-        upstream_response_header_filters: Array.isArray(
+        upstream_response_header_filters: readResponseFilterLines(
           parsed.upstream_response_header_filters
-        )
-          ? parsed.upstream_response_header_filters
-              .filter(
-                (rule: unknown): rule is string => typeof rule === 'string'
-              )
-              .join('\n')
-          : '',
+        ),
+        response_usage_filters: readResponseFilterLines(
+          parsed.response_usage_filters
+        ),
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
         proxy: parsed.proxy || '',
@@ -857,8 +873,11 @@ export function transformChannelToFormDefaults(
  * Build the setting JSON string from form extra settings
  */
 export function buildSettingJSON(formData: ChannelFormValues): string {
-  const upstreamResponseHeaderFilters = parseUpstreamResponseHeaderFilters(
+  const upstreamResponseHeaderFilters = parseResponseFilterLines(
     formData.upstream_response_header_filters
+  )
+  const responseUsageFilters = parseResponseFilterLines(
+    formData.response_usage_filters
   )
   const settingObj: Record<string, unknown> = {
     task_plugin_key:
@@ -875,6 +894,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       : undefined,
     upstream_response_header_filters: upstreamResponseHeaderFilters.length
       ? upstreamResponseHeaderFilters
+      : undefined,
+    response_usage_filters: responseUsageFilters.length
+      ? responseUsageFilters
       : undefined,
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,

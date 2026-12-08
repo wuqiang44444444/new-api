@@ -38,6 +38,8 @@ type ChannelSettings struct {
 	TLSInsecureSkipVerify bool `json:"tls_insecure_skip_verify,omitempty"`
 	// UpstreamResponseHeaderFilters contains exact names and trailing-* prefixes.
 	UpstreamResponseHeaderFilters []string `json:"upstream_response_header_filters,omitempty"`
+	// ResponseUsageFilters contains exact usage-relative JSON paths for client delivery.
+	ResponseUsageFilters []string `json:"response_usage_filters,omitempty"`
 	// RequestPlugins lists the request plugin instances the channel binds,
 	// by instance id, in run order.
 	RequestPlugins []string `json:"request_plugins,omitempty"`

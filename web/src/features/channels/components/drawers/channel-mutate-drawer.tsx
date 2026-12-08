@@ -317,6 +317,7 @@ const SENSITIVE_FORM_FIELDS = [
   'param_override',
   'header_override',
   'upstream_response_header_filters',
+  'response_usage_filters',
   'settings',
   'setting',
   'advanced_custom',
@@ -3233,6 +3234,32 @@ const handleAssetTenantConfirmationAction = useCallback(
               <FormDescription>
                 {t(
                   'Hide matching upstream headers from clients. Enter one header name or prefix ending in * per line.'
+                )}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name='response_usage_filters'
+          render={({ field }) => (
+            <FormItem className='border-t pt-4'>
+              <FormLabel>{t('Response Usage Field Filters')}</FormLabel>
+              <FormControl>
+                <Textarea
+                  {...field}
+                  value={field.value ?? ''}
+                  placeholder={'usage.cost\nusage.cost_nano_usd'}
+                  className='font-mono'
+                  rows={3}
+                  spellCheck={false}
+                  disabled={sensitiveLocked || isSubmitting}
+                />
+              </FormControl>
+              <FormDescription>
+                {t(
+                  'Hide usage fields from clients. Enter one exact, case-sensitive path per line. Internal billing uses the original usage.'
                 )}
               </FormDescription>
               <FormMessage />

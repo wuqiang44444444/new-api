@@ -3156,6 +3156,36 @@ test.each([
   }
 )
 
+test('response usage filters reopen and save exact paths including an explicitly selected token field', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  editingChannel.setting = JSON.stringify({
+    response_usage_filters: ['usage.cost'],
+    upstream_response_header_filters: ['x-gm-*'],
+  })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  const filters = screen.getByRole('textbox', {
+    name: 'Response Usage Field Filters',
+  })
+  expect(filters).toHaveValue('usage.cost')
+  await user.type(filters, '{End}\nusage.cost_nano_usd\nusage.input_tokens')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  const payload = put.mock.calls[0]?.[1] as { setting: string }
+  expect(JSON.parse(payload.setting)).toMatchObject({
+    response_usage_filters: [
+      'usage.cost',
+      'usage.cost_nano_usd',
+      'usage.input_tokens',
+    ],
+    upstream_response_header_filters: ['x-gm-*'],
+  })
+})
+
 test('an invalid upstream response header wildcard stays in the form for correction', async () => {
   const put = vi.spyOn(api, 'put')
   const user = userEvent.setup()
