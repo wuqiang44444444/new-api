@@ -76,6 +76,32 @@ func (a *TaskAdaptor) ensureSeedanceCreateConversion(c *gin.Context, info *relay
 	if a.pluginCreate != nil {
 		return a.pluginCreate, nil
 	}
+	contract, ok := relaycommon.GetVideoContractRequest(c)
+	if !ok || contract.ContractID != taskdto.VideoContractModelArkV3 || contract.ModelArk == nil {
+		return nil, fmt.Errorf("the selected video adapter requires a ModelArk request")
+	}
+	conversion, err := a.convertSeedanceCreate(c, info, contract)
+	if err != nil {
+		return nil, err
+	}
+	// Freeze the opaque extension after JS conversion and hosted URL resolution.
+	// Even JSON numbers outside JavaScript's precision remain intact on the wire.
+	if a.protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && contract.ModelArkBitrateMode != nil {
+		var body map[string]common.RawMessage
+		if err := common.Unmarshal(conversion.body, &body); err != nil {
+			return nil, err
+		}
+		body["bitrate_mode"] = contract.ModelArkBitrateMode
+		conversion.body, err = common.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	a.pluginCreate = conversion
+	return conversion, nil
+}
+
+func (a *TaskAdaptor) convertSeedanceCreate(c *gin.Context, info *relaycommon.RelayInfo, contract taskdto.VideoContractRequest) (*seedancePluginCreateConversion, error) {
 	if !SeedanceExtensionProtocolMigrated(a.protocol) {
 		return nil, fmt.Errorf("the selected video adapter requires the Seedance extension")
 	}
@@ -86,10 +112,6 @@ func (a *TaskAdaptor) ensureSeedanceCreateConversion(c *gin.Context, info *relay
 	if _, err := PinnedSeedanceConfiguration(c); err != nil {
 		return nil, err
 	}
-	contract, ok := relaycommon.GetVideoContractRequest(c)
-	if !ok || contract.ContractID != taskdto.VideoContractModelArkV3 || contract.ModelArk == nil {
-		return nil, fmt.Errorf("the selected video adapter requires a ModelArk request")
-	}
 	upstreamModel := providerModelFromRelayInfo(info, contract.ModelArk.Model)
 	if info != nil && info.ChannelMeta != nil && !info.IsModelMapped && strings.TrimSpace(info.UpstreamModelName) == "" {
 		// Mirror the legacy capability write-back so the frozen task
@@ -97,6 +119,14 @@ func (a *TaskAdaptor) ensureSeedanceCreateConversion(c *gin.Context, info *relay
 		info.UpstreamModelName = upstreamModel
 	}
 	providerRequest := service.HostedVideoProviderRequest(c, contract.ModelArk)
+	if taskType := providerRequest.OmniReferenceTaskType; taskType != nil && a.protocol.UsesImplicitModelArkTaskType() {
+		if *taskType != "auto" {
+			return nil, relaycommon.NewVideoContractError("invalid_video_parameter", "the selected video model cannot perform the requested omni_reference_task_type")
+		}
+		requestCopy := *providerRequest
+		requestCopy.OmniReferenceTaskType = nil
+		providerRequest = &requestCopy
+	}
 	var sourceRequest any = providerRequest
 	if a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 || a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 || a.protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || (seedanceOfficialUsageProtocol(a.protocol) && a.protocol != dto.VideoUpstreamProtocolJDCloudModelArkV3) || a.protocol == dto.VideoUpstreamProtocolArkMediaV1 {
 		payload, err := modelArkPayload(providerRequest)
@@ -196,7 +226,6 @@ func (a *TaskAdaptor) ensureSeedanceCreateConversion(c *gin.Context, info *relay
 		return nil, err
 	}
 	conversion.plugin = plugin
-	a.pluginCreate = conversion
 	return conversion, nil
 }
 

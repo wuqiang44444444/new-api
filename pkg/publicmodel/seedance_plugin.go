@@ -54,6 +54,18 @@ func VideoAPIFromPlugin(customerModel string, protocol dto.VideoUpstreamProtocol
 			api.Creation.Parameters = append(api.Creation.Parameters, parameter)
 		}
 	}
+	if len(metadata.OmniReferenceTaskTypes) > 0 {
+		var values []string
+		for _, name := range []string{"auto", "reference", "edit", "extend"} {
+			if _, ok := metadata.OmniReferenceTaskTypes[name]; ok {
+				values = append(values, name)
+			}
+		}
+		api.Creation.Parameters = append(api.Creation.Parameters, stringEnumParameter("omni_reference_task_type", false, values))
+	}
+	if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		api.Creation.Parameters = append(api.Creation.Parameters, dto.PublicAPIParameter{Name: "bitrate_mode", Type: "any"})
+	}
 	if protocol == dto.VideoUpstreamProtocolViduModelArkV3 {
 		api.DocumentationPath = "/docs/api-reference/videos/seedance-v"
 		for i := range api.Creation.Parameters {

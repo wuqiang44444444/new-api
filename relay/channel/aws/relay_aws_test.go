@@ -702,6 +702,8 @@ func TestMantleHTTPResponsesPreserveCacheUsage(t *testing.T) {
 		for _, format := range []relaytypes.RelayFormat{relaytypes.RelayFormatClaude, relaytypes.RelayFormatOpenAI} {
 			t.Run(fmt.Sprintf("stream=%t/format=%s", stream, format), func(t *testing.T) {
 				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					assert.Equal(t, "test-api-key", r.Header.Get("x-api-key"))
+					w.Header().Set("X-Gm-Request-Id", "private-request")
 					if stream {
 						w.Header().Set("Content-Type", "text/event-stream")
 						fmt.Fprintf(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_mantle\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"anthropic.claude-opus-4-7\",\"content\":[],\"usage\":%s}}\n\n", usageJSON)
@@ -721,6 +723,9 @@ func TestMantleHTTPResponsesPreserveCacheUsage(t *testing.T) {
 				info.ChannelBaseUrl, info.IsStream, info.RelayFormat = server.URL, stream, format
 				recorder := httptest.NewRecorder()
 				c := newAwsTestContext(recorder, context.Background())
+				common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{
+					UpstreamResponseHeaderFilters: []string{"x-gm-*"},
+				})
 				a := &Adaptor{}
 				a.Init(info)
 				var request dto.ClaudeRequest
@@ -736,6 +741,7 @@ func TestMantleHTTPResponsesPreserveCacheUsage(t *testing.T) {
 				require.True(t, ok)
 				result, apiErr := a.DoResponse(c, httpResponse, info)
 				require.Nil(t, apiErr)
+				assert.Empty(t, recorder.Header().Get("X-Gm-Request-Id"))
 				usage, ok := result.(*dto.Usage)
 				require.True(t, ok)
 				require.NotNil(t, usage.BillingUsage)

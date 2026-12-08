@@ -45,7 +45,7 @@ func ModelArkVideoCreateConvert() gin.HandlerFunc {
 			"output_format",
 			"service_tier", "generate_audio", "watermark", "return_last_frame",
 			"execution_expires_after", "draft", "tools", "safety_identifier",
-			"priority", "frames", "seed", "camera_fixed",
+			"priority", "frames", "seed", "camera_fixed", "omni_reference_task_type", "bitrate_mode",
 		); err != nil {
 			abortModelArkVideo(c, http.StatusBadRequest, "unsupported_parameter", err.Error())
 			return
@@ -53,6 +53,12 @@ func ModelArkVideoCreateConvert() gin.HandlerFunc {
 		if err := rejectUnknownModelArkVideoFields(body); err != nil {
 			abortModelArkVideo(c, http.StatusBadRequest, "unsupported_parameter", err.Error())
 			return
+		}
+		if value, present := body["omni_reference_task_type"]; present {
+			if _, ok := value.(string); !ok {
+				abortModelArkVideo(c, http.StatusBadRequest, "invalid_request", "omni_reference_task_type must be a string")
+				return
+			}
 		}
 		if err := decodeTypedVideoRequest(body, &request); err != nil {
 			abortModelArkVideo(c, http.StatusBadRequest, "invalid_request", "invalid request body")
@@ -67,12 +73,17 @@ func ModelArkVideoCreateConvert() gin.HandlerFunc {
 			abortModelArkVideo(c, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
+		// Keep the field visible to draft request validation before passing it through separately.
+		bitrateMode, _ := body["bitrate_mode"].(common.RawMessage)
 		relaycommon.SetVideoContractRequest(c, dto.VideoContractRequest{
-			ContractID: dto.VideoContractModelArkV3,
-			ModelArk:   &request,
+			ContractID:          dto.VideoContractModelArkV3,
+			ModelArk:            &request,
+			ModelArkBitrateMode: bitrateMode,
 		})
 		internalRequest := relaycommon.TaskSubmitReq{Model: request.Model, Prompt: prompt}
-		if request.Duration != nil {
+		// The generic task envelope carries fixed seconds only. The typed
+		// contract retains -1 for provider conversion and bounded pre-consumption.
+		if request.Duration != nil && *request.Duration > 0 {
 			internalRequest.Duration = *request.Duration
 		}
 		internalBody, err := common.Marshal(internalRequest)

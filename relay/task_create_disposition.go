@@ -42,6 +42,9 @@ func taskCreateHTTPDisposition(
 	if info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 		return jdCloudSeedanceCreateDisposition(status, body)
 	}
+	if info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolViduModelArkV3 {
+		return viduCreateDisposition(status, body)
+	}
 	if isVerifiedMoxingDraftRejection(info, status, body) {
 		return relaycommon.TaskCreateTerminalRejection
 	}

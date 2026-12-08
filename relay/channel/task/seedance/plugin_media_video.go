@@ -43,6 +43,16 @@ func decodeMediaPluginCreate(result any, request map[string]any, model string, p
 		for key, value := range request {
 			expected[key] = value
 		}
+		if taskType, ok := request["omni_reference_task_type"].(string); ok && (protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 || protocol == dto.VideoUpstreamProtocolMoxingModelArkV1) {
+			// Verify the plugin's mapping before accepting the priced wire body.
+			if mapped, supported := spec.omniReferenceTaskTypes[taskType]; supported {
+				expected["omni_reference_task_type"] = mapped
+			} else if taskType == "auto" && protocol == dto.VideoUpstreamProtocolMoxingModelArkV1 {
+				delete(expected, "omni_reference_task_type")
+			} else {
+				return nil, fmt.Errorf("the selected video model cannot perform the requested omni_reference_task_type")
+			}
+		}
 		if expected["generate_audio"] == nil {
 			expected["generate_audio"] = spec.defaultGenerateAudio
 		}
@@ -55,7 +65,8 @@ func decodeMediaPluginCreate(result any, request map[string]any, model string, p
 			}
 			if protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 {
 				expected["real_person_mode"] = true
-				if content, ok := expected["content"].([]any); ok {
+				// Older pinned FunCloud artifacts supplied reference for video inputs.
+				if content, ok := expected["content"].([]any); ok && spec.omniReferenceTaskTypes == nil {
 					for _, raw := range content {
 						if item, ok := raw.(map[string]any); ok && item["type"] == "video_url" {
 							expected["omni_reference_task_type"] = "reference"
@@ -74,6 +85,9 @@ func decodeMediaPluginCreate(result any, request map[string]any, model string, p
 		}
 		if err = validateOfficialPluginBillingRequest(wire, expected, model); err != nil {
 			return nil, err
+		}
+		if protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 {
+			probe = funCloudBillingProbe(wire, model)
 		}
 	} else {
 		for _, field := range [][2]string{{"duration", "duration_seconds"}, {"generate_audio", "with_audio"}, {"resolution", "resolution"}} {
@@ -105,5 +119,28 @@ func decodeMediaPluginCreate(result any, request map[string]any, model string, p
 			return nil, fmt.Errorf("media plugin body differs from the priced billing modes")
 		}
 	}
-	return &seedancePluginCreateConversion{body: data, probe: map[string]any{}}, nil
+	return &seedancePluginCreateConversion{body: data, probe: probe}, nil
+}
+
+// FunCloud 2.5 determines the effective duration from the accepted wire body.
+// A video edit follows the input even when the caller supplied fixed seconds.
+// An older artifact which explicitly sends "reference" retains that operation.
+func funCloudBillingProbe(wire map[string]any, model string) map[string]any {
+	probe := map[string]any{"billing_mode": "per-second"}
+	if wire["duration"] == float64(-1) || wire["draft"] == true {
+		probe["billing_mode"] = "per-token"
+	}
+	taskType, _ := wire["omni_reference_task_type"].(string)
+	if model == "seedance-2-5" && (taskType == "" || taskType == "auto" || taskType == "edit") {
+		content, _ := wire["content"].([]any)
+		for _, entry := range content {
+			item, _ := entry.(map[string]any)
+			if item["type"] == "video_url" {
+				probe["duration_seconds"] = -1
+				probe["billing_mode"] = "per-token"
+				break
+			}
+		}
+	}
+	return probe
 }

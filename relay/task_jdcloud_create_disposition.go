@@ -19,8 +19,13 @@ func jdCloudSeedanceCreateDisposition(status int, body []byte) relaycommon.TaskC
 	}
 	var rejection map[string]string
 	if err := common.Unmarshal(envelope["error"], &rejection); err != nil ||
-		rejection["code"] != "InvalidParameter" || strings.TrimSpace(rejection["message"]) == "" ||
+		strings.TrimSpace(rejection["message"]) == "" ||
 		(rejection["type"] != "" && rejection["type"] != "BadRequest") {
+		return relaycommon.TaskCreateOutcomeUnknown
+	}
+	switch rejection["code"] {
+	case "InvalidParameter", "InvalidParameter.TaskTypeConstraint":
+	default:
 		return relaycommon.TaskCreateOutcomeUnknown
 	}
 	for field := range rejection {

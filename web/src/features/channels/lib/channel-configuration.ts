@@ -59,6 +59,7 @@ const CONFIGURATION_BLOCKS = {
       'param_override',
       'request_plugins',
       'header_override',
+      'upstream_response_header_filters',
     ],
   },
   requestProcessing: {
@@ -168,6 +169,7 @@ export function getChannelConfigurationState(
       hasConfiguredJson(values.status_code_mapping) ||
       hasConfiguredJson(values.param_override) ||
       Boolean(values.request_plugins?.length) ||
+      Boolean(values.upstream_response_header_filters?.trim()) ||
       hasConfiguredJson(values.header_override),
     requestProcessing: Boolean(
       (values.type === 1 && values.force_format) ||

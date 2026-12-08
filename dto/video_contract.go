@@ -1,5 +1,7 @@
 package dto
 
+import "encoding/json"
+
 type VideoContractID string
 
 const (
@@ -13,6 +15,8 @@ type VideoContractRequest struct {
 	ModelArk   *ModelArkVideoCreateRequest
 	Kling      *KlingVideoCreateRequest
 	Jimeng     *JimengVideoCreateRequest
+	// JD-only extension, kept outside the shared request so plugins never decode opaque JSON.
+	ModelArkBitrateMode json.RawMessage `json:"bitrate_mode,omitempty"`
 }
 
 type VideoMediaURL struct {
@@ -37,6 +41,7 @@ type ModelArkVideoContent struct {
 type ModelArkVideoCreateRequest struct {
 	Model                 string                 `json:"model"`
 	Content               []ModelArkVideoContent `json:"content"`
+	OmniReferenceTaskType *string                `json:"omni_reference_task_type,omitempty"`
 	CallbackURL           *string                `json:"callback_url,omitempty"`
 	Duration              *int                   `json:"duration,omitempty"`
 	Resolution            *string                `json:"resolution,omitempty"`

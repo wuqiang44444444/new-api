@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-09-07
+last-reviewed: 2026-12-08
 ---
 
 # FunCloud 模型价格与计费
@@ -11,6 +11,8 @@ last-reviewed: 2026-09-07
 见[原始技术文档整理](FunCloud供应商原始技术文档整理.md)。不能直接沿用本表作为 V3 上游账单依据；
 V3 已增加纯参数表达式无需 Token 上限的窄接线；Token 表达式继续要求预扣上限，结算复用现有冻结快照。
 用户确认 V3 计费与当前 FunCloud 一致；独立测试模型复制对应现有价格与上限，原模型价格不变。
+
+FunCloud 2.5 带参考视频时，显式 `edit`、`auto` 以及省略任务类型都会按编辑执行。即使客户提交固定秒数，平台也按智能时长冻结 `per-token` 和 30 秒预估上界，按渠道价格表达式预扣并依实际用量结算。显式 `extend` 保留客户提交的时长。计费依据取自经宿主核对的实际出站请求，FunCloud 2.0 的固定时长编辑仍按秒计费。[FunCloud 2.5 接口说明](https://docs.leonecloud.com/docs/seedance-2-5/)
 
 ## 1. Provider 价格
 

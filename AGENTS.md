@@ -46,7 +46,7 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 - **NEWAPI 原生能力**：上游已经提供的 Router、DTO、Relay、Provider adapter、模型发现和计费语义继续以上游代码为权威。本地代码不得包装、复制、收紧或为原生入口增加 Link 模型推断。
 - **Link 类型化合同**：Link 只承载本地明确支持的扩展入口。Seedance 由专用 ChannelType 和代码协议
   注册表达；技术人员线下审核模型兼容性，管理员按明确结论配置。
-- **统一北向协议优先**：Link 已发布北向协议定义客户请求形状和字段语义；南向代码 adapter 必须吸收
+- **统一北向协议优先**：Link 视频创建以官方 ModelArk V3 接口为标准，校验职责见[硬约束第 2 节](docs/00-context/硬约束.md#2-原生能力与-link-边界)。南向代码 adapter 必须吸收
   Provider 的字段、路径和必填性差异，不得要求客户按 Provider 或模型改变请求结构。该规则不允许透传
   合同外 Provider 私有参数，也不允许静默改变其它北向字段语义。
 - 两类能力可以共享鉴权、渠道、Task、计费、资源和日志底座，但不得互相推断、兼容降级或建立第二套公共状态。

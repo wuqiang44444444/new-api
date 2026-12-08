@@ -115,6 +115,9 @@ func TestAzureImageRetryFinalErrorEvent(t *testing.T) {
 			require.NoError(t, fixture.db.First(&first, fixture.user.Id).Error)
 			first.Id, first.Type, first.Models, first.Group = 149, constant.ChannelTypeAzure, "gpt-image-2", "default"
 			first.Priority = common.GetPointer(int64(1))
+			if tc.secondStatus == http.StatusOK {
+				first.Setting = common.GetPointer(`{"upstream_response_header_filters":["x-client-visible"]}`)
+			}
 			if tc.noCandidates {
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					fixture.calls.Add(1)
@@ -142,6 +145,12 @@ func TestAzureImageRetryFinalErrorEvent(t *testing.T) {
 				}
 				w.Header().Set("apim-request-id", "attempt-two")
 				w.Header().Set("Content-Type", "application/json")
+				if tc.secondStatus == http.StatusOK {
+					assert.Equal(t, first.Key, r.Header.Get("api-key"))
+					w.Header().Set("X-Gm-Model-Served", "private-upstream")
+					w.Header().Set("X-Client-Visible", "final-channel")
+					w.Header().Set("Access-Control-Expose-Headers", "x-gm-model-served, x-client-visible")
+				}
 				w.WriteHeader(tc.secondStatus)
 				if tc.secondStatus == 200 {
 					_, _ = io.WriteString(w, `{"created":1700000000,"data":[{"b64_json":"aW1hZ2U="}],"usage":{"input_tokens":12,"output_tokens":20,"total_tokens":32}}`)
@@ -153,6 +162,9 @@ func TestAzureImageRetryFinalErrorEvent(t *testing.T) {
 			second := first
 			second.Id, second.BaseURL, second.Priority = 155, &provider.URL, common.GetPointer(int64(0))
 			second.StatusCodeMapping = &tc.mapping
+			if tc.secondStatus == http.StatusOK {
+				second.Setting = common.GetPointer(`{"upstream_response_header_filters":["x-gm-*","apim-request-id"]}`)
+			}
 			require.NoError(t, fixture.db.Create(&second).Error)
 			for _, channel := range []model.Channel{first, second} {
 				require.NoError(t, fixture.db.Create(&model.Ability{Group: "default", Model: "gpt-image-2", ChannelId: channel.Id, Enabled: true, Priority: channel.Priority}).Error)
@@ -174,7 +186,12 @@ func TestAzureImageRetryFinalErrorEvent(t *testing.T) {
 				common.SetContextKey(c, constant.ContextKeyTokenKey, fixture.token.Key)
 				clienterrlog.MarkAuthPassed(c, clienterrlog.AuthSourceAPIToken)
 				require.Nil(t, middleware.SetupContextForSelectedChannel(c, &first, "gpt-image-2"))
-			}, func(c *gin.Context) { Relay(c, types.RelayFormatOpenAIImage) })
+			}, func(c *gin.Context) {
+				Relay(c, types.RelayFormatOpenAIImage)
+				if tc.secondStatus == http.StatusOK {
+					assert.Equal(t, "attempt-two", c.GetString(common.UpstreamRequestIdKey))
+				}
+			})
 			response := submitNativeImageCreate(t, engine, "/v1/images/edits", `{"model":"gpt-image-2","prompt":"synthetic drawing","images":[{"image_url":"https://example.com/image.png"}]}`, false)
 			require.Equal(t, tc.clientStatus, response.Code, response.Body.String())
 			assert.EqualValues(t, 1, fixture.calls.Load())
@@ -186,6 +203,10 @@ func TestAzureImageRetryFinalErrorEvent(t *testing.T) {
 			var logs []model.Log
 			require.NoError(t, fixture.db.Where("request_id = ? AND type = ?", "native-retry-request", model.LogTypeError).Order("id ASC").Find(&logs).Error)
 			if tc.clientStatus == 200 {
+				assert.Empty(t, response.Header().Get("X-Gm-Model-Served"))
+				assert.Empty(t, response.Header().Get("apim-request-id"))
+				assert.Equal(t, "final-channel", response.Header().Get("X-Client-Visible"))
+				assert.Equal(t, "x-client-visible", response.Header().Get("Access-Control-Expose-Headers"))
 				assert.Zero(t, sink.Health().Accepted)
 				require.Len(t, logs, 1)
 				return

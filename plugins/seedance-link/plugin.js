@@ -314,6 +314,7 @@ const MODEL_SPECS = [
 ];
 
 const MODELARK_RATIOS = ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"];
+const OMNI_TASK_TYPES = { auto: "auto", reference: "reference", edit: "edit", extend: "extend" };
 const OFFICIAL_DEFAULT_METADATA = {
   minDuration: 1,
   maxDuration: 60,
@@ -327,6 +328,24 @@ const OFFICIAL_DEFAULT_METADATA = {
   allowSeed: true,
   allowCameraFixed: true,
   fullModelArk: true,
+};
+const JDCLOUD_DEFAULT_MODEL_METADATA = {
+  ...OFFICIAL_DEFAULT_METADATA,
+  resolutions: [],
+  freeResolution: true,
+  suggestedResolutions: ["480p", "720p", "1080p"],
+  allowCameraFixed: false,
+  fullModelArk: false,
+  outputFormats: ["mp4", "mov"],
+  modelArkFields: ["return_last_frame", "execution_expires_after", "tools"],
+  allowPriority: true,
+  deleteVideo: false,
+};
+const JDCLOUD_MODEL_METADATA = {
+  "sdan-2.5-ry": {
+    ...JDCLOUD_DEFAULT_MODEL_METADATA,
+    omniReferenceTaskTypes: { reference: "reference" },
+  },
 };
 const OFFICIAL_BASE_METADATA = {
   minDuration: 4,
@@ -348,6 +367,7 @@ for (const prefix of ["doubao", "dreamina"]) {
   OFFICIAL_MODEL_METADATA[prefix + "-seedance-2-0-mini-260615"] = OFFICIAL_BASE_METADATA;
   OFFICIAL_MODEL_METADATA[prefix + "-seedance-2-5-260628"] = {
     ...OFFICIAL_BASE_METADATA,
+    omniReferenceTaskTypes: OMNI_TASK_TYPES,
     resolutions: ["480p", "720p", "1080p"],
     maxDuration: 30,
     intelligentDuration: true,
@@ -427,11 +447,13 @@ const MOXING_MODEL_METADATA = Object.fromEntries(
 // Moxing model pages distinguish exhaustive supported values from suggestions.
 // Suggestions must never become a request rejection rule.
 Object.assign(MOXING_MODEL_METADATA["doubao-seedance-2-0-260128-0818"], {
+  omniReferenceTaskTypes: { auto: "auto", edit: "editing", extend: "extension" },
   freeResolution: false,
   resolutions: ["480p", "720p", "1080p", "4k"],
   omitOutputFormat: true,
 });
 Object.assign(MOXING_MODEL_METADATA["doubao-seedance-2-5-260628"], {
+  omniReferenceTaskTypes: { auto: "auto", edit: "edit", extend: "extend" },
   freeResolution: false,
   resolutions: ["480p", "720p"],
 });
@@ -460,6 +482,7 @@ const FUNCLOUD_MODEL_METADATA = Object.fromEntries(
     {
       minDuration: 4,
       maxDuration: model === "seedance-2-5" ? 30 : 15,
+      omniReferenceTaskTypes: model === "seedance-2-5" || model === "seedance-2-0" ? OMNI_TASK_TYPES : { auto: "auto" },
       intelligentDuration: model === "seedance-2-5",
       intelligentDurationSeconds: model === "seedance-2-5" ? 30 : 15,
       defaultDuration: 5,
@@ -490,6 +513,7 @@ const SYNLINK_MODEL_METADATA = Object.fromEntries(
       // Synlink delegates model limits to ModelArk. Common request examples
       // are not an exhaustive capability list for every model.
       ...OFFICIAL_MODEL_METADATA[model],
+      omniReferenceTaskTypes: {},
       intelligentDuration: false,
       allowSeed: false,
       outputFormats: [],
@@ -523,6 +547,7 @@ for (const region of ["", "ab-"]) {
       ratios: MODELARK_RATIOS,
       maxImages: extended ? 30 : 9, maxVideos: extended ? 10 : 3, maxAudios: extended ? 10 : 3,
       allowVideos: true, allowAudios: true, allowGenerateAudio: true, allowWatermark: true,
+      omniReferenceTaskTypes: extended ? OMNI_TASK_TYPES : {},
       modelArkFields: ["callback_url", "return_last_frame", "execution_expires_after", "tools", "safety_identifier"],
       deleteVideo: false,
     };
@@ -537,7 +562,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.6.6",
+  version: "1.7.1",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -558,20 +583,10 @@ export const meta = {
       {
         protocol: "jdcloud_modelark_v3",
         label: "JD Cloud ModelArk V3",
-        models: [],
         modelPolicy: "configured",
-        defaultModelMetadata: {
-          ...OFFICIAL_DEFAULT_METADATA,
-          resolutions: [],
-          freeResolution: true,
-          suggestedResolutions: ["480p", "720p", "1080p"],
-          allowCameraFixed: false,
-          fullModelArk: false,
-          outputFormats: ["mp4", "mov"],
-          modelArkFields: ["return_last_frame", "execution_expires_after", "tools"],
-          allowPriority: true,
-          deleteVideo: false,
-        },
+        models: Object.keys(JDCLOUD_MODEL_METADATA),
+        modelMetadata: JDCLOUD_MODEL_METADATA,
+        defaultModelMetadata: JDCLOUD_DEFAULT_MODEL_METADATA,
         assetProtocols: ["none"],
         defaultAssetProtocol: "none",
       },
@@ -1535,6 +1550,18 @@ function validateMediaModelRequest(request, spec, fullModelArk, allowDraft = fal
   if (!spec.allowAudioOnly && count.audio_url && !count.image_url && !count.video_url)
     throw new Error("audio-only input is not supported by the selected customer model");
 }
+function applyMediaTaskType(body, spec) {
+  const taskType = body.omni_reference_task_type;
+  if (taskType == null) return;
+  const mapping = spec.omniReferenceTaskTypes || {};
+  if (Object.prototype.hasOwnProperty.call(mapping, taskType)) {
+    body.omni_reference_task_type = mapping[taskType];
+  } else if (taskType === "auto") {
+    delete body.omni_reference_task_type;
+  } else {
+    throw new Error("the selected video model cannot perform the requested omni_reference_task_type");
+  }
+}
 function buildMoxingVideoCreate(input) {
   const spec = MOXING_MODEL_METADATA[input.providerModel];
   if (spec) {
@@ -1543,6 +1570,7 @@ function buildMoxingVideoCreate(input) {
   }
   validateMediaModelRequest(input.request, spec, true);
   const body = { ...input.request, model: input.providerModel };
+  applyMediaTaskType(body, spec);
   if (body.generate_audio == null) body.generate_audio = spec.defaultGenerateAudio;
   if (body.duration == null && body.frames == null) body.duration = spec.defaultDuration;
   return { body, probe: {}, createPath: "/v1/media/generations", queryPath: "/v1/media/tasks/{task_id}" };
@@ -1930,11 +1958,11 @@ function buildFunCloudVideoCreate(input) {
   }
   validateMediaModelRequest(input.northRequest || input.request, spec, false, true);
   const body = { ...input.request, model: input.providerModel };
+  applyMediaTaskType(body, spec);
   if (body.duration == null) body.duration = spec.defaultDuration;
   if (!body.resolution) body.resolution = "720p";
   if (body.generate_audio == null) body.generate_audio = spec.defaultGenerateAudio;
   body.real_person_mode = true;
-  if ((body.content || []).some((item) => item.type === "video_url")) body.omni_reference_task_type = "reference";
   return { body, probe: {}, createPath: "/api/v3/contents/generations/tasks", queryPath: "/api/v3/contents/generations/tasks/{task_id}" };
 }
 function parseFunCloudVideoCreate(input) {
@@ -2154,7 +2182,7 @@ function buildViduVideoCreate(input) {
   if (final) return { body: final, probe: {}, createPath: "/api/v3/contents/generations/tasks", queryPath: "/api/v3/contents/generations/tasks/{task_id}" };
   const body = { ...input.request, model: input.providerModel };
   const request = { ...(input.northRequest || input.request) };
-  const fields = ["model", "content", "duration", "resolution", "ratio", "generate_audio", "watermark", "draft", ...spec.modelArkFields];
+  const fields = ["model", "content", "duration", "resolution", "ratio", "generate_audio", "watermark", "draft", "omni_reference_task_type", ...spec.modelArkFields];
   for (const key of Object.keys(request))
     if (!fields.includes(key)) throw new Error("request contains a parameter not published for this video protocol");
   if (request.resolution != null) request.resolution = request.resolution.toLowerCase();

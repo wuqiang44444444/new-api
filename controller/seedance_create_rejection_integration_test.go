@@ -31,9 +31,14 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 		rejected bool
 	}{
 		{"TokenSave group permission", kitdto.VideoUpstreamProtocolTokenSaveMediaTaskV1, 403, `{"error":{"code":"group_model_permission_denied","message":"Model unavailable in current group"}}`, true},
+		{"Vidu verified authentication rejection", kitdto.VideoUpstreamProtocolViduModelArkV3, 401, `{"code":401,"reason":"Unauthorized","message":"unauthorized","metadata":{"trace_id":"fixture"}}`, true},
+		{"Vidu empty forbidden retains hold", kitdto.VideoUpstreamProtocolViduModelArkV3, 403, "", false},
+		{"Vidu unverified parameter error retains hold", kitdto.VideoUpstreamProtocolViduModelArkV3, 400, `{"code":400,"reason":"InvalidParameter","message":"invalid task type"}`, false},
+		{"Vidu conflicting task identity retains hold", kitdto.VideoUpstreamProtocolViduModelArkV3, 401, `{"code":401,"reason":"Unauthorized","message":"unauthorized","metadata":{"trace_id":"fixture","task_id":"opaque"}}`, false},
 		{"official inactive key", kitdto.VideoUpstreamProtocolModelArkV3Volcengine, 401, `{"error":{"code":"AuthenticationError","message":"The API key status is not active."}}`, true},
 		{"CMCC invalid key", kitdto.VideoUpstreamProtocolModelArkV3CMCC, 403, `{"message":"api key is invalid"}`, true},
 		{"JD Cloud invalid parameter", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"error":{"code":"InvalidParameter","message":"frames is not supported for model doubao-seedance-2-5. Request id: jd-fixture-request","param":"frames","type":"BadRequest"}}`, true},
+		{"JD Cloud task type constraint", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"error":{"code":"InvalidParameter.TaskTypeConstraint","message":"edit requires a reference video. Request id: jd-fixture-request","param":"omni_reference_task_type","type":"BadRequest"}}`, true},
 		{"JD Cloud contradictory upstream ID", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"upstream_id":"cgt-fixture","error":{"code":"InvalidParameter","message":"frames is not supported","param":"frames","type":"BadRequest"}}`, false},
 		{"JD Cloud contradictory nested ID", kitdto.VideoUpstreamProtocolJDCloudModelArkV3, 400, `{"error":{"task_id":"cgt-fixture","code":"InvalidParameter","message":"frames is not supported","param":"frames","type":"BadRequest"}}`, false},
 		{"conflicting task id retains hold", kitdto.VideoUpstreamProtocolTokenSaveMediaTaskV1, 403, `{"data":{"task_id":"provider-task-1"},"error":{"code":"group_model_permission_denied","message":"Model unavailable in current group"}}`, false},
@@ -90,6 +95,8 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 					assert.Equal(t, "/v1/task/contents/generations/tasks", r.URL.Path)
 					assert.Contains(t, string(body), `"model":"sdan-2.5-ry"`)
 					assert.Contains(t, string(body), `"frames":121`)
+					assert.Contains(t, string(body), `"omni_reference_task_type":"edit"`)
+					assert.Contains(t, string(body), `"bitrate_mode":"high"`)
 					assert.Contains(t, string(body), `"camera_fixed":false`)
 					assert.Contains(t, string(body), `"seed":0`)
 					assert.Contains(t, string(body), `"tools":[]`)
@@ -100,6 +107,9 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 			}))
 			defer server.Close()
 			providerModel := "doubao-seedance-2-0-260128"
+			if tc.protocol == kitdto.VideoUpstreamProtocolViduModelArkV3 {
+				providerModel = "viduq3.1-drama-std"
+			}
 			if tc.protocol == kitdto.VideoUpstreamProtocolModelArkV3CMCC {
 				providerModel = model.CMCCSeedance20ProviderModel
 			}
@@ -116,7 +126,7 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			input := `{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"duration":4,"resolution":"480p"}`
 			if tc.protocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
-				input = `{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"frames":121,"resolution":"480p","seed":0,"camera_fixed":false,"tools":[]}`
+				input = `{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"frames":121,"resolution":"480p","seed":0,"camera_fixed":false,"tools":[],"omni_reference_task_type":"edit","bitrate_mode":"high"}`
 			}
 			request := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", bytes.NewBufferString(input))
 			request.Header.Set("Content-Type", "application/json")
@@ -140,8 +150,13 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 				}
 				assert.Equal(t, wantStatus, recorder.Code, recorder.Body.String())
 				if tc.protocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
-					assert.Contains(t, recorder.Body.String(), `"code":"InvalidParameter"`)
-					assert.Contains(t, recorder.Body.String(), "frames is not supported")
+					if tc.name == "JD Cloud task type constraint" {
+						assert.Contains(t, recorder.Body.String(), `"code":"InvalidParameter.TaskTypeConstraint"`)
+						assert.Contains(t, recorder.Body.String(), "edit requires a reference video")
+					} else {
+						assert.Contains(t, recorder.Body.String(), `"code":"InvalidParameter"`)
+						assert.Contains(t, recorder.Body.String(), "frames is not supported")
+					}
 					assert.NotContains(t, recorder.Body.String(), "doubao-seedance")
 					assert.NotContains(t, recorder.Body.String(), "jd-fixture-request")
 				}

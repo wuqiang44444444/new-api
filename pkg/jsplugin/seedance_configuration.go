@@ -177,7 +177,7 @@ func decodeSeedanceChannelConfiguration(value any, apiVersion int, protocols, ho
 			}
 		}
 		for _, spec := range specs {
-			if _, err = seedanceConfigurationObject(spec, "ModelArk metadata", "modelArkFields", "allowFrameImages", "maxPromptLength", "omitDurationMaximum", "publishGenerateAudioDefault", "allowReturnLastFrame", "allowPriority", "deleteVideo", "defaultDuration", "intelligentDurationSeconds", "defaultGenerateAudio", "allowAudioOnly", "maxTotalMedia", "minDuration", "maxDuration", "intelligentDuration", "durationRequired", "resolutions", "suggestedResolutions", "resolutionRequired", "freeResolution", "ratios", "ratioRequired", "maxImages", "maxVideos", "minImages", "maxAudios", "allowVideos", "allowAudios", "allowGenerateAudio", "allowWatermark", "allowSeed", "allowCameraFixed", "outputFormats", "omitOutputFormat", "fullModelArk"); err != nil {
+			if _, err = seedanceConfigurationObject(spec, "ModelArk metadata", "omniReferenceTaskTypes", "modelArkFields", "allowFrameImages", "maxPromptLength", "omitDurationMaximum", "publishGenerateAudioDefault", "allowReturnLastFrame", "allowPriority", "deleteVideo", "defaultDuration", "intelligentDurationSeconds", "defaultGenerateAudio", "allowAudioOnly", "maxTotalMedia", "minDuration", "maxDuration", "intelligentDuration", "durationRequired", "resolutions", "suggestedResolutions", "resolutionRequired", "freeResolution", "ratios", "ratioRequired", "maxImages", "maxVideos", "minImages", "maxAudios", "allowVideos", "allowAudios", "allowGenerateAudio", "allowWatermark", "allowSeed", "allowCameraFixed", "outputFormats", "omitOutputFormat", "fullModelArk"); err != nil {
 				return nil, err
 			}
 		}
@@ -334,14 +334,14 @@ func (configuration *SeedanceChannelConfiguration) validate(protocols, hostAsset
 			if !models[model] {
 				return fmt.Errorf("model metadata must reference a declared Provider model")
 			}
-			if err := spec.validate(); err != nil {
+			if err := spec.validate(video.Protocol); err != nil {
 				return err
 			}
 		}
 		if video.DefaultModelMetadata != nil && video.ModelPolicy != "configured" {
 			return fmt.Errorf("default model metadata requires explicitly configured Provider models")
 		}
-		if err := video.DefaultModelMetadata.validate(); err != nil {
+		if err := video.DefaultModelMetadata.validate(video.Protocol); err != nil {
 			return err
 		}
 		pairs := make(map[string]bool, len(video.AssetProtocols))

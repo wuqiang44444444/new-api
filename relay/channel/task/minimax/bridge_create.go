@@ -58,6 +58,14 @@ func (a *TaskAdaptor) ensureCreateConversion(requestContext *gin.Context, info *
 		info.UpstreamModelName = upstreamModel
 	}
 	providerRequest := service.HostedVideoProviderRequest(requestContext, contract.ModelArk)
+	if taskType := providerRequest.OmniReferenceTaskType; taskType != nil {
+		if *taskType != "auto" {
+			return nil, relaycommon.NewVideoContractError("invalid_request", "the selected video model cannot perform the requested omni_reference_task_type")
+		}
+		requestCopy := *providerRequest
+		requestCopy.OmniReferenceTaskType = nil
+		providerRequest = &requestCopy
+	}
 	requestBytes, err := common.Marshal(providerRequest)
 	if err != nil {
 		return nil, err

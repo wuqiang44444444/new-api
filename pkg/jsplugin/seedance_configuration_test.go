@@ -67,6 +67,7 @@ func TestSeedanceConfigurationRejectsInvalidDeclarations(t *testing.T) {
 		{"unimplemented asset operation", `protocol: "test_assets"`, `protocol: "missing_assets"`, "unsupported asset configuration"},
 		{"undeclared pairing", `assetProtocols: ["test_assets", "none"]`, `assetProtocols: ["unknown"]`, "unknown or duplicate asset pairing"},
 		{"invalid default", `defaultAssetProtocol: "test_assets"`, `defaultAssetProtocol: "unknown"`, "default asset protocol"},
+		{"task type unavailable on wire", `minDuration: 4`, `omniReferenceTaskTypes: {edit: "edit"}, minDuration: 4`, "cannot perform an explicit ModelArk task type"},
 		{"duplicate models", `models: ["provider-one"]`, `models: ["provider-one", "provider-one"]`, "duplicate Provider model"},
 		{"empty models", `models: ["provider-one"]`, `models: []`, "Provider models"},
 		{"missing protocol configuration", `videos: [{`, `videos: [{`, ""},
@@ -151,6 +152,11 @@ func TestSeedanceConfigurationRequiresCompleteMetadata(t *testing.T) {
 }`)
 		_, _, err := CompileSeedanceExtension(source, Options{}, contract)
 		require.ErrorContains(t, err, "require default model metadata")
+	})
+
+	t.Run("configured default cannot advertise an unavailable operation", func(t *testing.T) {
+		_, _, err := CompileSeedanceExtension(configuration("[]", "", `{omniReferenceTaskTypes:{extend:"extend"}}`), Options{}, contract)
+		require.ErrorContains(t, err, "cannot perform an explicit ModelArk task type")
 	})
 
 	t.Run("configured default with enumerated override compiles", func(t *testing.T) {

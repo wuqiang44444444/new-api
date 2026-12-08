@@ -3121,6 +3121,60 @@ test('header passthrough quick option confirms before writing the wildcard rule 
   expect(JSON.parse(payload.header_override)).toEqual({ '*': true })
 })
 
+test.each([
+  [
+    'saves exact and prefix rules',
+    ' x-gm-* \n\nX-Debug',
+    ['x-gm-*', 'X-Debug'],
+  ],
+  ['clears saved rules', '', undefined],
+])(
+  'upstream response header filters reopen and %s',
+  async (_, input, rules) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    editingChannel.setting = JSON.stringify({
+      upstream_response_header_filters: ['x-example-*'],
+    })
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+    const filters = screen.getByRole('textbox', {
+      name: 'Upstream Response Header Filters',
+    })
+    expect(filters).toHaveValue('x-example-*')
+    await user.clear(filters)
+    if (input) await user.type(filters, input)
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    const payload = put.mock.calls[0]?.[1] as { setting: string }
+    expect(
+      JSON.parse(payload.setting).upstream_response_header_filters
+    ).toEqual(rules)
+  }
+)
+
+test('an invalid upstream response header wildcard stays in the form for correction', async () => {
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  const filters = screen.getByRole('textbox', {
+    name: 'Upstream Response Header Filters',
+  })
+  await user.type(filters, 'x-*-debug')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(filters).toHaveAttribute('aria-invalid', 'true'))
+  expect(filters).toHaveAccessibleDescription(
+    /Use a header name or a prefix ending in \* on each line/
+  )
+  expect(filters).toHaveValue('x-*-debug')
+  expect(put).not.toHaveBeenCalled()
+})
+
 test('the header override passthrough template button confirms before filling the wildcard rule', async () => {
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)

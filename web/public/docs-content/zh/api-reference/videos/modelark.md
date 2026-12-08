@@ -301,6 +301,8 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 | `tools`                   | array   | 否       | 工具数组；每项当前只允许 `type`，可用类型由模型合同决定                                         |
 | `safety_identifier`       | string  | 否       | 调用方安全标识；仅模型公开时可用                                                                |
 | `priority`                | integer | 否       | `0`～`9`；仅模型公开时可用                                                                      |
+| `omni_reference_task_type` | string | 否 | `auto` 自动判断，`reference` 参考生成，`edit` 编辑参考视频，`extend` 延长参考视频。模型目录公布已确认的取值。使用 `draft_task` 提交成片时省略。 |
+| `bitrate_mode` | JSON | 否 | 本站条件扩展。模型目录列出该字段时，原样传递所提供的值，包括 `null`。目录未列出时，服务端忽略该值。使用 `draft_task` 提交成片时省略。 |
 | `frames`                  | integer | 否       | `29`～`289` 且满足 `25 + 4n`；与 `duration` 同时存在时按模型合同处理                            |
 | `seed`                    | integer | 否       | `-1`～`2147483647`                                                                              |
 | `camera_fixed`            | boolean | 否       | 是否固定相机；仅模型公开时可用                                                                  |
@@ -309,8 +311,9 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 `api.video.creation.parameters` 组装请求；不要提交后再静默删字段重试。
 其中 `fixed_value` 为固定值，`default_value` 为缺省值，`special_values` 表示额外允许的特殊值。
 只有 `duration.special_values` 明确含 `-1` 时才能请求智能时长；需要固定输出时长时直接传合法正整数。
-`additional_properties=false` 时，列表外字段直接返回
-`400 unsupported_parameter`。
+`additional_properties=false` 时，请求仍须遵循 ModelArk V3 的字段范围和组合限制。合同外字段返回
+`400 unsupported_parameter`。目录列出该模型已确认的能力。可在同一生成请求提供 `omni_reference_task_type`
+和 `bitrate_mode`，两者各自按上表生效。
 
 字段的生效条件见上表。
 例如是否返回末帧仍需检查成功响应中是否实际存在 `last_frame_url`，不能仅凭提交了字段就假定结果存在。
@@ -363,6 +366,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 轮询至 `status: "succeeded"` 且 `draft: true` 后，继续用同一 API Key 和同一客户模型提交成片。
 将第一次返回的本站 `id` 填入 `draft_task.id`，并显式指定目标分辨率。样片引用须是唯一内容项，
 提示词、素材、画幅和时长等沿用原任务。成片请求可省略 `draft` 或传 `false`。
+同时提供 `omni_reference_task_type` 或 `bitrate_mode` 会返回 `400 invalid_request`，其中 `bitrate_mode: null` 也算已提供。
 
 ```json
 {

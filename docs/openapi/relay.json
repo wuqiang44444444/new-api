@@ -3347,7 +3347,7 @@
             }
           },
           "400": {
-            "description": "请求无效。托管引用的类型、归属、状态或媒体槽位无效时返回 invalid_video_parameter。",
+            "description": "请求无效。使用 draft_task 提交成片时，若同时传入任务类型或码率参数，则返回 invalid_request。托管引用的类型、归属、状态或媒体槽位无效时返回 invalid_video_parameter。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4811,7 +4811,7 @@
           },
           "additional_properties": {
             "type": "boolean",
-            "description": "为 false 时，parameters 未登记的字段不受支持。"
+            "description": "为 false 时，请求须遵循对应视频协议的字段范围和组合限制。parameters 列出该客户模型已确认的参数。ModelArk V3 会拒绝合同外字段，目录未列出的条件扩展按创建接口规则处理。"
           },
           "parameters": {
             "type": "array",
@@ -4841,13 +4841,15 @@
           },
           "type": {
             "type": "string",
+            "description": "参数类型。any 表示可提供任意 JSON 值，包括 null。字段的生效条件见对应操作文档。",
             "enum": [
               "string",
               "integer",
               "boolean",
               "array",
               "object",
-              "file"
+              "file",
+              "any"
             ]
           },
           "required": {
@@ -8221,6 +8223,14 @@
             "minimum": -1,
             "maximum": 3600,
             "description": "视频时长；0 无效，仅当模型 special_values 包含 -1 时支持智能时长。逐模型范围与默认值以 api.video 为准：H3 为 4–15 秒（默认 6，不支持 -1）；Seedance V 为 4–15 或 4–30 秒（默认 5，支持 -1）。"
+          },
+          "omni_reference_task_type": {
+            "type": "string",
+            "enum": ["auto", "reference", "edit", "extend"],
+            "description": "自动判断、参考生成、视频编辑或视频延长。具体模型支持的操作见模型目录。与 draft_task 互斥。"
+          },
+          "bitrate_mode": {
+            "description": "本站条件扩展。模型目录列出此字段时，原样传递所提供的 JSON 值，包括 null。目录未列出时，服务端忽略该字段。此字段与 draft_task 互斥。"
           },
           "callback_url": {
             "type": "string",

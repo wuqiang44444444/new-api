@@ -21,6 +21,7 @@ func readModelArkVideoBody(c *gin.Context, body *map[string]any) error {
 	if err != nil {
 		return errors.New("invalid content type")
 	}
+	var fields map[string]common.RawMessage
 	files := map[string][]byte{}
 	types := map[string]string{}
 	if mediaType == "multipart/form-data" {
@@ -56,7 +57,7 @@ func readModelArkVideoBody(c *gin.Context, body *map[string]any) error {
 				return errors.New("multipart part exceeds the transport size limit")
 			}
 			if name == "request" {
-				if part.FileName() != "" || common.Unmarshal(data, body) != nil {
+				if part.FileName() != "" || common.Unmarshal(data, &fields) != nil {
 					return errors.New("request must be a ModelArk JSON form field")
 				}
 				continue
@@ -78,11 +79,23 @@ func readModelArkVideoBody(c *gin.Context, body *map[string]any) error {
 			return errors.New("multipart request requires a request JSON field")
 		}
 	} else if mediaType == "application/json" {
-		if err := common.UnmarshalBodyReusable(c, body); err != nil {
+		if err := common.UnmarshalBodyReusable(c, &fields); err != nil {
 			return err
 		}
 	} else {
 		return errors.New("expected application/json or multipart/form-data")
+	}
+	*body = make(map[string]any, len(fields))
+	for key, raw := range fields {
+		if key == "bitrate_mode" {
+			(*body)[key] = raw
+			continue
+		}
+		var value any
+		if err := common.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		(*body)[key] = value
 	}
 	content, _ := (*body)["content"].([]any)
 	used := map[string]bool{}

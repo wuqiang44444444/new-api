@@ -3,12 +3,15 @@ package jsplugin
 import (
 	"fmt"
 	"strings"
+
+	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 // SeedanceVideoModelMetadata describes the existing published ModelArk fields.
 // It cannot create routes, customer models, prices or Provider-private fields.
 type SeedanceVideoModelMetadata struct {
-	ModelArkFields []string `json:"modelArkFields,omitempty"`
+	OmniReferenceTaskTypes map[string]string `json:"omniReferenceTaskTypes,omitempty"`
+	ModelArkFields         []string          `json:"modelArkFields,omitempty"`
 
 	AllowFrameImages            bool     `json:"allowFrameImages,omitempty"`
 	MaxPromptLength             int      `json:"maxPromptLength,omitempty"`
@@ -47,9 +50,30 @@ type SeedanceVideoModelMetadata struct {
 	FullModelArk                bool     `json:"fullModelArk,omitempty"`
 }
 
-func (spec *SeedanceVideoModelMetadata) validate() error {
+func (spec *SeedanceVideoModelMetadata) validate(videoProtocol string) error {
 	if spec == nil {
 		return nil
+	}
+	protocol := dto.VideoUpstreamProtocol(videoProtocol)
+	for north, wire := range spec.OmniReferenceTaskTypes {
+		if protocol.UsesImplicitModelArkTaskType() && north != "auto" {
+			return fmt.Errorf("video protocol %s cannot perform an explicit ModelArk task type", protocol)
+		}
+		switch north {
+		case "auto", "reference":
+			if north == wire {
+				continue
+			}
+		case "edit":
+			if wire == "edit" || (protocol == dto.VideoUpstreamProtocolMoxingModelArkV1 && wire == "editing") {
+				continue
+			}
+		case "extend":
+			if wire == "extend" || (protocol == dto.VideoUpstreamProtocolMoxingModelArkV1 && wire == "extension") {
+				continue
+			}
+		}
+		return fmt.Errorf("invalid ModelArk task type mapping")
 	}
 	seenFields := map[string]bool{}
 	for _, field := range spec.ModelArkFields {

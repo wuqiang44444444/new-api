@@ -97,8 +97,8 @@ Channel 内 3 个模型查询同一素材已经通过，只能证明控制面共
 第 10 张图在预扣前拒绝，URL 与 asset 图片合计计数；图片顺序、role 与 opaque 引用保持原值。
 
 请求使用类型化 ModelArk 内容，显式 false/0 保留。未传时长时明确发送北向默认 5 秒，未传分辨率发送 720p；
-音频缺省按现有 Seedance 模型规则发送 true。参考视频在南向内部设置 `omni_reference_task_type=reference`，
-防止上游自动编辑模式覆盖时长；该私有字段不接受客户透传。当前发布参数范围沿用既有验证，另支持 mp4/mov。
+音频缺省按现有 Seedance 模型规则发送 true。1.7.0 版适配器在客户省略 `omni_reference_task_type` 时由上游自动判断。
+2.0 标准与 2.5 保留显式选择。Fast、Mini 只登记 `auto`，显式指定无法履约的操作在预扣前返回错误。当前发布参数范围沿用既有验证，另支持 mp4/mov。
 
 创建只接受顶层可信 id；查询识别 submitted/running/succeeded/failed，验证 ID 对应关系与 HTTPS 视频 URL。
 终态 Token 使用现有通用归一逻辑，保留来源及用量证据；缺失用量不制造 Token，也不改变视频成功状态。

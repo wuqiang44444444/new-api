@@ -78,18 +78,6 @@ func (a *TaskAdaptor) BuildTaskBillingProbe(c *gin.Context, info *common.RelayIn
 	if payload.Frames != nil {
 		durationSeconds = (int(*payload.Frames) + 23) / 24
 	}
-	// ModelArk uses -1 for intelligent duration. Pre-consume against the
-	// provider's maximum possible duration. A successful terminal response with
-	// actual usage may later settle below this frozen upper bound.
-	if durationSeconds == -1 {
-		durationSeconds = modelArkIntelligentDurationBillingSeconds
-		if hasSpec && spec.intelligentDuration > 0 {
-			durationSeconds = spec.intelligentDuration
-		}
-	}
-	if durationSeconds < 0 || durationSeconds > common.MaxTaskDurationSeconds {
-		return nil, fmt.Errorf("duration_seconds must be between 0 and %d", common.MaxTaskDurationSeconds)
-	}
 	generateAudio := false
 	if hasSpec {
 		generateAudio = spec.defaultGenerateAudio
@@ -103,12 +91,11 @@ func (a *TaskAdaptor) BuildTaskBillingProbe(c *gin.Context, info *common.RelayIn
 	}
 
 	probe := map[string]any{
-		"resolution":       resolution,
-		"has_video_input":  hasVideoInput,
-		"duration_seconds": durationSeconds,
-		"generate_audio":   generateAudio,
-		"input_mode":       inputMode,
-		"control_mode":     controlMode,
+		"resolution":      resolution,
+		"has_video_input": hasVideoInput,
+		"generate_audio":  generateAudio,
+		"input_mode":      inputMode,
+		"control_mode":    controlMode,
 	}
 	if SeedanceExtensionProtocolMigrated(a.protocol) {
 		if info.ChannelMeta == nil {
@@ -118,22 +105,35 @@ func (a *TaskAdaptor) BuildTaskBillingProbe(c *gin.Context, info *common.RelayIn
 		if !contractOK || contract.ModelArk == nil {
 			return nil, fmt.Errorf("billing requires the ModelArk V3 request contract")
 		}
-		// feicai probe 字段（resolution/ratio/size_multiplier/billing_mode）由
-		// seedance-link 插件的 buildCreate 转换结果导出；转换错误保持与旧
-		// Go ResolveRequest 相同的消息与失败路径。
 		conversion, conversionErr := a.ensureSeedanceCreateConversion(c, info)
 		if conversionErr != nil {
 			return nil, conversionErr
+		}
+		// Only the host can supply an effective duration, after verifying the wire
+		// request. The Feicai plugin probe whitelist excludes this multiplier.
+		if effective, ok := conversion.probe["duration_seconds"].(int); ok {
+			durationSeconds = effective
 		}
 		for key, value := range conversion.probe {
 			probe[key] = value
 		}
 	}
-	if a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 {
-		probe["billing_mode"] = "per-second"
-		if (info.TaskRelayInfo != nil && info.VideoDraftRequested) || (payload.Duration != nil && *payload.Duration == -1) {
-			probe["billing_mode"] = "per-token"
+	// ModelArk uses -1 for intelligent duration. Pre-consume against the
+	// provider's maximum possible duration. A successful terminal response with
+	// actual usage may later settle below this frozen upper bound.
+	if durationSeconds == -1 {
+		durationSeconds = modelArkIntelligentDurationBillingSeconds
+		if hasSpec && spec.intelligentDuration > 0 {
+			durationSeconds = spec.intelligentDuration
+		} else if hasSpec && spec.maxDuration > 0 {
+			durationSeconds = spec.maxDuration
+		} else if a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 && providerModel == "seedance-2-5" {
+			return nil, fmt.Errorf("FunCloud intelligent duration requires a configured billing upper bound")
 		}
 	}
+	if durationSeconds < 0 || durationSeconds > common.MaxTaskDurationSeconds {
+		return nil, fmt.Errorf("duration_seconds must be between 0 and %d", common.MaxTaskDurationSeconds)
+	}
+	probe["duration_seconds"] = durationSeconds
 	return probe, nil
 }

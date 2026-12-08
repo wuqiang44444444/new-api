@@ -44,7 +44,19 @@ func (a *TaskAdaptor) ValidateMappedRequest(c *gin.Context, info *relaycommon.Re
 				return service.TaskErrorWrapperLocal(err, "invalid_video_parameter", http.StatusBadRequest)
 			}
 		}
-		if len(service.GetFunCloudHostedMediaFacts(c)) > 0 || a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 || a.protocol == dto.VideoUpstreamProtocolMoxingModelArkV1 || a.protocol == dto.VideoUpstreamProtocolTokenSaveMediaTaskV1 || a.protocol == dto.VideoUpstreamProtocolModelArkV3CMCC || a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 || a.protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 {
+		preflight := len(service.GetFunCloudHostedMediaFacts(c)) > 0
+		switch a.protocol {
+		case dto.VideoUpstreamProtocolViduModelArkV3, dto.VideoUpstreamProtocolMoxingModelArkV1,
+			dto.VideoUpstreamProtocolTokenSaveMediaTaskV1, dto.VideoUpstreamProtocolModelArkV3CMCC,
+			dto.VideoUpstreamProtocolFunCloudModelArkV3, dto.VideoUpstreamProtocolSynlinkVideoV1:
+			preflight = true
+		case dto.VideoUpstreamProtocolFeicaiVideosV1:
+			// An unsupported operation is a request error under every price mode.
+			// Normal Feicai pricing still verifies the plugin's billing multipliers.
+			taskType := contract.ModelArk.OmniReferenceTaskType
+			preflight = preflight || (taskType != nil && *taskType != "auto")
+		}
+		if preflight {
 			if _, err := a.ensureSeedanceCreateConversion(c, info); err != nil {
 				return service.TaskErrorWrapperLocal(err, "invalid_video_parameter", http.StatusBadRequest)
 			}

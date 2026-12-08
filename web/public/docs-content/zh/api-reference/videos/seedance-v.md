@@ -52,6 +52,7 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 | --- | --- | --- |
 | `model` | 目录中的客户模型 ID | 必填 |
 | `content` | 至少一项非空文本或合法媒体，使用下节角色 | 必填 |
+| `omni_reference_task_type` | `auto` 自动判断、`reference` 参考生成、`edit` 编辑参考视频、`extend` 延长参考视频。目录列出该模型已确认的取值。样片转成片时省略 | 由模型自动判断 |
 | `duration` | 整数 4–15 或 4–30 秒，取当前元数据上限；`-1` 为智能时长 | 5 秒 |
 | `resolution` | 取元数据 `enum`，按小写发送 | `720p` |
 | `ratio` | `16:9`、`4:3`、`1:1`、`3:4`、`9:16`、`21:9`、`adaptive` | `adaptive` |
@@ -63,6 +64,9 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 | `tools` | 对象数组，目前每项只允许 `{"type":"web_search"}` | 不设置 |
 | `safety_identifier` | 最多 64 个字符 | 不设置 |
 | `draft` | 布尔值，`true` 请求样片 | `false` |
+
+如果目录列出 `edit`、智能时长和自适应画幅，可使用一个角色为 `reference_video` 的视频，指定
+`omni_reference_task_type="edit"`、`duration=-1` 和 `ratio="adaptive"`。
 
 当前元数据有三组参数范围；部署方可以使用任意客户名，不能通过名称匹配此表：
 

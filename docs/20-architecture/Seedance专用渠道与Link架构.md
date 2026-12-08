@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-22
+last-reviewed: 2026-12-08
 ---
 
 # Seedance 专用渠道与 Link 架构
@@ -143,7 +143,8 @@ customer_model
 Seedance 客户模型不写入 NEWAPI 原生 Ability 或通用渠道分发缓存。模型发现和价格展示使用只读
 投影：具有当前公开创建合同的已配置客户模型进入目录，是否可调用由 `available` / `availability` 单独表达；目录还投影
 统一 ModelArk V3 北向操作、逐模型创建参数合同和客户安全素材操作矩阵。创建参数以允许字段白名单、
-必填性、固定值、默认值、枚举、上下限及逐内容类型数量表达；未登记字段即不支持。该投影不能获得
+必填性、固定值、默认值、枚举、上下限及逐内容类型数量表达；未登记字段表示本站目录尚未发布该字段。
+标准字段的判定依据见第 6 节。该投影不能获得
 `/v1/video/generations` 履约资格，也不暴露 Provider 模型、Channel、南向协议或私有路径。
 
 已登记为退役的协议不进入创建目录，保留的 Channel 配置及历史任务事实不受目录读取影响。仍受支持
@@ -210,6 +211,8 @@ Nexhina 视频任务按冻结协议关闭排队取消与终态删除。轮询收
 已发布字段；运行时在预扣前验证这些限制，补齐 5 秒、720p、adaptive、关闭生成音频的默认值，
 并将 4K 转为上游小写值。图片、视频与音频使用既有统一内容结构，素材控制面允许配对 `funcloud_material_hosted` 或 `none`。
 国内与海外型号使用同一账号级托管素材库。媒体类型与组合按目标模型视频合同校验。其它 opaque 引用会被拒绝。
+
+Vidu 创建接口返回已核实的 HTTP 401 未授权结构时，网关将创建尝试标记为已拒绝并幂等释放预扣。空体 403、缺少已验证结构的参数错误及带有任务身份的矛盾响应均进入创建结果未知流程。
 
 Vidu 查询由宿主在执行冻结插件前归一化：任务数字字段兼容整数及有界十进制字符串，
 `frames_per_second` 映射为北向 `framespersecond`，保留视频与尾帧结果。只有可信且有界的
@@ -332,12 +335,24 @@ ModelArk 视频，过期、停用、IP 限制和用户及应用归属继续校�
 正常查询使用共享周期；MiniMax JD 收到带有效 `Retry-After` 的 429 时延后该任务的
 后台状态查询，临时查询故障保留最后可信状态和预扣。后台用量补查和 OSS 转存仍按各自的既有流程执行。
 
-北向入口校验 ModelArk V3 的 JSON 结构、必填字段、标准媒体节点以及 duration、分辨率、数量等计费
-安全边界。adapter 再校验该南向协议的精确字段组合。合同外 Provider 私有字段必须明确失败，不得静默
-删除、钳制、降级或改义；已属于统一北向合同的条件生效字段由 adapter 转换或忽略。
+视频创建的北向参数以火山方舟、BytePlus ModelArk 的官方创建接口为标准，按官方注明的模型系列与场景解释。
+本站目录描述已接入能力；官方新增参数应同步到入口解析、适配器与公开元数据。第三方渠道单独列出的字段不能据此成为公共参数。
+[火山方舟创建视频生成任务](https://console.volcengine.com/ark/region%3Acn-beijing/docs/create-video-generation-task-api) · [BytePlus ModelArk 创建视频生成任务](https://console.byteplus.com/ark/region%3Aap-southeast-1/docs/create-video-generation-task-api)
 
-模型目录的 `api.video.creation.parameters` 与 `content_types` 是上述两层校验的客户安全交集：调用方可据此
-生成表单或请求，但不得从客户模型后缀猜测能力。通用模型列表、单模型详情、ModelArk 专用模型列表和
+北向入口负责 JSON 结构、必填字段、媒体节点、鉴权、资源访问与时长、分辨率、数量等计费安全边界。
+对于协议兼容上游，适配器保留标准字段的显式取值和缺省语义，由上游判断模型对本次合法请求的支持情况。
+上游明确拒绝创建、已受理任务随后失败，分别沿用既有创建错误和任务终态处理。异构协议由适配器完成等义转换，
+条件字段仅在北向合同定义为不生效时可忽略。合同外 Provider 私有字段在入口明确拒绝。
+
+`omni_reference_task_type` 表达客户选择的任务。Vidu 国内和海外保留显式值，省略时由上游判断；目录按已确认型号公布取值。
+墨行 0818 把 `edit/extend` 转为 `editing/extension`。缺少等义操作的异构线路在预扣前拒绝显式操作。
+允许管理员自定义上游模型 ID 的协议，仅根据插件中已确认的上游模型条目公布任务类型取值。
+协议默认元数据不承诺各模型均支持这些操作。
+`bitrate_mode` 为已发布的条件扩展，仅 `jdcloud_modelark_v3` 在客户传入时转发原 JSON 值，包括显式 `null`。
+其它视频协议忽略该扩展。生成请求可同时提供两个字段。样片转成片的字段范围见第 6.2 节。
+
+模型目录的 `api.video.creation.parameters` 与 `content_types` 描述已确认的客户模型参数和媒体约束。
+调用方可据此生成表单或请求，字段范围、生效条件和组合以统一北向合同为准。通用模型列表、单模型详情、ModelArk 专用模型列表和
 价格目录复用同一投影；任何入口都不得返回南向协议、Provider 模型或渠道身份。
 
 分辨率的 `enum` 是精确范围，`suggested_values` 只是推荐，不用于拒绝其它值。墨行 0818 与 2.5
@@ -391,7 +406,8 @@ V3 合同的调用 fail closed，不能把类型 61 当成原生 Doubao 渠道�
 Volcengine、BytePlus、Nexhina 和 ArkMedia。协议无法表达请求或当前固定制品缺少样片合同声明时，
 在占款前拒绝。回退只影响新建，已经冻结制品的任务继续使用原版本查询和结算。
 
-成片只接受同一客户模型、单项 `draft_task` 和显式分辨率。`draft_task.id` 必须是同一 `user_id + app_id` 内
+成片只接受同一客户模型、单项 `draft_task`、显式分辨率及可选的 `draft: false`。显式提供 `omni_reference_task_type`
+或 `bitrate_mode`（含 `null`）时，入口在预扣前返回 `400 invalid_request`。`draft_task.id` 必须是同一 `user_id + app_id` 内
 未删除、已可信成功且确认是样片的本站 Task。宿主复用 `OriginTaskRef` 固定源渠道，逐项核对当前模型映射、
 协议、根地址、创建与查询路径、代理和受保护凭据。无权限、源任务不存在或连接失配使用统一引用错误。
 可信的国内 Vidu 样片创建时间按协议检查期限。Task 与创建恢复快照冻结本站关联，单查和列表从该关联投影。

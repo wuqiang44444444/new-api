@@ -84,6 +84,13 @@ func TestSeedanceDraftCreatesIndependentFinalOnPinnedProvider(t *testing.T) {
 			assert.EqualValues(t, 1, fx.createCalls.Load())
 			assert.Equal(t, seedanceFundsInitialQuota-source.Quota, fx.userQuota())
 
+			for _, extra := range []string{`,"omni_reference_task_type":"edit"`, `,"bitrate_mode":"high"`, `,"bitrate_mode":null`} {
+				response := fx.submitCreateBody(strings.TrimSuffix(finalRequest, "}") + extra + "}")
+				assert.Contains(t, response, `"invalid_request"`, extra)
+				assert.Contains(t, response, "draft_task cannot be combined", extra)
+			}
+			assertNoAdditionalDraftAttempt(t, fx, 1, seedanceFundsInitialQuota-source.Quota)
+
 			fx.createBodyRes.Store(`{"id":"prov-final-1"}`)
 			finalID := decodeSeedanceFundsCreateID(t, fx.submitCreateBody(finalRequest))
 			require.NotEqual(t, sourceID, finalID)

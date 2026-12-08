@@ -140,8 +140,7 @@ func (a *TaskAdaptor) finishDraftFinalConversion(c *gin.Context, info *relaycomm
 	a.createPath = path
 	info.ChannelOtherSettings.VideoUpstreamCreatePath = path
 	info.ChannelOtherSettings.VideoUpstreamQueryPathTemplate = query
-	a.pluginCreate = &seedancePluginCreateConversion{plugin: plugin, body: data, probe: probe}
-	return a.pluginCreate, nil
+	return &seedancePluginCreateConversion{plugin: plugin, body: data, probe: probe}, nil
 }
 
 func draftTaskPathsMatch(source *model.Task, createPath, queryPath string) bool {

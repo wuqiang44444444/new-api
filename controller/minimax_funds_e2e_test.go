@@ -160,6 +160,8 @@ func TestMiniMaxStandardEntryFundingAndContent(t *testing.T) {
 	assert.Equal(t, "/docs/api-reference/videos/h3", api.DocumentationPath)
 	assert.Equal(t, []string{"type", "text"}, api.Creation.ContentTypes[0].RequiredFields)
 	assert.Equal(t, "text", api.Creation.ContentTypes[0].Type)
+	request["bitrate_mode"] = "high"
+	request["omni_reference_task_type"] = "auto"
 	body, err := common.Marshal(request)
 	require.NoError(t, err)
 	id := decodeSeedanceFundsCreateID(t, fx.submitCreateBody(string(body)))

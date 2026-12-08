@@ -46,10 +46,9 @@ type PublicVideoCreation struct {
 	ContentTypes         []PublicVideoContentType `json:"content_types"`
 }
 
-// PublicAPIParameter is the machine-readable, customer-facing contract for one
-// accepted request field. Nested names use dot notation, for example
-// extra_fields.aspect_ratio. Fields absent from the list are unsupported when
-// AdditionalProperties is false.
+// PublicAPIParameter describes a published request field for the customer model.
+// Nested names use dot notation, for example extra_fields.aspect_ratio.
+// The creation protocol defines field validation and conditional behavior.
 type PublicAPIParameter struct {
 	Name          string   `json:"name"`
 	Type          string   `json:"type"`

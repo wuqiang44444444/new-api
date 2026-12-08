@@ -185,10 +185,7 @@ func handleChatCompletionResponse(c *gin.Context, resp *http.Response, info *rel
 
 	// Set response headers
 	for key, values := range resp.Header {
-		if !service.ShouldCopyUpstreamHeader(c, key, values) {
-			continue
-		}
-		for _, value := range values {
+		for _, value := range service.UpstreamResponseHeaderValues(c, key, values) {
 			c.Header(key, value)
 		}
 	}

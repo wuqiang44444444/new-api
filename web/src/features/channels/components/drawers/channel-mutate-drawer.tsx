@@ -316,6 +316,7 @@ const SENSITIVE_FORM_FIELDS = [
   'key_mode',
   'param_override',
   'header_override',
+  'upstream_response_header_filters',
   'settings',
   'setting',
   'advanced_custom',
@@ -3207,6 +3208,32 @@ const handleAssetTenantConfirmationAction = useCallback(
                   {'{client_header:NAME}'}
                 </code>{' '}
                 — {t('Client header value')}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name='upstream_response_header_filters'
+          render={({ field }) => (
+            <FormItem className='border-t pt-4'>
+              <FormLabel>{t('Upstream Response Header Filters')}</FormLabel>
+              <FormControl>
+                <Textarea
+                  {...field}
+                  value={field.value ?? ''}
+                  placeholder='x-gm-*'
+                  className='font-mono'
+                  rows={3}
+                  spellCheck={false}
+                  disabled={sensitiveLocked || isSubmitting}
+                />
+              </FormControl>
+              <FormDescription>
+                {t(
+                  'Hide matching upstream headers from clients. Enter one header name or prefix ending in * per line.'
+                )}
               </FormDescription>
               <FormMessage />
             </FormItem>

@@ -14,6 +14,7 @@ const (
 )
 
 type providerModelSpec struct {
+	omniReferenceTaskTypes   map[string]string
 	defaultDuration          int
 	minDuration              int
 	maxDuration              int

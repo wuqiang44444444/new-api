@@ -661,6 +661,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	}
 
 	setting := channel.GetSetting()
+	if err := channel.NormalizeUpstreamResponseHeaderFilters(setting.UpstreamResponseHeaderFilters); err != nil {
+		return err
+	}
 	if len(setting.RequestPlugins) > 0 {
 		saved := map[string]bool{}
 		for _, instance := range request_plugin_setting.GetInstances() {
@@ -869,14 +872,20 @@ func AddChannel(c *gin.Context) {
 
 	// Binding a plugin needs the same permission on a New API channel as the
 	// type-61 channel dedicated to it.
-	if addChannelRequest.Channel != nil &&
-		(addChannelRequest.Channel.Type == constant.ChannelTypeTaskPlugin || len(addChannelRequest.Channel.GetSetting().TaskPluginBindings()) > 0) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "task plugin channels require the task_plugin.bind permission",
-		})
-		return
+	if channel := addChannelRequest.Channel; channel != nil {
+		var setting dto.ChannelSettings
+		if channel.Setting != nil {
+			// Keep the submitted JSON intact for validateChannel to report errors.
+			_ = common.UnmarshalJsonStr(*channel.Setting, &setting)
+		}
+		if (channel.Type == constant.ChannelTypeTaskPlugin || len(setting.TaskPluginBindings()) > 0) &&
+			!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "task plugin channels require the task_plugin.bind permission",
+			})
+			return
+		}
 	}
 
 	baseURLFromPluginDefault := addChannelRequest.Channel != nil &&

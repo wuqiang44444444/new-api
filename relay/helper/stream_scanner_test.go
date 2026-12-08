@@ -13,13 +13,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStreamUsesChannelUpstreamHeaderFiltersBeforeWriting(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{
+		UpstreamResponseHeaderFilters: []string{"x-gm-*", "x-reasoning-included"},
+	})
+	resp := &http.Response{
+		Header: http.Header{
+			"X-Gm-Request-Id":      {"private"},
+			"X-Reasoning-Included": {"true"},
+			"X-Codex-Turn-State":   {"turn-state"},
+		},
+		Body: io.NopCloser(strings.NewReader("data: chunk\n\ndata: [DONE]\n\n")),
+	}
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, DisablePing: true}
+	StreamScannerHandler(c, resp, info, func(data string, _ *StreamResult) {
+		assert.NoError(t, StringData(c, data))
+	})
+
+	result := recorder.Result()
+	t.Cleanup(func() { require.NoError(t, result.Body.Close()) })
+	require.Equal(t, http.StatusOK, result.StatusCode)
+	assert.Equal(t, "text/event-stream", result.Header.Get("Content-Type"))
+	assert.Equal(t, "turn-state", result.Header.Get("X-Codex-Turn-State"))
+	assert.Empty(t, result.Header.Get("X-Reasoning-Included"))
+	assert.Empty(t, result.Header.Get("X-Gm-Request-Id"))
+	assert.Equal(t, "data: chunk\n\n", recorder.Body.String())
+	require.NotNil(t, info.StreamStatus)
+	assert.True(t, info.StreamStatus.IsNormalEnd())
+}
 
 type headerCommitWriter struct {
 	*httptest.ResponseRecorder

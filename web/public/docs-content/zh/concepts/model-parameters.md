@@ -59,7 +59,7 @@ operations: []
 | `required_one_of`             | 请求级：多个输入字段中恰好选一；参数级：对象内部或每个对象数组元素内部的属性恰好选一 |
 | 图片 `content_type`           | 当前参数表描述的推荐请求编码；其他编码的字段形状见接口文档                           |
 | `parameters[].required`       | 对应参数是否必填                                                                     |
-| `type` / `item_type`          | JSON 类型与数组元素类型；表单中的数值和布尔值按文档使用文本                          |
+| `type` / `item_type`          | JSON 类型与数组元素类型。`type=any` 允许任意 JSON 值（含 `null`）。表单格式见接口文档  |
 | `fixed_value`                 | 字段被固定；显式发送时必须使用该值                                                   |
 | `default_value`               | 省略时采用的值；不是所有模型共享的默认值                                             |
 | `enum`                        | 允许的值集合，大小写与类型都应保持一致                                               |
@@ -70,10 +70,14 @@ operations: []
 | `suggested_values` | 非穷举推荐值；不能当作 `enum` 白名单，也不能据此推断其他值均支持 |
 | `size_constraints` | 显式 WxH 的格式、每边上下限及精确宽高比；须同时满足，不能就近取比例 |
 | `max_decoded_bytes` | 每张内联参考图解码后的字节上限；对数组逐张计算，不是 URL 字符数 |
-| `additional_properties=false` | 不发送参数表未发布的字段                                                             |
+| `additional_properties=false` | 遵循对应 API 的字段范围和组合限制                                                   |
 
 `fixed_value=false`、`default_value=0` 都是有效值。程序应判断字段是否存在，不用“是否为真”决定是否读取。
 `false`、`0`、空字符串与省略不等价；可选字段没有值时省略，不统一发送 `null`。
+
+图片创建与编辑只填写参数表发布的字段。ModelArk V3 的参数表列出当前客户模型已确认的参数和取值。合同外字段会被拒绝。对于条件扩展
+`bitrate_mode`，目录列出时才生效，显式 `null` 会作为 JSON 值原样传递。字段的组合条件见
+[ModelArk V3 创建参数](api-reference/videos/modelark#顶层请求参数)。
 
 带点的参数名表示嵌套位置。若模型发布 `extra_fields.resolution`，JSON 应写成
 `extra_fields` 对象中的 `resolution` 字段，不能发送名为 `"extra_fields.resolution"` 的顶层键。

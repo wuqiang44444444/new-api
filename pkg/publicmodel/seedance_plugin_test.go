@@ -1,6 +1,7 @@
 package publicmodel
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +52,10 @@ func TestSeedancePluginMetadataPreservesPublishedModelArkContract(t *testing.T) 
 						}
 					}
 				} else {
+					// Compare the pre-existing fields with the legacy oracle.
+					actual.Creation.Parameters = slices.DeleteFunc(actual.Creation.Parameters, func(p dto.PublicAPIParameter) bool {
+						return p.Name == "omni_reference_task_type"
+					})
 					assert.Equal(t, expected, actual)
 				}
 				assert.Equal(t, "customer-model", actual.Creation.Model)
@@ -71,16 +76,42 @@ func TestJDCloudPublishedContractSupportsAdministratorModelMapping(t *testing.T)
 		}
 	}
 	require.NotNil(t, video)
-	metadata, ok := video.MetadataForModel("provider-model-configured-by-admin")
-	require.True(t, ok)
-	api, ok := VideoAPIFromPlugin("customer-model", dto.VideoUpstreamProtocolJDCloudModelArkV3, metadata, false)
-	require.True(t, ok)
-	assert.Equal(t, "customer-model", api.Creation.Model)
 	assert.Equal(t, []string{"none"}, video.AssetProtocols)
-	for _, operation := range api.Operations {
-		if operation.Operation == "delete_video" {
-			assert.False(t, operation.Supported)
-		}
+	for _, tc := range []struct {
+		providerModel string
+		taskTypes     []string
+	}{
+		{providerModel: "sdan-2.5-ry", taskTypes: []string{"reference"}},
+		{providerModel: "sdan-2.5-hz"},
+		{providerModel: "provider-model-configured-by-admin"},
+	} {
+		t.Run(tc.providerModel, func(t *testing.T) {
+			require.NoError(t, info.Configuration.ValidateChannel(video.Protocol, "none", []string{tc.providerModel}, "", "", 0))
+			metadata, ok := video.MetadataForModel(tc.providerModel)
+			require.True(t, ok)
+			api, ok := VideoAPIFromPlugin("customer-model", dto.VideoUpstreamProtocolJDCloudModelArkV3, metadata, false)
+			require.True(t, ok)
+			assert.Equal(t, "customer-model", api.Creation.Model)
+			parameters := map[string]dto.PublicAPIParameter{}
+			for _, parameter := range api.Creation.Parameters {
+				parameters[parameter.Name] = parameter
+			}
+			assert.Equal(t, dto.PublicAPIParameter{Name: "bitrate_mode", Type: "any"}, parameters["bitrate_mode"])
+			if tc.taskTypes == nil {
+				assert.NotContains(t, parameters, "omni_reference_task_type")
+			} else {
+				assert.Equal(t, tc.taskTypes, parameters["omni_reference_task_type"].Enum)
+			}
+			raw, err := common.Marshal(api)
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), tc.providerModel)
+			assert.NotContains(t, string(raw), video.Protocol)
+			for _, operation := range api.Operations {
+				if operation.Operation == "delete_video" {
+					assert.False(t, operation.Supported)
+				}
+			}
+		})
 	}
 }
 
@@ -105,7 +136,12 @@ func TestViduPublishedContractMatchesBothRegions(t *testing.T) {
 			for name := range parameters {
 				fields = append(fields, name)
 			}
-			assert.ElementsMatch(t, []string{"model", "content", "draft", "resolution", "ratio", "duration", "generate_audio", "watermark", "callback_url", "return_last_frame", "execution_expires_after", "tools", "tools[].type", "safety_identifier"}, fields, name)
+			expectedFields := []string{"model", "content", "draft", "resolution", "ratio", "duration", "generate_audio", "watermark", "callback_url", "return_last_frame", "execution_expires_after", "tools", "tools[].type", "safety_identifier"}
+			if strings.HasPrefix(name, "viduq3.1-") {
+				expectedFields = append(expectedFields, "omni_reference_task_type")
+				assert.Equal(t, []string{"auto", "reference", "edit", "extend"}, parameters["omni_reference_task_type"].Enum)
+			}
+			assert.ElementsMatch(t, expectedFields, fields, name)
 			assert.Equal(t, "boolean", parameters["draft"].Type)
 			assert.Equal(t, false, parameters["draft"].DefaultValue)
 			assert.Equal(t, "object", parameters["content"].ItemType)
