@@ -141,7 +141,7 @@ func TestApplyVideoResultDeliveryProjectionContract(t *testing.T) {
 	assert.Contains(t, projected.Content.VideoURL, "videos/tasks/"+task.TaskID+"/video")
 	assert.Contains(t, projected.Content.VideoURL, "X-Amz-Signature")
 	assert.Contains(t, projected.Content.LastFrameURL, "videos/tasks/"+task.TaskID+"/last_frame")
-	assert.NotContains(t, projected.Content.VideoURL, "provider.example", "upstream direct links must never be projected")
+	assert.NotContains(t, projected.Content.VideoURL, "provider.example", "a hosted part must only expose its storage URL")
 
 	t.Run("pending stays preparing without urls", func(t *testing.T) {
 		pending := newVideoResultDeliveryTask(t, "task_delivery_pending", now)

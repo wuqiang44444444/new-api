@@ -28,6 +28,7 @@ func freezeTaskVideoUpstream(privateData *TaskPrivateData, channel *relaycommon.
 		return
 	}
 	privateData.VideoUpstreamProtocol = channel.ChannelOtherSettings.VideoUpstreamProtocol
+	privateData.AllowOfficialVideoResult = true
 	privateData.VideoUpstreamProfile = channel.ChannelOtherSettings.VideoUpstreamProtocol.TransportProfile()
 	if privateData.VideoUpstreamProfile == "" {
 		privateData.VideoUpstreamProfile = dto.VideoUpstreamProfileOfficial

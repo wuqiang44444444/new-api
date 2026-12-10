@@ -71,15 +71,7 @@ func (TaskVideoResultObject) TableName() string { return "task_video_result_obje
 // 尾帧只有上游响应实际携带 content.last_frame_url 时才登记。
 func VideoTaskResultParts(t *Task) []string {
 	parts := []string{TaskVideoResultPartVideo}
-	var upstream struct {
-		Content struct {
-			LastFrameURL string `json:"last_frame_url"`
-		} `json:"content"`
-	}
-	if t != nil && len(t.Data) > 0 {
-		_ = common.Unmarshal(t.Data, &upstream)
-	}
-	if strings.TrimSpace(upstream.Content.LastFrameURL) != "" {
+	if strings.TrimSpace(t.VideoLastFrameURL()) != "" {
 		parts = append(parts, TaskVideoResultPartLastFrame)
 	}
 	return parts
@@ -108,9 +100,13 @@ func RegisterVideoResultObjects(task *Task, parts []string) error {
 			continue
 		}
 		known[part] = true
+		status := TaskVideoResultStatusPending
+		if raw, _ := task.OfficialVideoResult(part); raw != "" {
+			status = TaskVideoResultStatusOfficial
+		}
 		rows = append(rows, TaskVideoResultObject{
 			TaskID: task.TaskID, Part: part, UserID: task.UserId, AppID: task.AppID,
-			Status: TaskVideoResultStatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
+			Status: status, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
 		})
 	}
 	// 全部部件原子提交；冲突只保留既有登记，不在失败事务中再查询。
@@ -252,6 +248,16 @@ func CountVideoResultTransferWork(now int64) (int64, error) {
 // 范围内 Link 视频任务，用于补登记（进程崩溃或登记提交失败后的持久恢复）。
 // 窗口之外的存量任务不自动迁移，其范围由部署方上线前盘点决定。
 func FindVideoResultRegistrationGaps(ctx context.Context, platforms []constant.TaskPlatform, windowStart int64, limit int) ([]Task, error) {
+	return findVideoResultRegistrationGaps(ctx, platforms, windowStart, limit, false)
+}
+
+// HasHostedVideoResultGap excludes missing direct parts from OSS storage alerts.
+func HasHostedVideoResultGap(ctx context.Context, platforms []constant.TaskPlatform, windowStart int64) (bool, error) {
+	gaps, err := findVideoResultRegistrationGaps(ctx, platforms, windowStart, 1, true)
+	return len(gaps) != 0, err
+}
+
+func findVideoResultRegistrationGaps(ctx context.Context, platforms []constant.TaskPlatform, windowStart int64, limit int, hostedOnly bool) ([]Task, error) {
 	if len(platforms) == 0 || limit <= 0 {
 		return nil, nil
 	}
@@ -290,10 +296,16 @@ func FindVideoResultRegistrationGaps(ctx context.Context, platforms []constant.T
 		for i := range candidates {
 			task := &candidates[i]
 			for _, part := range VideoTaskResultParts(task) {
-				if !parts[task.TaskID][part] {
-					gaps = append(gaps, *task)
-					break
+				if parts[task.TaskID][part] {
+					continue
 				}
+				if hostedOnly {
+					if raw, _ := task.OfficialVideoResult(part); raw != "" {
+						continue
+					}
+				}
+				gaps = append(gaps, *task)
+				break
 			}
 			if len(gaps) == limit {
 				return gaps, nil

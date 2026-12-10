@@ -407,16 +407,14 @@ func (*TaskAdaptor) ParseTaskResult(task *model.Task, _ *http.Response, respBody
 }
 
 func (*TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, error) {
-	var providerTask responseTask
-	if err := common.Unmarshal(originTask.Data, &providerTask); err != nil {
-		return nil, errors.Wrap(err, "unmarshal Seedance task data failed")
-	}
 	video := dto.NewOpenAIVideo()
 	video.ID = originTask.TaskID
 	video.TaskID = originTask.TaskID
 	video.Status = originTask.Status.ToVideoStatus()
 	video.SetProgressStr(originTask.Progress)
-	video.SetMetadata("url", providerTask.Content.VideoURL)
+	if originTask.Status == model.TaskStatusSuccess && originTask.ClientDeletedAt == 0 && originTask.ResultRetrievable() {
+		video.SetMetadata("url", taskcommon.BuildProxyURL(originTask.TaskID))
+	}
 	video.CreatedAt = originTask.CreatedAt
 	video.CompletedAt = originTask.UpdatedAt
 	video.Model = originTask.Properties.OriginModelName

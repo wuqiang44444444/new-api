@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -502,6 +504,23 @@ func TestVideoResultSchedulerRecoversWithoutRegisteredWork(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, model.TaskVideoResultStatusPending, rows[0].Status)
+
+	// A crash between terminal success and registration must not tie a direct
+	// part to object storage, or consume an attempt for existing hosted work.
+	require.NoError(t, db.Where("key = ?", system_setting.ObjectStorageSettingOptionKey).Delete(&model.Option{}).Error)
+	model.NotifyObjectStorageSettingUpdate("")
+	direct := newVideoResultTaskForTest(t, "task_missing_official_registration", "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com")
+	direct.PrivateData.AllowOfficialVideoResult = true
+	require.NoError(t, db.Save(direct).Error)
+	hasOSSWork, err := model.HasHostedVideoResultGap(t.Context(), videoResultTransferPlatforms, VideoResultSweepWindowStart())
+	require.NoError(t, err)
+	assert.False(t, hasOSSWork, "an official registration gap does not need an OSS health probe")
+	require.True(t, (videoResultTransferHandler{}).Enabled())
+	require.Equal(t, 1, runVideoResultSweep(t.Context()))
+	row := videoResultRowForTest(t, direct.TaskID, model.TaskVideoResultPartVideo)
+	assert.Equal(t, model.TaskVideoResultStatusOfficial, row.Status)
+	assert.Zero(t, row.Attempts)
+	assert.False(t, (videoResultTransferHandler{}).Enabled())
 }
 
 func TestVideoResultPollingRegistersOnlyCommittedSuccess(t *testing.T) {
@@ -527,6 +546,40 @@ func TestVideoResultPollingRegistersOnlyCommittedSuccess(t *testing.T) {
 				require.Len(t, rows, 1)
 				assert.Equal(t, model.TaskVideoResultStatusPending, rows[0].Status)
 			}
+		})
+	}
+}
+
+func TestVideoResultPollDebugLogExcludesDownloadCredentials(t *testing.T) {
+	withDebugEnabled(t, true)
+	var logs bytes.Buffer
+	common.LogWriterMu.Lock()
+	previous := gin.DefaultErrorWriter
+	gin.DefaultErrorWriter = &logs
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() { common.LogWriterMu.Lock(); gin.DefaultErrorWriter = previous; common.LogWriterMu.Unlock() })
+	const marker = "synthetic-download-signature"
+	const raw = "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/test.mp4?sig=" + marker
+	for _, tc := range []struct{ name, body string }{
+		{"provider", fmt.Sprintf(`{"status":"succeeded","content":{"video_url":%q}}`, raw)},
+		{"gateway-envelope", fmt.Sprintf(`{"code":"success","data":{"task_id":"provider-task","status":"SUCCESS","fail_reason":%q}}`, raw)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := newVideoResultTaskForTest(t, "task_log_"+tc.name, "https://provider.example")
+			task.Status = model.TaskStatusInProgress
+			task.PrivateData.AllowOfficialVideoResult = true
+			require.NoError(t, model.DB.Save(task).Error)
+			channel, ok := model.FrozenVideoTaskChannel(task)
+			require.True(t, ok)
+			adaptor := &scriptedPollingAdaptor{body: []byte(tc.body), parse: &relaycommon.TaskInfo{TaskID: task.GetUpstreamTaskID(), Status: model.TaskStatusSuccess, Url: raw}}
+			require.NoError(t, updateVideoSingleTask(t.Context(), adaptor, channel, task.GetUpstreamTaskID(), map[string]*model.Task{task.GetUpstreamTaskID(): task}))
+			row := videoResultRowForTest(t, task.TaskID, model.TaskVideoResultPartVideo)
+			assert.Equal(t, model.TaskVideoResultStatusOfficial, row.Status)
+			common.LogWriterMu.Lock()
+			output := logs.String()
+			common.LogWriterMu.Unlock()
+			assert.Contains(t, output, task.TaskID)
+			assert.NotContains(t, output, marker)
 		})
 	}
 }

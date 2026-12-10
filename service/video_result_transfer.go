@@ -326,16 +326,13 @@ func init() {
 func (videoResultTransferHandler) Enabled() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if !VideoResultDeliveryAvailable(ctx) {
-		return false
+	if VideoResultDeliveryAvailable(ctx) {
+		count, err := model.CountVideoResultTransferWork(common.GetTimestamp())
+		if err == nil && count > 0 {
+			return true
+		}
 	}
-	count, err := model.CountVideoResultTransferWork(common.GetTimestamp())
-	if err != nil {
-		return false
-	}
-	if count > 0 {
-		return true
-	}
+	// Registration gaps can include official parts and do not require OSS.
 	gaps, err := model.FindVideoResultRegistrationGaps(ctx, videoResultTransferPlatforms, VideoResultSweepWindowStart(), 1)
 	return err == nil && len(gaps) > 0
 }
@@ -345,7 +342,12 @@ func (videoResultTransferHandler) Interval() time.Duration { return 15 * time.Se
 func (videoResultTransferHandler) NewPayload() any { return nil }
 
 func (videoResultTransferHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	summary := RunVideoResultTransferPass(ctx, NewSystemTaskProgressReporter(task, runnerID))
+	var summary VideoResultTransferSummary
+	if VideoResultDeliveryAvailable(ctx) {
+		summary = RunVideoResultTransferPass(ctx, NewSystemTaskProgressReporter(task, runnerID))
+	} else {
+		summary.Swept = runVideoResultSweep(ctx)
+	}
 	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, summary, ""); err != nil {
 		logSystemTaskLockError(ctx, task, err)
 	}

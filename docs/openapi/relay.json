@@ -1279,7 +1279,7 @@
       "get": {
         "summary": "获取视频内容",
         "deprecated": false,
-        "description": "下载已成功任务的内容。托管结果就绪后返回 302，Location 的签名地址自签发起有效 86400 秒。跟随跳转时请勿转发 API Key。原生视频返回媒体字节。同一路径支持 HEAD，托管结果会跳转至专用 HEAD 签名地址。",
+        "description": "下载已成功任务的内容。Link 结果就绪后返回 302。本站托管地址自签发起有效 86400 秒，Seedance 已核验的官方成片原始地址沿用上游有效期。跟随跳转时请勿转发 API Key。原生视频返回媒体字节。同一路径支持 HEAD，本站托管结果跳转至专用 HEAD 签名地址，官方成片直传结果返回元数据。",
         "operationId": "getVideoContent",
         "tags": [
           "视频生成/ModelArk格式"
@@ -1341,10 +1341,10 @@
             "headers": {}
           },
           "302": {
-            "description": "本站托管结果授权后重定向至签发起 86400 秒有效的 GET 地址。 Hosted result redirect to a signed GET URL.",
+            "description": "授权后重定向至本站托管地址或已核验的官方成片地址。 Redirect to the hosted or verified official download URL.",
             "headers": {
               "Location": {
-                "description": "本站对象存储预签名地址。 Signed object storage URL.",
+                "description": "对应部件的下载地址。 Download URL for the selected result part.",
                 "schema": {
                   "type": "string",
                   "format": "uri"
@@ -8350,15 +8350,15 @@
               "delivery_status": {
                 "type": "string",
                 "enum": ["ready", "preparing", "unavailable"],
-                "description": "本站托管结果的主视频交付状态，独立于生成状态；ready 不保证末帧就绪，准备中或不可用时省略主视频地址。范围外原生线路可省略该字段。 Hosted main-video delivery state, independent of generation success and last-frame readiness."
+                "description": "主视频交付状态，独立于生成状态；ready 不保证末帧就绪，准备中或不可用时省略主视频地址。范围外原生线路可省略该字段。 Main-video delivery state, independent of generation success and last-frame readiness."
               },
               "video_url": {
                 "type": "string",
-                "description": "本站托管范围内返回签发起 86400 秒有效的预签名 GET 地址；其它线路保持既有内容路径。 Hosted results use a GET URL valid for 86400 seconds from issuance."
+                "description": "本站托管地址自签发起有效 86400 秒，已核验的 Seedance 官方成片地址沿用上游有效期。 Download direct results promptly. The gateway keeps no hosted copy and cannot renew an official URL."
               },
               "last_frame_url": {
                 "type": "string",
-                "description": "实际尾帧完成托管后返回独立的 24 小时预签名 GET 地址。 A separately signed GET URL for the ready last frame."
+                "description": "尾帧独立就绪时返回其托管或官方成片下载地址。 Hosted or verified official URL for the ready last frame."
               }
             }
           },

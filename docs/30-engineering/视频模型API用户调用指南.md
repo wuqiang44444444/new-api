@@ -134,21 +134,21 @@ Seedance Link 与 MiniMax 标准视频创建成功仅返回任务 ID，不直接
 | 交付状态 | 调用方处理 |
 | --- | --- |
 | `preparing` | 结果正在转存，URL 暂缺；在客户端等待时限内继续查询原任务 |
-| `ready` | 主视频已托管，读取 `content.video_url`；末帧实际就绪时另返回 `content.last_frame_url` |
+| `ready` | 主视频可下载，读取 `content.video_url`；末帧实际就绪时另返回 `content.last_frame_url` |
 | `unavailable` | 交付不可用，保留 ID 核查；不重新生成或假定退款 |
 
 `ready` 只表示主视频就绪，不保证末帧已就绪。需要已请求的末帧时可继续有界查询，或用
 `?part=last_frame` 内容入口区分准备中、交付不可用与部件不存在。
 
-结果 URL 是本站私有对象存储的预签名 GET 地址，直接下载时不附带平台或 Provider Key：
+结果 URL 可指向本站托管文件，也可指向经核验的方舟或 BytePlus 官方成片。直接下载时不附带平台或 Provider Key。
 
 ```bash
 curl --fail "$VIDEO_URL" --output result.mp4
 ```
 
-`VIDEO_URL` 使用授权任务查询返回的完整地址。每次签发起有效 24 小时（86400 秒），与任务创建、
+`VIDEO_URL` 使用授权任务查询返回的完整地址。本站托管地址每次签发起有效 24 小时（86400 秒），与任务创建、
 生成完成时间无关。对象仍保留且调用方仍有权限时，重新查询原任务可续签，不重新生成或复制。
-签名有效期与对象保留期不同，部署方须明确保留策略；完整签名 URL 不进入普通日志或工单。
+官方直链只在上游剩余期限内有效，本站不保存该部件副本，重新查询不能续签。签名有效期与对象保留期不同，部署方须明确保留策略；完整签名 URL 不进入普通日志或工单。
 
 既有 `GET /v1/videos/{task_id}/content` 仍需平台鉴权，交付就绪后返回 `302`，curl 需要
 `--location` 跟随跳转，不使用 `--location-trusted` 向对象存储转发平台 Key。准备中返回

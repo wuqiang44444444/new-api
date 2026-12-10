@@ -177,6 +177,9 @@ type TaskPrivateData struct {
 	// ImageTask 是显式图片执行协议（image_openai_v1）的受保护快照。
 	ImageTask *TaskImageExecutionData `json:"image_task,omitempty"`
 
+	// Historical tasks retain OSS delivery, including when registration is recovered.
+	AllowOfficialVideoResult bool `json:"allow_official_video_result,omitempty"`
+
 	VideoDraftRequested  bool   `json:"video_draft_requested,omitempty"`
 	VideoDraftSourceID   string `json:"video_draft_source_id,omitempty"`
 	VideoDraftCreatePath string `json:"video_draft_create_path,omitempty"`

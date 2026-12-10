@@ -282,11 +282,9 @@ Seedance 与 H3 标准视频：确认 `status=succeeded` 且 `content.delivery_s
 curl --fail "$VIDEO_URL" --output result.mp4
 ```
 
-`VIDEO_URL` 为已保存响应中的 `content.video_url`。签名从每次签发起有效 24 小时（86400 秒）；
-到期后，对象仍保留且调用方仍获授权时重新查询原任务即可续签，不重新生成或复制视频。
-签名有效期与对象保留期不同，不能从任务创建或完成时间推算，本站不承诺永久保存。
+请及时保存官方直传的成片。方舟和 BytePlus 直链沿用上游剩余有效期，本站没有可续签的文件副本。本站托管部件的下载地址自签发起有效 24 小时。对象仍保留且调用方仍有权限时，可重新查询任务获取新地址。详见[视频下载合同](api-reference/videos/modelark#下载视频或末帧)。
 
-也可使用以下鉴权内容入口，就绪后以 `302` 跳转至本站签名地址：
+也可使用以下鉴权内容入口，就绪后以 `302` 跳转至该部件的下载地址：
 
 ```bash
 curl --fail --location "$MEDIA_API_BASE/v1/videos/task-public-id/content" \

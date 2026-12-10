@@ -15,7 +15,7 @@ operations:
 
 Seedance V 使用统一 ModelArk V3：创建、列表与查询位于
 `/api/v3/contents/generations/tasks`，生成成功且交付就绪后，通过查询返回的 `content.video_url`
-下载本站托管结果，无需附带 API Key。创建、查询和访问内容入口携带
+下载返回的结果文件，无需附带 API Key。创建、查询和访问内容入口携带
 `Authorization: Bearer {{API_KEY_PLACEHOLDER}}`；JSON 创建使用
 `Content-Type: application/json`。公共响应、资金进度和错误处理见
 [ModelArk V3 标准视频](api-reference/videos/modelark)。
@@ -157,8 +157,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks/task-public-id" \
 curl --fail "$VIDEO_URL" --output result.mp4
 ```
 
-`VIDEO_URL` 为本次查询返回的完整地址。签名从每次签发起有效 24 小时（86400 秒）。文件仍保留且授权有效时，
-重新查询原任务可续签。
+`VIDEO_URL` 为本次查询返回的完整地址。普通结果由本站托管，地址自签发起有效 24 小时，文件仍保留且有授权时可重新查询续签。若实际文件来自已核验的方舟或 BytePlus 官方成片地址，请在该地址的剩余有效期内保存文件。本站没有直传文件副本，重新查询不续签。
 既有 `/v1/videos/{task_id}/content` 入口仍需平台鉴权，就绪后返回 `302`；curl 使用
 `--location` 跟随跳转，不用 `--location-trusted`。完整错误处理见
 [标准下载合同](api-reference/videos/modelark#下载视频或末帧)。

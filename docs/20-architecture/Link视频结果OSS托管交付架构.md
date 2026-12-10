@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-10-21
+last-reviewed: 2026-12-10
 ---
 
 # Link 视频结果 OSS 托管交付架构
@@ -11,13 +11,19 @@ last-reviewed: 2026-10-21
 本文描述本地 Link 视频结果的本站私有 OSS 托管与预签名交付：Seedance 的 Synlink、FunCloud、
 墨行（Moxing）、Vidu、官方及其他已登记 `video_upstream_protocol` 线路，以及 MiniMax 标准
 视频扩展（`ChannelTypeMiniMaxLink`）。同一交付规则覆盖范围内全部 Provider 线路，不按客户
-模型后缀选择方式。成功主视频与实际提供的尾帧采用相同托管规则。
+模型后缀选择方式。新 Seedance 任务的官方成片适用下文直传例外，主视频和实际提供的尾帧独立登记。
 
 范围外线路（ModelArk V3 北向下挂的原生 Gemini、VertexAI、OpenAI/Sora 等）继续沿用冻结
 连接回源交付，不建立托管事实，不受本文约束。素材控制面、参考音频暂存、请求证据、
 `funcloud_material_hosted` 托管素材各自遵守既有合同。
 
-## 2. 数据与控制流
+### Seedance 官方成片直传
+
+新 Seedance 任务在创建时冻结官方直传资格。成功登记时，实际部件的 HTTPS URL 命中已确认的方舟北京或 BytePlus 新加坡成片桶完整主机，才登记为 `official_direct`。渠道名称、协议名称和 TOS 公共域名后缀均不能单独授予直传资格。其余部件进入本站托管流程。已有 (任务, 部件) 登记在重复登记和补扫时保持原值；历史任务缺失该资格，继续沿用本站托管。完整主机清单见[地址判定](../../model/task_video_official_result.go)。
+
+直传行引用任务已有的结果地址，后台不领取上传，不依赖本站 OSS 可用性。授权 GET 原样返回或重定向至上游地址。签名参数给出签发时间与寿命时按上游时间计算，缺少签名时间时保留原地址，由上游决定可用性。网关已知到期的部件省略 URL；内容入口返回 410。重新查询不续签，生成和资金事实独立。已鉴权的 HEAD 用不带客户凭据的单字节范围 GET 取得元数据，禁止跟随跳转，响应不含文件正文。该探测可能消耗一次上游下载配额。
+
+## 2. 本站托管的数据与控制流
 
 ```text
 上游生成成功事实耐久提交（轮询 CAS 赢家）
@@ -46,7 +52,7 @@ CAS 提交 ready 对象登记事实（存储实例、桶、对象位置、MIME�
 ## 3. 唯一持久事实与恢复
 
 - `task_video_result_objects`（本地扩展表，主数据库）按 `user_id + app_id` 隔离记录任务归属、
-  结果部件、状态（`pending / transferring / ready / unavailable`）、存储实例/桶、对象位置、
+  结果部件、状态（`pending / transferring / ready / unavailable / official_direct`）、存储实例/桶、对象位置、
   MIME、大小、累计尝试、退避时间与脱敏失败描述。它是交付的唯一事实源；不冒用 `ImageTask`
   登记，不建立第二套 Provider 结果事实（上游结果 URL 仍只保存在 Task.PrivateData.ResultURL）。
 - 领取是行级 CAS UPDATE（状态 + 租约过期 + 退避时间三条件），多节点并发领取每行只被一个
@@ -65,7 +71,7 @@ CAS 提交 ready 对象登记事实（存储实例、桶、对象位置、MIME�
 
 ## 4. 固定 24 小时预签名合同
 
-- 范围内全部结果下载采用私有 OSS 预签名 GET URL，签发时固定 86400 秒，从每次签发时刻起算；
+- 本站托管结果下载采用私有 OSS 预签名 GET URL，签发时固定 86400 秒，从每次签发时刻起算；
   与任务创建、生成完成或首次查询时间无关。每个结果文件独立签名。
 - `content.video_url` 返回主视频预签名地址；实际存在尾帧时 `content.last_frame_url` 返回尾帧
   预签名地址。API 单查、列表与控制台制品使用同一对象登记与签名规则。
@@ -74,7 +80,7 @@ CAS 提交 ready 对象登记事实（存储实例、桶、对象位置、MIME�
   播放与 CORS 由真实对象存储验收。签名凭据有效期与对象保留策略必须覆盖签发后的完整 24 小时。
 - 到期后在对象仍存在且调用方仍获授权时重新查询即续签新的 24 小时 URL；不重新生成视频、
   不再次复制对象、不读取上游。
-- 本合同是「禁止完整签名 URL 进入公共响应」的已登记例外：仅限托管范围内的结果交付地址。
+- 本合同是「禁止完整签名 URL 进入公共响应」的已登记例外：覆盖本站托管地址和前述经核验的官方成片直传地址。
   上游凭据与私有结果链接不进入普通日志；请求证据的原文例外与授权边界以[硬约束](../00-context/硬约束.md)第 6 节为准。
 
 ## 5. 公共交付状态合同
@@ -84,11 +90,12 @@ CAS 提交 ready 对象登记事实（存储实例、桶、对象位置、MIME�
 
 | `content.delivery_status` | 含义 | `video_url` / `last_frame_url` | 内容入口行为 |
 | --- | --- | --- | --- |
-| `ready` | 主视频已托管 | 主视频预签名地址；末帧独立就绪时返回其地址 | 就绪部件 302 重定向签名地址 |
-| `preparing` | 已登记待转存/转存中 | 省略 | `409 video_delivery_preparing` |
-| `unavailable` | 上游失效或转存不可用 | 省略 | `410 video_delivery_unavailable` |
+| `ready` | 主视频可交付 | 本站预签名地址或已核验的官方原始地址；末帧单独判定 | GET 重定向至对应地址 |
+| `preparing` | 已登记待转存/转存中 | 省略主视频地址 | `409 video_delivery_preparing` |
+| `unavailable` | 上游失效或转存不可用 | 省略主视频地址 | `410 video_delivery_unavailable` |
 
 - `content.delivery_status` 描述主视频的公共交付状态，`ready` 不保证末帧已经就绪。
+  涉及官方直传部件时，主视频过期或准备中仍可单独返回就绪的尾帧。纯托管任务沿用主视频就绪后展示尾帧的行为。
   `last_frame_url` 缺失不能单独证明 Provider 未提供末帧；`?part=last_frame` 按该部件的持久事实
   返回 302、409 或 410，确无末帧事实时返回 `404 content_not_found`。ready 对象签名失败时内容
   入口返回 `503 video_delivery_unavailable`；任务投影在主视频签名失败时表达 `preparing` 并省略 URL。
@@ -112,14 +119,14 @@ CAS 提交 ready 对象登记事实（存储实例、桶、对象位置、MIME�
 
 ## 6. 边界与不变量
 
-- 转存 worker 是范围内结果读取的唯一实现：保留冻结协议/连接/凭据语义、SSRF 防护与带凭据时
-  的重定向禁止；供应商地址与凭据不进入客户 URL、响应或普通日志。
+- 转存 worker 负责托管部件的读取：保留冻结协议/连接/凭据语义、SSRF 防护与带凭据时
+  的重定向禁止；仅前述官方直传例外可向授权客户披露上游结果地址，供应商密钥始终只在服务端使用。
 - Synlink 尾帧使用冻结接口与凭据，其它已提供尾帧的线路读取耐久响应中的尾帧地址，不附加 Provider 凭据。
 - 上游文件读取只接受完整 HTTP 200；S3 multipart 在初始化阶段设置对象 MIME，完成阶段必须
   取得合法成功 XML 和非空 ETag。响应正文关闭后才取消请求 context，空或畸形完成证据不发布 ready。
 - 上传有大小上限与有界缓冲（S3 分片、Azure UploadStream），不保存完整视频正文到 Task、
   数据库、日志或缓存；不在请求时临时探测或静默迁移存量任务。
-- 内容入口（`/v1/videos/{task_id}/content` 与任务制品接口）对范围内任务仅重定向或返回交付
+- 内容入口（`/v1/videos/{task_id}/content` 与任务制品接口）对范围内任务按部件返回重定向、HEAD 元数据或交付
   状态；不回退旧字节代理，不双读旧合同。
 - 未完成真实 Provider、真实对象存储、浏览器播放、外部数据库与生产灰度验收前，本能力不得
   写成生产已发布。

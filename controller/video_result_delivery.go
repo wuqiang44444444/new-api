@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/clienterrlog"
 	"github.com/QuantumNous/new-api/dto"
@@ -11,11 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Link 视频结果托管交付（本地扩展）。范围内任务的公共投影与内容入口统一
-// 返回/重定向本站 OSS 预签名地址；准备中与不可用按唯一公共合同表达，不
-// 下发上游直链，不回退旧代理。
-
-// 视频结果托管的唯一公共交付合同（§3.2：实现前落实到唯一公共合同）。
 const (
 	videoResultDeliveryReady       = "ready"
 	videoResultDeliveryPreparing   = "preparing"
@@ -24,10 +20,9 @@ const (
 
 // videoResultDeliveryParts 汇总一个任务的主视频与尾帧交付状态。
 type videoResultDeliveryParts struct {
-	status       string
-	videoURL     string
-	frameURL     string
-	framePresent bool
+	status   string
+	videoURL string
+	frameURL string
 }
 
 // resolveVideoResultDelivery 汇总范围内任务的交付状态与签名地址。存储禁用
@@ -43,52 +38,50 @@ func resolveVideoResultDelivery(c *gin.Context, task *model.Task) videoResultDel
 		parts.status = videoResultDeliveryPreparing
 		return parts
 	}
-	if len(rows) == 0 {
-		// 登记缺口补扫窗口之外的成功任务不属于自动迁移范围，如实报告不可用。
-		if task.FinishTime < service.VideoResultSweepWindowStart() {
-			parts.status = videoResultDeliveryUnavailable
+	// A main part without a registration can only be recovered inside the sweep window.
+	if task.FinishTime < service.VideoResultSweepWindowStart() {
+		parts.status = videoResultDeliveryUnavailable
+	}
+	var frame *model.TaskVideoResultObject
+	hasDirectPart := false
+	for i := range rows {
+		row := &rows[i]
+		hasDirectPart = hasDirectPart || row.Status == model.TaskVideoResultStatusOfficial
+		switch row.Part {
+		case model.TaskVideoResultPartVideo:
+			parts.videoURL, parts.status = registeredVideoResult(c, task, row, http.MethodGet)
+		case model.TaskVideoResultPartLastFrame:
+			frame = row
 		}
-		return parts
 	}
-	main := model.VideoResultReadyObject(rows, model.TaskVideoResultPartVideo)
-	if main == nil {
-		mainPresent := false
-		for i := range rows {
-			if rows[i].Part == model.TaskVideoResultPartVideo {
-				mainPresent = true
-				if rows[i].Status == model.TaskVideoResultStatusUnavailable {
-					parts.status = videoResultDeliveryUnavailable
-				}
-				break
-			}
-		}
-		if !mainPresent && task.FinishTime < service.VideoResultSweepWindowStart() {
-			parts.status = videoResultDeliveryUnavailable
-		}
-		return parts
+	// Hosted-only tasks have always exposed the frame after the main video is ready.
+	if frame != nil && (parts.status == videoResultDeliveryReady || hasDirectPart) {
+		parts.frameURL, _ = registeredVideoResult(c, task, frame, http.MethodGet)
 	}
-	url, _, err := service.PresignVideoResultDownload(c.Request.Context(), main, http.MethodGet)
-	if err != nil {
-		parts.status = videoResultDeliveryPreparing
-		return parts
-	}
-	parts.status = videoResultDeliveryReady
-	parts.videoURL = url
-	frame := model.VideoResultReadyObject(rows, model.TaskVideoResultPartLastFrame)
-	if frame == nil {
-		return parts
-	}
-	frameURL, _, err := service.PresignVideoResultDownload(c.Request.Context(), frame, http.MethodGet)
-	if err != nil {
-		return parts
-	}
-	parts.frameURL = frameURL
-	parts.framePresent = true
 	return parts
 }
 
-// applyVideoResultDelivery 把托管交付状态写入 ModelArk 投影：ready 时填充
-// 本站预签名地址，preparing/unavailable 时省略地址并标记交付状态。
+// Resolve from the durable part registration, including during rollout when
+// older tasks and newer direct results coexist.
+func registeredVideoResult(c *gin.Context, task *model.Task, row *model.TaskVideoResultObject, method string) (string, string) {
+	switch row.Status {
+	case model.TaskVideoResultStatusOfficial:
+		raw, expiry := task.OfficialVideoResult(row.Part)
+		if raw != "" && (expiry == 0 || time.Now().Unix() < expiry) {
+			return raw, videoResultDeliveryReady
+		}
+		return "", videoResultDeliveryUnavailable
+	case model.TaskVideoResultStatusReady:
+		raw, _, err := service.PresignVideoResultDownload(c.Request.Context(), row, method)
+		if err == nil {
+			return raw, videoResultDeliveryReady
+		}
+	case model.TaskVideoResultStatusUnavailable:
+		return "", videoResultDeliveryUnavailable
+	}
+	return "", videoResultDeliveryPreparing
+}
+
 func applyVideoResultDelivery(c *gin.Context, task *model.Task, projected *dto.ModelArkVideoTask) {
 	if projected == nil || projected.Content == nil {
 		return
@@ -98,21 +91,12 @@ func applyVideoResultDelivery(c *gin.Context, task *model.Task, projected *dto.M
 		return
 	}
 	projected.Content.DeliveryStatus = parts.status
-	if parts.status != videoResultDeliveryReady {
-		projected.Content.VideoURL = ""
-		projected.Content.LastFrameURL = ""
-		return
-	}
 	projected.Content.VideoURL = parts.videoURL
-	if parts.framePresent {
-		projected.Content.LastFrameURL = parts.frameURL
-	} else {
-		projected.Content.LastFrameURL = ""
-	}
+	projected.Content.LastFrameURL = parts.frameURL
 }
 
-// serveVideoResultDelivery 处理范围内任务的内容请求：就绪时授权后 302 重定
-// 向本站预签名地址（网关不再逐次传输字节）；准备中/不可用返回明确交付错误。
+// serveVideoResultDelivery serves authorized GET/HEAD requests according to
+// the delivery decision recorded for the requested part.
 // 返回 true 表示已接管响应。
 func serveVideoResultDelivery(c *gin.Context, task *model.Task) bool {
 	if !service.VideoResultTransferScoped(task) {
@@ -133,30 +117,35 @@ func serveVideoResultDelivery(c *gin.Context, task *model.Task) bool {
 	if contentPart == model.TaskVideoResultPartLastFrame {
 		part = model.TaskVideoResultPartLastFrame
 	}
-	row := model.VideoResultReadyObject(rows, part)
-	if row != nil {
-		url, _, signErr := service.PresignVideoResultDownload(c.Request.Context(), row, c.Request.Method)
-		if signErr != nil {
-			attachVideoDeliveryError(c, "video_delivery_signing_failed", "video_delivery_unavailable")
-			modelArkVideoError(c, http.StatusServiceUnavailable, "video_delivery_unavailable", "Video delivery storage is unavailable")
-			return true
-		}
-		// 客户端直连对象存储下载；签名 URL 不落日志（§3.3）。
-		c.Redirect(http.StatusFound, url)
-		return true
-	}
 	partPresent, waiting := false, false
 	for i := range rows {
-		if rows[i].Part != part {
+		row := &rows[i]
+		if row.Part != part {
 			continue
 		}
 		partPresent = true
-		if rows[i].Status == model.TaskVideoResultStatusUnavailable {
+		raw, status := registeredVideoResult(c, task, row, c.Request.Method)
+		switch status {
+		case videoResultDeliveryReady:
+			if row.Status == model.TaskVideoResultStatusOfficial && c.Request.Method == http.MethodHead {
+				serveOfficialVideoResultHead(c, raw)
+			} else {
+				c.Header("Location", raw)
+				c.Status(http.StatusFound)
+				c.Writer.WriteHeaderNow()
+			}
+			return true
+		case videoResultDeliveryUnavailable:
 			attachVideoDeliveryError(c, "video_delivery_unavailable", "video_delivery_unavailable")
 			modelArkVideoError(c, http.StatusGone, "video_delivery_unavailable", "Video delivery is unavailable")
 			return true
 		}
-		waiting = rows[i].Status == model.TaskVideoResultStatusPending || rows[i].Status == model.TaskVideoResultStatusTransferring
+		if row.Status == model.TaskVideoResultStatusReady {
+			attachVideoDeliveryError(c, "video_delivery_signing_failed", "video_delivery_unavailable")
+			modelArkVideoError(c, http.StatusServiceUnavailable, "video_delivery_unavailable", "Video delivery storage is unavailable")
+			return true
+		}
+		waiting = row.Status == model.TaskVideoResultStatusPending || row.Status == model.TaskVideoResultStatusTransferring
 		break
 	}
 	if !partPresent {

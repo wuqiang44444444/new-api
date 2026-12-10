@@ -85,15 +85,7 @@ func resolveVideoResultSource(ctx context.Context, task *model.Task, part string
 	case constant.ChannelTypeSeedanceLink:
 		if part == model.TaskVideoResultPartLastFrame {
 			if task.PrivateData.VideoUpstreamProtocol != dto.VideoUpstreamProtocolSynlinkVideoV1 {
-				var result struct {
-					Content struct {
-						LastFrameURL string `json:"last_frame_url"`
-					} `json:"content"`
-				}
-				if err := common.Unmarshal(task.Data, &result); err != nil {
-					return nil, errVideoResultUnavailable
-				}
-				videoURL = result.Content.LastFrameURL
+				videoURL = task.VideoLastFrameURL()
 				break
 			}
 			u, h, reject, lastFrameErr := videoResultSynlinkLastFrameSource(task)

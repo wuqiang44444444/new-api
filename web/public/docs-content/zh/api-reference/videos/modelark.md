@@ -19,7 +19,7 @@ Seedance、H3 和 MiniMax 标准视频可使用 ModelArk V3。创建入口为 `P
 
 完整流程是：查询模型 → POST 创建 → 保存 `id` → GET 轮询 → 成功后等待交付就绪，再通过结果签名地址下载。
 可复制的轮询脚本见[图片与视频调用实战](guides/media-workflow)。创建、查询和访问内容入口使用创建时
-的同一 API Key；下载本站 OSS 签名地址无需附带平台或 Provider Key。
+的同一 API Key；访问返回的完整下载地址无需附带平台或 Provider Key。
 
 按模型元数据中的 `api.video.documentation_path` 阅读对应说明：
 
@@ -466,8 +466,8 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks/task-public-id" \
 | `id`                          | string  | 平台任务 ID                                                                           |
 | `model`                       | string  | 创建时使用的客户模型名                                                                |
 | `status`                      | string  | `queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `expired`                  |
-| `content.delivery_status`     | string  | 本站托管线路的主视频交付状态：`ready`、`preparing` 或 `unavailable`；范围外线路可省略 |
-| `content.video_url`           | string  | 本站托管线路就绪后返回 24 小时预签名 GET 地址；范围外线路沿用鉴权内容代理路径         |
+| `content.delivery_status`     | string  | Link 线路的主视频交付状态：`ready`、`preparing` 或 `unavailable`；范围外线路可省略 |
+| `content.video_url`           | string  | Link 结果就绪后返回本站托管地址或已核验的官方成片地址；原生线路沿用鉴权内容代理路径         |
 | `content.last_frame_url`      | string  | 末帧就绪时返回的签名 GET 地址                                                         |
 | `seed`                        | integer | 实际或上游返回的随机种子；不存在时省略                                                |
 | `resolution`                  | string  | 实际输出分辨率；不存在时省略                                                          |
@@ -585,11 +585,11 @@ Seedance 与 MiniMax 标准视频返回 `status=succeeded` 后，按 `content.de
 
 | 交付状态 | 客户行为 |
 | --- | --- |
-| `preparing` | 结果正在准备，不返回下载地址；继续查询同一任务 |
+| `preparing` | 主视频正在准备，继续查询同一任务。若响应已提供末帧地址，可以先下载末帧 |
 | `ready` | 主视频就绪，按 `video_url` 下载；实际末帧就绪时另返回 `last_frame_url` |
-| `unavailable` | 结果无法交付，不返回主视频地址；保留任务 ID 联系技术人员核查 |
+| `unavailable` | 结果无法交付，不返回主视频地址；涉及官方直传部件时，仍可使用响应中就绪的末帧。保留任务 ID 联系技术人员核查 |
 
-签名 URL 自签发起有效 24 小时（86400 秒）。下载时使用完整 URL，无需附带 API Key。
+**请在官方直链有效期内保存文件。** 新 Seedance 任务可以直接返回方舟或 BytePlus 官方成片地址，本站不上传该部件，也没有副本可供续签。官方链接沿用上游剩余有效期（通常 24 小时），Seedance 2.5 的视频链接最多下载 100 次。本站托管地址自每次签发起有效 24 小时。下载时使用完整 URL，无需附带 API Key。
 
 ```bash
 curl --fail "$VIDEO_URL" --output result.mp4
@@ -602,10 +602,10 @@ curl --fail "$VIDEO_URL" --output result.mp4
 未生成末帧。需要已请求的末帧时可继续有界查询，或使用下述 `?part=last_frame` 内容入口区分
 准备中、交付不可用和部件不存在。
 
-链接过期后，若文件仍保留且授权有效，重新查询原任务可续签。文件保留期由部署方设定。
+本站托管链接过期后，若文件仍保留且授权有效，重新查询原任务可续签。网关能从官方签名确定到期时，会省略对应 URL，内容入口返回 `410`。缺少可识别的签名时间时，以源站下载结果为准。文件保留期由部署方设定。
 完整签名 URL 带有下载权限，请妥善保存。
 
-既有内容入口仍需平台鉴权，交付就绪后返回 `302` 跳转至本站签名地址：
+既有内容入口仍需平台鉴权，交付就绪后返回 `302` 跳转至对应部件的下载地址：
 
 ```bash
 curl --fail --location "{{OPENAI_BASE_URL}}/videos/task-public-id/content" \
@@ -614,7 +614,7 @@ curl --fail --location "{{OPENAI_BASE_URL}}/videos/task-public-id/content" \
 ```
 
 不要使用 `--location-trusted` 将平台鉴权转发给对象存储。末帧使用相同入口并添加 `?part=last_frame`。
-HEAD 内容请求返回针对 HEAD 方法的签名地址；响应中的 GET 下载地址用于 GET，不能替代 HEAD 签名。
+对内容入口发 HEAD 请求时，本站托管部件返回专用 HEAD 签名地址；官方直传部件由网关读取并返回文件元数据，可能占用一次上游下载次数。
 
 | HTTP 状态 | 常见错误码 | 说明 |
 | --- | --- | --- |

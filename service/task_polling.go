@@ -679,7 +679,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	CaptureFallbackTaskPollingEvidence(adaptor, task, http.MethodGet, taskVideoUpstreamQueryBaseURL(task, ch, baseURL), resp.StatusCode, nil, responseBody, nil)
 
 	ObserveChannelVideoPoll(ctx, task, resp.StatusCode, nil, responseBody)
-	logger.LogDebug(ctx, "updateVideoSingleTask response: %s", redactTaskResponseForLog(responseBody))
 	if task.IsVideoDraftOperation() && resp.StatusCode/100 != 2 {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, classifyPollHTTP(resp.StatusCode), resp.StatusCode, "")
 	}
@@ -699,7 +698,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	// try parse as New API response format
 	var responseItems taskdto.TaskResponse[model.Task]
 	if !task.IsVideoDraftOperation() && common.Unmarshal(responseBody, &responseItems) == nil && responseItems.IsSuccess() {
-		logger.LogDebug(ctx, "updateVideoSingleTask parsed as new api response format: %+v", responseItems)
 		t := responseItems.Data
 		taskResult.TaskID = t.TaskID
 		taskResult.Status = string(t.Status)
@@ -724,12 +722,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if typedVideoTaskSucceeded(task) && taskResult.Status != model.TaskStatusSuccess {
 		return fmt.Errorf("provider usage observation cannot change a successful task status")
 	}
-	if task.IsMiniMaxV2Task() {
-		logger.LogDebug(ctx, "MiniMax official task observation task_id=%s status=%s", task.TaskID, taskResult.Status)
-	} else {
-		logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
-	}
-
 	parsedStatus := model.TaskStatus(taskResult.Status)
 	knownStatus := knownPollStatus(parsedStatus) || (task.HasMiniMaxBillingFacts() && parsedStatus == model.TaskStatusCancelled) || isViduProviderExpiry(task, parsedStatus)
 	if parsedStatus == model.TaskStatusUnknown || parsedStatus == "" || !knownStatus {
@@ -738,6 +730,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if classifyPollHTTP(resp.StatusCode) == pollClassOtherClient && isNonTerminalPollStatus(parsedStatus) {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassUnrecognized, resp.StatusCode, taskResult.Reason)
 	}
+	logger.LogDebug(ctx, "video task observation task_id=%s status=%s", task.TaskID, parsedStatus)
 	ObserveTrustedChannelVideoResult(ctx, task, resp.StatusCode, parsedStatus, taskResult.Reason)
 	if handled, draftErr := applyDraftObservation(ctx, task, taskResult, responseBody, snap.Status, adapterVersion); handled {
 		return draftErr
@@ -782,7 +775,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		}
 		shouldFinalizeBilling = true
 	case model.TaskStatusFailure:
-		logger.LogJson(ctx, common.LogText("Task %s failed", taskId), task)
 		task.Status = model.TaskStatusFailure
 		task.Progress = taskcommon.ProgressComplete
 		if task.FinishTime == 0 {
