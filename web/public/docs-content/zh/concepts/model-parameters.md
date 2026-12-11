@@ -25,7 +25,6 @@ operations: []
 | `api.image.async`                 | 图片显式异步请求头、查询路径和流式优先规则                      |
 | `api.video.protocol` / `creation` | 视频协议及创建合同                                              |
 | `api.assets`                      | 默认素材合同，包括入库类型、操作和复用域                        |
-| `api.hosted_assets`               | 配置上游代理时单独列出的账号级托管合同                          |
 | `operations[]`                    | 找到目标 `operation`，确认 `supported=true`，使用对应方法和路径 |
 
 托管入库使用平台统一的文件规则。生成时才按目标模型的 `api.video.creation.content_types` 和视频合同校验媒体限制。

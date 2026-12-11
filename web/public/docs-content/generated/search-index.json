@@ -876,7 +876,7 @@
         "slug": "api-reference/assets",
         "title": "素材与素材组",
         "description": "创建素材和可选素材组，查询模型支持的托管类型并在视频中引用",
-        "keywords": ["AIGC 素材", "素材组", "托管素材", "MP3", "MP4"],
+        "keywords": ["AIGC 素材", "素材组", "托管素材", "MP3", "WAV", "MP4"],
         "headings": [
           {
             "depth": 2,

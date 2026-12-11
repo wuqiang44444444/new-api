@@ -269,13 +269,14 @@ const ESTIMATOR_VARS = [
   { var: 'img_cr', stateKey: 'imageCacheTokens' },
   { var: 'img_o', stateKey: 'imageOutputTokens' },
   { var: 'ai', stateKey: 'audioInputTokens' },
+  { var: 'ai_cr', stateKey: 'audioCacheTokens' },
   { var: 'ao', stateKey: 'audioOutputTokens' },
 ] as const
 
 export type ExtraTokenValues = Record<
-  (typeof ESTIMATOR_VARS)[number]['stateKey'],
+  Exclude<(typeof ESTIMATOR_VARS)[number]['stateKey'], 'audioCacheTokens'>,
   number
->
+> & { audioCacheTokens?: number }
 
 export type EvalResult = {
   cost: number
@@ -347,13 +348,14 @@ export function buildEstimatorTokens(
       extraTokenValues.imageCacheTokens +
       extraTokenValues.imageTokens +
       extraTokenValues.audioInputTokens +
+      (extraTokenValues.audioCacheTokens ?? 0) +
       extraTokenValues.cacheCreateTokens +
       extraTokenValues.cacheCreate1hTokens +
       extraTokenValues.cacheCreate12hTokens,
     ...Object.fromEntries(
       ESTIMATOR_VARS.map((field) => [
         field.var,
-        extraTokenValues[field.stateKey],
+        extraTokenValues[field.stateKey] ?? 0,
       ])
     ),
     cc: cacheCreateTokens,

@@ -150,7 +150,7 @@ ModelArk V3 接受 HTTP/HTTPS URL、Data URL 和 `asset://<opaque-id>`。素材�
 ## 7. 本站托管素材例外
 
 账号级托管库供 Seedance 和 MiniMax 类型化 ModelArk V3 模型共用。`funcloud_material_hosted` 保留为已有渠道
-配置标识。已有上游素材代理的模型通过 `management_mode=platform_hosted` 显式选择托管库。素材源文件经安全、
+配置标识。管理员选择托管模式后，该模型的素材管理操作均使用托管库。素材源文件经安全、
 媒体与大小校验后，在创建调用内复制到私有对象存储。
 
 - 隔离与共享：托管素材组与素材按 `user_id` 隔离，同账号所有 API Key 共享；不绑定创建时的 Key、
@@ -179,8 +179,8 @@ ModelArk V3 接受 HTTP/HTTPS URL、Data URL 和 `asset://<opaque-id>`。素材�
 `api.assets.creation.source.max_pixels`（13,107,200 像素）的图片，解码像素预算由 100 MiB / 8 字节推导。
 创建的编码字节上限仍为 100 MiB。格式继续包括 JPEG、PNG、WebP、BMP、TIFF 与 GIF。
 
-托管引用须匹配对应媒体槽位。入库统一支持图片、MP3、MP4，文件类型和 MIME 的声明与创建校验共用。
-音视频在 100 MiB 上限内暂存于请求期间的私有临时文件，验证 MP3 帧或 MP4 媒体盒边界后上传。文件结构截断时创建失败，返回前清理临时文件。
+托管引用须匹配对应媒体槽位。入库统一支持图片、MP3、WAV、MP4，文件类型和 MIME 的声明与创建校验共用。
+音视频在 100 MiB 上限内暂存于请求期间的私有临时文件，验证 MP3 帧、WAV 文件头与数据块边界或 MP4 媒体盒边界后上传。文件结构截断时创建失败，返回前清理临时文件。
 生成前将托管引用映射为仅在当前请求有效的 HTTPS 占位地址，用同一份模型合同完成转换与校验。宿主检查出站
 结构保留了素材，再在预扣前将占位值换成签名 URL。实际签名 URL 留在宿主内存和出站请求中。
 引用归属、删除状态、存储位置和对象 HEAD 检查在 hold 前

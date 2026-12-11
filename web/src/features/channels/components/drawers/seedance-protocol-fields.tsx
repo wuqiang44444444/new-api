@@ -87,10 +87,20 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
     value: video.protocol,
     labelKey: video.label,
   }))
-  const assetOptions = props.configuration.assets.map((asset) => ({
-    value: asset.protocol,
-    labelKey: asset.label,
-  }))
+  const isVidu = videoProtocol === 'vidu_modelark_v3'
+  const assetOptions = props.configuration.assets.flatMap((asset) => {
+    // Vidu's two stored values use the same library. Keep the form's value on save.
+    if (
+      isVidu &&
+      (asset.protocol === 'none' ||
+        asset.protocol === 'funcloud_material_hosted')
+    ) {
+      return asset.protocol === (assetProtocol || 'none')
+        ? [{ value: asset.protocol, labelKey: 'Platform Hosted Asset Library' }]
+        : []
+    }
+    return [{ value: asset.protocol, labelKey: asset.label }]
+  })
   const usesAssets = assetProtocol && assetProtocol !== 'none'
   const usesHostedAssets = assetConfiguration?.groupPolicy === 'hosted'
   const usesOfficialAssets = assetConfiguration?.credential === 'asset_key_pair'
@@ -116,7 +126,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
 
   return (
     <>
-      {usesAssets ? (
+      {usesAssets && !(isVidu && usesHostedAssets) ? (
         <Alert>
           <AlertTitle>{t('Asset library boundary: this channel')}</AlertTitle>
           <AlertDescription className='space-y-1'>
@@ -325,11 +335,6 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              <FormDescription>
-                {t(
-                  'Choose one asset library for this channel, or choose none. Assets never switch to another channel.'
-                )}
-              </FormDescription>
               <FormMessage />
             </FormItem>
           )

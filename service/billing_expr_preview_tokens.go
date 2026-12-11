@@ -17,14 +17,14 @@ func normalizedPreviewTokens(sample *BillingExprPreviewSample) (billingexpr.Toke
 	}
 	if sample.PromptTokens != 0 || sample.CompletionTokens != 0 || sample.CacheReadTokens != 0 ||
 		sample.CacheCreationTokens != 0 || sample.CacheCreation1hTokens != 0 || sample.ImageTokens != 0 ||
-		sample.ImageOutputTokens != 0 || sample.AudioInputTokens != 0 || sample.AudioOutputTokens != 0 {
+		sample.ImageOutputTokens != 0 || sample.AudioInputTokens != 0 || sample.AudioCachedTokens != nil || sample.AudioOutputTokens != 0 {
 		return params, errors.New("Do not combine normalized token counts with provider usage counts.")
 	}
 	fields := map[string]*float64{
 		"p": &params.P, "c": &params.C, "len": &params.Len,
 		"cr": &params.CR, "cc": &params.CC, "cc1h": &params.CC1h, "cc12h": &params.CC12h,
 		"img": &params.Img, "img_cr": &params.ImgCR, "img_o": &params.ImgO,
-		"ai": &params.AI, "ao": &params.AO,
+		"ai": &params.AI, "ai_cr": &params.AICR, "ao": &params.AO,
 	}
 	for name, value := range sample.NormalizedUsage {
 		field, exists := fields[name]

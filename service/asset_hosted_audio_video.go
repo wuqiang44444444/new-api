@@ -55,6 +55,8 @@ func storeHostedAudioVideo(ctx context.Context, req assetadapter.AssetRequest, o
 	switch contentType {
 	case "audio/mpeg":
 		valid = validHostedMP3(ctx, bufio.NewReader(file))
+	case "audio/wav", "audio/x-wav":
+		valid = validHostedWAV(ctx, bufio.NewReader(file), size)
 	case "video/mp4":
 		valid = validHostedMP4(ctx, file, uint64(size))
 	}

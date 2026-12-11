@@ -120,7 +120,7 @@ func (t *Task) updateSeedanceBillingFacts() error {
 	return err
 }
 
-func (t *Task) updateSeedanceObservation(fromStatus TaskStatus) (bool, error) {
+func (t *Task) updateSeedanceObservation(fromStatus TaskStatus, unconfirmed bool) (bool, error) {
 	var saved Task
 	accepted := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -129,7 +129,7 @@ func (t *Task) updateSeedanceObservation(fromStatus TaskStatus) (bool, error) {
 			return err
 		}
 		saved = stored
-		if stored.Status != fromStatus {
+		if stored.Status != fromStatus || (unconfirmed && stored.HasJDDeleteIntent()) {
 			return nil
 		}
 		if stored.Status.IsTerminal() && stored.Status != t.Status {
@@ -199,6 +199,14 @@ func (t *Task) updateSeedanceObservation(fromStatus TaskStatus) (bool, error) {
 	return accepted, err
 }
 
+// missingSeedanceSettlementUsage reads the frozen pricing dependency and the
+// accepted observation, including the interval before billing enters awaiting_usage.
+func (t *Task) missingSeedanceSettlementUsage() bool {
+	async := t.PrivateData.AsyncBilling
+	return t.HasSeedanceBillingFacts() && t.Status == TaskStatusSuccess &&
+		!async.ActualUsageReported && seedancebilling.RequiresMeasuredTaskUsage(async.TieredSnapshot)
+}
+
 // enforceSeedanceBillingTarget is called while holding the funding task lock.
 func enforceSeedanceBillingTarget(task *Task, target int) error {
 	if !task.HasTypedVideoBillingFacts() {
@@ -217,8 +225,7 @@ func enforceSeedanceBillingTarget(task *Task, target int) error {
 	}
 	// 与提交、结算、补查共用 §5.5 的实测依赖规则：u() 表达式只等 tokens 实测，
 	// 纯冻结条件表达式不误等待；旧 c/_task 表达式保持通用用量依赖。
-	if task.Status == TaskStatusSuccess && async.TieredSnapshot != nil &&
-		seedancebilling.RequiresMeasuredTaskUsage(async.TieredSnapshot) && !async.ActualUsageReported {
+	if task.missingSeedanceSettlementUsage() {
 		return fmt.Errorf("cannot settle without required provider usage")
 	}
 	return nil

@@ -29,6 +29,8 @@ type AssetResponse struct {
 	Status    string `json:"status"`
 	ErrorCode string `json:"error_code,omitempty"`
 	Error     string `json:"error,omitempty"`
+
+	AssetGroupID string `json:"asset_group_id,omitempty"`
 }
 
 type CreateAssetGroupRequest struct {

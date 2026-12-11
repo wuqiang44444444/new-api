@@ -311,6 +311,11 @@ function BillingBreakdown(props: {
         value: t('Amounts use the current quota conversion rate.'),
       })
     }
+  } else if (other.billing_usage_status === 'unverified') {
+    rows.push({
+      label: t('Billing Mode'),
+      value: t('Model usage unverified'),
+    })
   } else if (isTieredExpr) {
     rows.push({
       label: t('Billing Mode'),
@@ -322,6 +327,12 @@ function BillingBreakdown(props: {
       label: t('Matched Tier'),
       value: other.matched_tier || t('No matching results'),
     })
+    if (other.service_tier) {
+      rows.push({
+        label: t('Service tier'),
+        value: other.service_tier,
+      })
+    }
     if (tieredSummary?.conditionResultsUnavailable) {
       rows.push({
         label: t('Dynamic Pricing'),

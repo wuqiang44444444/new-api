@@ -210,6 +210,13 @@ func smokeTestExpr(exprStr string) error {
 	if _, err := billingexpr.CompileFromCache(exprStr); err != nil {
 		return err
 	}
+	used := billingexpr.UsedVars(exprStr)
+	if used["service_tier"] && !used["ai_cr"] {
+		return fmt.Errorf("service_tier requires ai_cr to select the direct Ark billing contract")
+	}
+	if used["ai_cr"] && billingexpr.UsesFixedPricing(exprStr) {
+		return fmt.Errorf("ai_cr requires token pricing")
+	}
 	usageKeys := billingexpr.UsedUsageKeys(exprStr)
 	if len(usageKeys) > 0 {
 		sortedKeys := make([]string, 0, len(usageKeys))
@@ -227,6 +234,7 @@ func smokeTestExpr(exprStr string) error {
 		{P: 1000000, C: 1000000, Len: 1000000},
 		{P: 300, C: 100, Len: 1000, CR: 100, Img: 400, ImgCR: 200},
 		{P: 800, C: 50, Len: 1000, AI: 200, AO: 50},
+		{P: 16, C: 2, Len: 1584, CR: 68, AI: 232, AICR: 1268},
 		{Len: math.MaxInt32, ImgCR: math.MaxInt32},
 	}
 
@@ -236,12 +244,19 @@ func smokeTestExpr(exprStr string) error {
 	}
 	for _, v := range vectors {
 		for _, request := range requests {
-			result, _, err := billingexpr.RunExprWithRequest(exprStr, v, request)
-			if err != nil {
-				return fmt.Errorf("vector {p=%g, c=%g}: run failed: %w", v.P, v.C, err)
+			tiers := []string{""}
+			if used["service_tier"] {
+				tiers = []string{"default", "fast", "flex"}
 			}
-			if math.IsNaN(result) || math.IsInf(result, 0) || result < 0 {
-				return fmt.Errorf("vector {p=%g, c=%g}: result must be finite and non-negative, got %f", v.P, v.C, result)
+			for _, tier := range tiers {
+				request.ServiceTier = tier
+				result, _, err := billingexpr.RunExprWithRequest(exprStr, v, request)
+				if err != nil {
+					return fmt.Errorf("vector {p=%g, c=%g}, service tier %q: run failed: %w", v.P, v.C, tier, err)
+				}
+				if math.IsNaN(result) || math.IsInf(result, 0) || result < 0 {
+					return fmt.Errorf("vector {p=%g, c=%g}, service tier %q: result must be finite and non-negative, got %f", v.P, v.C, tier, result)
+				}
 			}
 		}
 	}

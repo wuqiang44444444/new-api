@@ -20,8 +20,8 @@ func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelCon
 			if !ok {
 				return dto.PublicModelAPI{}, false
 			}
-			hosted := publicHostedAssetAPI(modelName)
 			if assetProtocol == "" || assetProtocol == dto.AssetUpstreamProtocolNone || assetProtocol == dto.AssetUpstreamProtocolFunCloudHosted {
+				hosted := publicHostedAssetAPI(modelName)
 				return dto.PublicModelAPI{Video: api, Assets: &hosted}, true
 			}
 			assetDeclaration := configuration.Asset(string(assetProtocol))
@@ -29,7 +29,7 @@ func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelCon
 				return dto.PublicModelAPI{}, false
 			}
 			assets := seedancePublicAssetAPIWithDeclaration(modelName, assetProtocol, ttl, reuseScope, assetDeclaration)
-			return dto.PublicModelAPI{Video: api, Assets: &assets, HostedAssets: &hosted}, true
+			return dto.PublicModelAPI{Video: api, Assets: &assets}, true
 		}
 	}
 	return dto.PublicModelAPI{}, false

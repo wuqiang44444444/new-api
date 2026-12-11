@@ -44,11 +44,11 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 		return
 	}
 
-	originalLength := len(data)
+	original := data
 	if src == nil || (src.StatusCode >= http.StatusOK && src.StatusCode < http.StatusMultipleChoices) {
+		data = common.ProjectClientResponseModel(c, data, "model", "modelVersion")
 		data = common.ChatCompletionMessageJSON(c, data)
 	}
-	formattedLength := len(data)
 	data = common.FilterResponseUsage(c, data, "usage")
 	body := io.NopCloser(bytes.NewBuffer(data))
 
@@ -64,7 +64,7 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 		}
 	}
 
-	if formattedLength != originalLength || len(data) != formattedLength {
+	if !bytes.Equal(data, original) {
 		dropUpstreamBodyValidators(c.Writer.Header())
 	}
 	// set Content-Length header manually BEFORE calling WriteHeader

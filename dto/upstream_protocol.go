@@ -31,6 +31,7 @@ const (
 	AssetUpstreamProtocolNone               = kitdto.AssetUpstreamProtocolNone
 	AssetUpstreamProtocolVolcengineAction   = kitdto.AssetUpstreamProtocolVolcengineAction
 	AssetUpstreamProtocolBytePlusAction     = kitdto.AssetUpstreamProtocolBytePlusAction
+	AssetUpstreamProtocolJDCloudRY          = kitdto.AssetUpstreamProtocolJDCloudRY
 	AssetUpstreamProtocolNexhinaArkV1       = kitdto.AssetUpstreamProtocolNexhinaArkV1
 	AssetUpstreamProtocolArkAssetsV1        = kitdto.AssetUpstreamProtocolArkAssetsV1
 	AssetUpstreamProtocolTokenSaveAssetsV1  = kitdto.AssetUpstreamProtocolTokenSaveAssetsV1

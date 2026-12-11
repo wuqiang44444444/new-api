@@ -53,7 +53,7 @@ const PRICE_VARS = BILLING_EXTRA_VARS.map((variable) => ({
 const CACHE_PRICE_VARS = PRICE_VARS.filter(
   (variable) => variable.group === 'cache' && variable.key !== 'img_cr'
 )
-const MEDIA_PRICE_ORDER = ['img', 'img_cr', 'img_o', 'ai', 'ao']
+const MEDIA_PRICE_ORDER = ['img', 'img_cr', 'img_o', 'ai', 'ai_cr', 'ao']
 const MEDIA_PRICE_VARS = PRICE_VARS.filter(
   (variable) => variable.group === 'media' || variable.key === 'img_cr'
 ).sort(

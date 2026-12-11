@@ -58,6 +58,9 @@ export function billingConditionText(
       )
     return `${label} ${operators[rule.compare_op ?? ''] ?? rule.compare_op} ${value}`
   }
+  if (!rule.text_only && rule.source === 'service_tier') {
+    return `${t('Service tier')} ${operators[rule.compare_op ?? ''] ?? rule.compare_op} ${rule.value}`
+  }
   if (rule.text_only || rule.source !== 'time') return rule.text
   const labels: Record<string, string> = {
     weekday: t('Weekday'),

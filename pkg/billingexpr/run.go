@@ -63,6 +63,9 @@ func runProgram(entry *cachedEntry, params TokenParams, request RequestInput) (f
 			return 0, TraceResult{}, err
 		}
 	}
+	if usedVars["service_tier"] && !ValidServiceTier(request.ServiceTier) {
+		return 0, TraceResult{}, fmt.Errorf("billing service tier must be default, fast, or flex")
+	}
 	trace := TraceResult{
 		BillingUnit:  BillingUnitToken,
 		RequestRules: append([]RequestRuleTrace(nil), requestRules...),
@@ -102,18 +105,20 @@ func runProgram(entry *cachedEntry, params TokenParams, request RequestInput) (f
 			tierConditions[predicate] = want
 			return value
 		},
-		"p":      params.P,
-		"c":      params.C,
-		"len":    params.Len,
-		"cr":     params.CR,
-		"cc":     params.CC,
-		"cc1h":   params.CC1h,
-		"cc12h":  params.CC12h,
-		"img":    params.Img,
-		"img_cr": params.ImgCR,
-		"img_o":  params.ImgO,
-		"ai":     params.AI,
-		"ao":     params.AO,
+		"p":            params.P,
+		"c":            params.C,
+		"len":          params.Len,
+		"cr":           params.CR,
+		"cc":           params.CC,
+		"cc1h":         params.CC1h,
+		"cc12h":        params.CC12h,
+		"img":          params.Img,
+		"img_cr":       params.ImgCR,
+		"img_o":        params.ImgO,
+		"ai":           params.AI,
+		"ai_cr":        params.AICR,
+		"service_tier": request.ServiceTier,
+		"ao":           params.AO,
 		"tier": func(name string, value float64) float64 {
 			trace.MatchedTier = name
 			trace.Cost = value

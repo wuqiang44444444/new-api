@@ -55,7 +55,7 @@ const (
 var displayTokenVars = map[string]bool{
 	"p": true, "c": true, "len": true,
 	"cr": true, "cc": true, "cc1h": true,
-	"img": true, "img_cr": true, "img_o": true, "ai": true, "ao": true,
+	"img": true, "img_cr": true, "img_o": true, "ai": true, "ai_cr": true, "ao": true,
 }
 
 var displayTimeFuncs = map[string]bool{
@@ -844,6 +844,9 @@ func (b *displayBuilder) buildRuleLeaf(cond ast.Node, rule DisplayRule) DisplayR
 
 // describeRuleSubject 提取条件主语：时间函数（含时区）或 param/header 路径。
 func describeRuleSubject(node ast.Node) (source, path, timeFunc, timezone string, ok bool) {
+	if name, ok := node.(*ast.IdentifierNode); ok && name.Value == "service_tier" {
+		return "service_tier", "", "", "", true
+	}
 	if identifier, valid := node.(*ast.IdentifierNode); valid && displayTokenVars[identifier.Value] {
 		return "token", identifier.Value, "", "", true
 	}

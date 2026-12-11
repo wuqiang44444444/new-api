@@ -38,7 +38,7 @@ func TestViduHostedChannelConfigurationAndPublicAssets(t *testing.T) {
 				require.NotNil(t, api.Assets.Creation)
 				expectedTypes := []kitdto.PublicAssetSourceMediaTypes{
 					{MediaType: "image", ContentTypes: []string{"image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff", "image/gif"}},
-					{MediaType: "audio", ContentTypes: []string{"audio/mpeg"}},
+					{MediaType: "audio", ContentTypes: []string{"audio/mpeg", "audio/wav", "audio/x-wav"}},
 					{MediaType: "video", ContentTypes: []string{"video/mp4"}},
 				}
 				assert.ElementsMatch(t, expectedTypes, api.Assets.Creation.Source.AcceptedContentTypes)

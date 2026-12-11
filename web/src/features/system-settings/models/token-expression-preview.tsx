@@ -62,6 +62,8 @@ export function TokenExpressionPreview({
   currency,
 }: EstimatorProps) {
   const { t } = useTranslation()
+  const serviceTierId = useId()
+  const [serviceTier, setServiceTier] = useState<'default' | 'fast' | 'flex'>('default')
   const inputId = useId()
   const outputId = useId()
   const lengthId = useId()
@@ -77,6 +79,7 @@ export function TokenExpressionPreview({
     imageCacheTokens: 0,
     imageOutputTokens: 0,
     audioInputTokens: 0,
+    audioCacheTokens: 0,
     audioOutputTokens: 0,
   })
 
@@ -84,6 +87,7 @@ export function TokenExpressionPreview({
     () => compileBillingExpression(effectiveExpr),
     [effectiveExpr]
   )
+  const usesServiceTier = compiled.status === 'ready' && compiled.variables.has('service_tier')
   const cacheMode =
     compiled.status === 'ready'
       ? getCachePricingMode(compiled.variables, modelName)
@@ -118,7 +122,11 @@ export function TokenExpressionPreview({
       ? {
           key: 'preview',
           expression: effectiveExpr,
-          sample: { usage_semantic: 'normalized', normalized_usage: tokens },
+          sample: {
+            usage_semantic: 'normalized',
+            normalized_usage: tokens,
+            ...(usesServiceTier ? { service_tier: serviceTier } : {}),
+          },
         }
       : null
   )
@@ -139,6 +147,26 @@ export function TokenExpressionPreview({
           )}
         </p>
       </div>
+      {usesServiceTier && (
+        <div className='space-y-1'>
+          <Label htmlFor={serviceTierId} className='text-xs'>
+            {t('Service tier')}
+          </Label>
+          <select
+            id={serviceTierId}
+            value={serviceTier}
+            className='border-input bg-background block rounded-md border px-2 py-1 text-sm'
+            onChange={(event) => {
+              const tier = event.currentTarget.value
+              if (tier === 'default' || tier === 'fast' || tier === 'flex') setServiceTier(tier)
+            }}
+          >
+            <option value='default'>default</option>
+            <option value='fast'>fast</option>
+            <option value='flex'>flex</option>
+          </select>
+        </div>
+      )}
       <div className='grid grid-cols-2 gap-3'>
         <div className='space-y-1'>
           <Label htmlFor={inputId} className='text-xs'>
@@ -198,7 +226,7 @@ export function TokenExpressionPreview({
               <DraftNumberInput
                 id={`${inputId}-${variable.key}`}
                 min={0}
-                value={extras[stateKey]}
+                value={extras[stateKey] ?? 0}
                 onValueChange={(value) =>
                   setExtras((prev) => ({
                     ...prev,

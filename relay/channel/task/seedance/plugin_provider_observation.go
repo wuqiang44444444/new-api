@@ -16,6 +16,10 @@ func validatePluginProviderObservation(body []byte, protocol dto.VideoUpstreamPr
 	if err := common.Unmarshal(body, &result); err != nil {
 		return nil, err
 	}
+	return sanitizePluginObservationFields(result, protocol, originModel, upstreamModel)
+}
+
+func sanitizePluginObservationFields(result map[string]any, protocol dto.VideoUpstreamProtocol, originModel, upstreamModel string) ([]byte, error) {
 	if failure, ok := result["error"].(map[string]any); ok {
 		for _, key := range []string{"code", "message"} {
 			if value, ok := failure[key].(string); ok {

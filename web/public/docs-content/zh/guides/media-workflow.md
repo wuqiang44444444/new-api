@@ -60,7 +60,7 @@ PY
 | 编辑图片         | `edit_image.supported=true`，并读取 `api.image.edit`                                 |
 | 图片异步任务     | 存在 `api.image.async`，按其中的请求头和值选择异步                                   |
 | ModelArk V3 视频 | `api.video.protocol=modelark_v3`，`create_video.supported=true`                      |
-| 托管素材入库     | `api.assets` 或 `api.hosted_assets` 中的 `platform_hosted` 合同                      |
+| 托管素材入库     | `api.assets` 中的 `platform_hosted` 合同                      |
 | 生成时引用素材   | `api.video.creation.content_types` 和目标模型的媒体限制                              |
 
 按 `parameters` 中的 `required`、`fixed_value`、`default_value`、`enum`、上下限组装请求。

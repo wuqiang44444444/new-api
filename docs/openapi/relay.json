@@ -3295,7 +3295,11 @@
         "tags": [
           "视频生成/ModelArk格式"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoTraceId"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3337,6 +3341,10 @@
                     "id"
                   ],
                   "properties": {
+                    "ark_task_id": {
+                      "type": "string",
+                      "description": "经确认的线路返回创建时取得的字节任务 ID。网关查询、取消及下载使用 id。"
+                    },
                     "id": {
                       "type": "string",
                       "description": "平台任务 ID"
@@ -3388,7 +3396,6 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 500,
               "default": 1
             }
           },
@@ -3400,7 +3407,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 500,
-              "default": 10
+              "default": 20
             }
           },
           {
@@ -3522,12 +3529,15 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/VideoTraceId"
+          },
+          {
             "$ref": "#/components/parameters/TaskId"
           }
         ],
         "responses": {
           "200": {
-            "description": "任务已删除或取消",
+            "description": "删除请求已受理。京东云返回空对象只表示收到操作回执，资金以确认终态及账单为准。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3536,8 +3546,14 @@
               }
             }
           },
+          "503": {
+            "description": "删除结果待确认，请查询原网关任务号。"
+          },
+          "4XX": {
+            "description": "上游明确拒绝操作，返回脱敏业务错误。"
+          },
           "409": {
-            "description": "当前任务状态不允许删除",
+            "description": "当前任务状态不允许删除，或京东云已成片但计费用量待核实（delete_awaiting_usage），可在核实后重试。",
             "content": {
               "application/json": {
                 "schema": {
@@ -3643,7 +3659,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "读取 api.assets 或 api.hosted_assets 的素材合同。普通素材可省略 asset_group_id。代理模式使用已配置的素材服务。托管库统一接受图片、MP3 和 MP4，model 用于访问校验。只有提交视频生成时才按目标模型校验媒体限制。保存返回的 model、id 和 reference；不提供列表或创建幂等保证。"
+        "description": "读取 api.assets 中由管理员选定的素材合同。普通素材可省略 asset_group_id。代理模式使用已配置的素材服务。托管库统一接受图片、MP3、WAV 和 MP4，model 用于访问校验。只有提交视频生成时才按目标模型校验媒体限制。保存返回的 model、id 和 reference；不提供列表或创建幂等保证。"
       }
     },
     "/v1/assets/{asset_id}": {
@@ -4631,10 +4647,6 @@
           },
           "assets": {
             "$ref": "#/components/schemas/PublicAssetAPI"
-          },
-          "hosted_assets": {
-            "$ref": "#/components/schemas/PublicAssetAPI",
-            "description": "默认素材合同为代理模式时，通过此字段读取账号级托管素材合同。"
           }
         }
       },
@@ -5004,7 +5016,7 @@
           },
           "media": {
             "type": "array",
-            "description": "素材库的入库类型和素材组要求。托管库统一接受图片、MP3 和 MP4。仅提交视频生成时才按目标模型合同校验媒体类型、角色、数量、组合和规格。",
+            "description": "素材库的入库类型和素材组要求。托管库统一接受图片、MP3、WAV 和 MP4。仅提交视频生成时才按目标模型合同校验媒体类型、角色、数量、组合和规格。",
             "items": {
               "$ref": "#/components/schemas/PublicAssetMedia"
             }
@@ -5161,7 +5173,7 @@
           },
           "accepted_content_types": {
             "type": "array",
-            "description": "平台校验的源文件 MIME。托管音频使用 audio/mpeg，托管视频使用 video/mp4。",
+            "description": "平台校验的源文件 MIME。托管音频使用 audio/mpeg、audio/wav 或 audio/x-wav，托管视频使用 video/mp4。",
             "items": {
               "$ref": "#/components/schemas/PublicAssetSourceMediaTypes"
             }
@@ -5210,7 +5222,7 @@
           "management_mode": {
             "type": "string",
             "enum": ["platform_hosted"],
-            "description": "显式选择账号级托管库。省略时沿用已配置的上游代理，未配置代理时使用托管库。"
+            "description": "仅在该模型的 api.assets.management_mode 为 platform_hosted 时可传。省略时使用管理员配置的素材库。"
           },
           "name": {
             "type": "string"
@@ -8334,6 +8346,22 @@
           "usage"
         ],
         "properties": {
+          "execution_expires_after": {
+            "type": "integer",
+            "description": "上游返回的任务有效期（秒）。"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "上游返回的实际输出格式。"
+          },
+          "upstream_task_id": {
+            "type": "string",
+            "description": "京东云查询明确返回时展示的任务号。"
+          },
+          "ark_task_id": {
+            "type": "string",
+            "description": "经确认的线路返回创建时取得的字节任务 ID。网关查询、取消及下载使用 id。"
+          },
           "id": {
             "type": "string"
           },
@@ -8364,7 +8392,11 @@
           },
           "seed": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "JD 任务单查和列表保留上游返回的种子值，包括 0。上游省略时也省略。"
+          },
+          "tools": {
+            "description": "JD 任务单查和列表原样返回上游的顶层 tools，包括空数组和 null。上游省略时也省略。"
           },
           "resolution": {
             "type": "string"
@@ -8412,8 +8444,7 @@
               "input_image_count",
               "prompt_tokens",
               "completion_tokens",
-              "total_tokens",
-              "tool_usage"
+              "total_tokens"
             ],
             "properties": {
               "total_seconds": {
@@ -8470,7 +8501,7 @@
                 }
               }
             },
-            "description": "任务单查与列表固定返回完整用量字段。0 可以表示已确认的零或尚无可展示数据，不能用来判断免费或结算完成。",
+            "description": "单查与列表返回用量。京东云任务未取得搜索用量时省略 tool_usage。0 可以表示已确认的零或尚无可展示数据，不能用来判断免费或结算完成。",
             "example": {
               "total_seconds": 4,
               "input_seconds": 0,
@@ -8556,7 +8587,7 @@
           "management_mode": {
             "type": "string",
             "enum": ["platform_hosted"],
-            "description": "显式选择账号级托管库。省略时沿用已配置的上游代理，未配置代理时使用托管库。"
+            "description": "仅在该模型的 api.assets.management_mode 为 platform_hosted 时可传。省略时使用管理员配置的素材库。"
           },
           "name": {
             "type": "string",
@@ -8626,6 +8657,10 @@
             "type": "string",
             "description": "创建响应返回的不透明素材 ID，代理或托管模式均须保存原值。"
           },
+          "asset_group_id": {
+            "type": "string",
+            "description": "上游在本次素材响应中返回的 GroupId，可与创建素材组时取得的管理 ID 不同。"
+          },
           "model": {
             "type": "string",
             "description": "请求使用的客户模型名；不返回上游原始模型名。"
@@ -8663,7 +8698,7 @@
           "management_mode": {
             "type": "string",
             "enum": ["platform_hosted"],
-            "description": "显式选择账号级托管库。省略时沿用已配置的上游代理，未配置代理时使用托管库。"
+            "description": "仅在该模型的 api.assets.management_mode 为 platform_hosted 时可传。省略时使用管理员配置的素材库。"
           },
           "name": {
             "type": "string",
@@ -9467,6 +9502,13 @@
       }
     },
     "parameters": {
+      "VideoTraceId": {
+        "name": "Trace-Id",
+        "in": "header",
+        "required": false,
+        "description": "京东云视频创建或删除请求携带此头时原值转发。",
+        "schema": { "type": "string" }
+      },
       "TaskId": {
         "name": "task_id",
         "in": "path",

@@ -63,13 +63,13 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
   素材控制面是调用方自管的无状态单资源代理，不建立客户 Asset/AssetGroup 事实；每个支持普通 AIGC
   素材组的 Channel 可以保存一个内部默认 Provider group ID，但它只是南向履约配置。
 - 本站托管素材库按 `user_id` 保存并共享素材与组，Seedance 与 MiniMax 的 ModelArk V3 模型默认可用。
-  素材 API 要求客户模型并检查访问权限。库接受的图片、MP3 和 MP4 由全站统一定义，生成遵循目标模型媒体合同。
-  已配置上游代理时可显式选择 `management_mode=platform_hosted`。托管引用在 hold 前校验、冻结并签名。
+  素材 API 要求客户模型并检查访问权限。库接受的图片、MP3、WAV 和 MP4 由全站统一定义，生成遵循目标模型媒体合同。
+  素材和组的管理模式由管理员通过渠道素材协议统一选择。托管引用在 hold 前校验、冻结并签名。
   删除只停止新引用。FunCloud V3 adapter 南向仍固定启用真人模式。
 - 客户模型可使用部署方自定义名称。`model_mapping` 解析客户模型到上游模型，允许的上游 ID 以所选
   插件声明为准。MiniMax Link 的 `configured` 协议由管理员独立维护渠道模型与映射，按客户模型查一次映射，
   上游 ID 原样发送。
-  公开元数据不返回上游身份；默认素材合同读取 `api.assets`，配置上游代理时托管合同读取 `api.hosted_assets`，相同非空 `reuse_scope` 仅表示可尝试复用同一素材域。
+  公开元数据不返回上游身份；当前素材合同读取 `api.assets`，相同非空 `reuse_scope` 仅表示可尝试复用同一素材域。
 
 ## Internationalization (i18n)
 

@@ -278,7 +278,7 @@ func buildFunCloudHostedAssetObjectKey(contentType string) (string, error) {
 	extension := map[string]string{
 		"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
 		"image/bmp": ".bmp", "image/tiff": ".tiff", "image/gif": ".gif",
-		"audio/mpeg": ".mp3", "video/mp4": ".mp4",
+		"audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "video/mp4": ".mp4",
 	}[strings.ToLower(contentType)]
 	random, err := common.GenerateRandomCharsKey(24)
 	if err != nil {

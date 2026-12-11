@@ -216,11 +216,12 @@ func applyTaskBillingTarget(task *Task, targetQuota int, exposure *ProviderCostE
 			applied = true
 			return nil
 		}
-		if err := tx.Model(&locked).Updates(map[string]any{
-			"quota":         targetQuota,
-			"private_data":  locked.PrivateData,
-			"billing_state": TaskBillingStateSettled,
-		}).Error; err != nil {
+		updates := map[string]any{"quota": targetQuota, "private_data": locked.PrivateData, "billing_state": TaskBillingStateSettled}
+		if locked.CancellationState == JDTerminalDeleted && locked.ClientDeletedAt == 0 {
+			locked.ClientDeletedAt = common.GetTimestamp()
+			updates["client_deleted_at"] = locked.ClientDeletedAt
+		}
+		if err := tx.Model(&locked).Updates(updates).Error; err != nil {
 			return err
 		}
 		if err := completeImageTaskBillingTx(tx, &locked); err != nil {

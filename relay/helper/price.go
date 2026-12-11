@@ -434,11 +434,11 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		return hosttypes.PriceData{}, common.NewBillingConfigError("usd_exchange_rate_invalid", billingModelName, err)
 	}
 	requestInput.RecordCalculation = info.BillingCalculation != nil
-	rawCost, trace, err := billingexpr.RunExprByHashWithRequest(exprStr, exprHash, billingexpr.TokenParams{
+	rawCost, trace, err := billingexpr.EstimateOnlineTier(exprStr, exprHash, billingexpr.TokenParams{
 		P:   float64(promptTokens),
 		C:   0,
 		Len: float64(promptTokens),
-	}, requestInput)
+	}, requestInput, "")
 	if err != nil {
 		return hosttypes.PriceData{}, common.NewBillingConfigError("billing_expr_failed", billingModelName, fmt.Errorf("model %s tiered expr run failed: %w", billingModelName, err))
 	}

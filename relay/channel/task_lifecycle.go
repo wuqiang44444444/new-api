@@ -21,6 +21,7 @@ type TaskLifecycleAdaptor interface {
 }
 
 type TaskLifecycleError struct {
+	Code       string
 	StatusCode int
 	Message    string
 }

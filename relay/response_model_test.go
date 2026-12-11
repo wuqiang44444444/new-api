@@ -206,6 +206,12 @@ func TestResponseModelHandlersCaptureBeforeConversion(t *testing.T) {
 		{"claude stream", claudeStream, types.RelayFormatClaude, true, func(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 			return claude.ClaudeStreamHandler(c, resp, info)
 		}},
+		{"claude to chat", claudeBody, types.RelayFormatOpenAI, false, func(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+			return claude.ClaudeHandler(c, resp, info)
+		}},
+		{"claude to chat stream", claudeStream, types.RelayFormatOpenAI, true, func(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+			return claude.ClaudeStreamHandler(c, resp, info)
+		}},
 		{"claude to responses stream", claudeStream, types.RelayFormatOpenAIResponses, true, func(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 			return claude.ClaudeResponsesStreamHandler(c, resp, info)
 		}},
@@ -216,11 +222,14 @@ func TestResponseModelHandlersCaptureBeforeConversion(t *testing.T) {
 		{"gemini to responses stream", geminiStream, types.RelayFormatOpenAIResponses, true, gemini.GeminiResponsesStreamHandler},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "requested")
 			info := &relaycommon.RelayInfo{
 				OriginModelName: "requested", RelayFormat: tc.format, RelayMode: relayconstant.RelayModeChatCompletions,
 				IsStream: tc.stream, DisablePing: true, StartTime: time.Now(),
+				ShouldIncludeUsage:  tc.stream,
 				ChannelMeta:         &relaycommon.ChannelMeta{UpstreamModelName: "mapped"},
 				ThinkingContentInfo: relaycommon.ThinkingContentInfo{IsFirstThinkingContent: true},
 			}
@@ -228,6 +237,11 @@ func TestResponseModelHandlersCaptureBeforeConversion(t *testing.T) {
 			require.Nil(t, apiErr)
 			require.NotNil(t, usage)
 			assert.Equal(t, 5, usage.TotalTokens)
+			assert.NotContains(t, recorder.Body.String(), `"returned"`)
+			assert.NotContains(t, recorder.Body.String(), `"mapped"`)
+			if tc.name == "claude to chat stream" || tc.name == "chat" || tc.name == "gemini stream" || tc.name == "responses stream" {
+				assert.Contains(t, recorder.Body.String(), `"requested"`)
+			}
 			require.NotNil(t, info.ResponseModel)
 			assert.Equal(t, &relaycommon.ResponseModel{RequestedModel: "requested", UpstreamModel: "mapped", ReturnedModel: "returned"}, info.ResponseModel)
 			assert.True(t, info.ResponseModel.Mismatch())

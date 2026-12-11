@@ -115,19 +115,21 @@ func CreateRemoteAsset(ctx context.Context, group string, userID int, req dto.Cr
 		return dto.AssetResponse{}, ErrAssetUpstreamError
 	}
 	observeAssetChannelAlert(ctx, "asset_create", req.Model, channel, nil)
-	return assetResponse(req.Model, result.ResourceID, result), nil
+	return assetResponse(settings.AssetUpstreamProtocol, req.Model, result.ResourceID, result), nil
 }
 
 func GetRemoteAsset(ctx context.Context, group string, userID int, modelName, resourceID string) (dto.AssetResponse, error) {
 	clienterrlog.Attach(ctx, clienterrlog.Report{Model: strings.TrimSpace(modelName)})
-	modelName, resourceID, err := validateAssetLookup(modelName, resourceID)
+	modelName, _, err := validateAssetLookup(modelName, resourceID)
 	if err != nil {
 		return dto.AssetResponse{}, err
 	}
-	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, strings.HasPrefix(resourceID, model.FunCloudHostedAssetIDPrefix))
+	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, false)
 	if err != nil {
 		return dto.AssetResponse{}, err
 	}
+	protocol := channel.GetOtherSettings().AssetUpstreamProtocol
+	resourceID = assetProtocolID(protocol, resourceID)
 	startedAt := time.Now()
 	result, err := adapter.GetAsset(ctx, resourceID)
 	if err != nil {
@@ -135,7 +137,7 @@ func GetRemoteAsset(ctx context.Context, group string, userID int, modelName, re
 		return dto.AssetResponse{}, normalizeAssetAdapterError(ctx, "get", modelName, channel, time.Since(startedAt), err)
 	}
 	observeAssetChannelAlert(ctx, "asset_get", modelName, channel, nil)
-	return assetResponse(modelName, resourceID, result), nil
+	return assetResponse(protocol, modelName, resourceID, result), nil
 }
 
 func UpdateRemoteAsset(ctx context.Context, group string, userID int, resourceID string, req dto.UpdateAssetRequest) (dto.AssetResponse, error) {
@@ -149,7 +151,7 @@ func UpdateRemoteAsset(ctx context.Context, group string, userID int, resourceID
 	if err != nil {
 		return dto.AssetResponse{}, err
 	}
-	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, strings.HasPrefix(resourceID, model.FunCloudHostedAssetIDPrefix))
+	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, false)
 	if err != nil {
 		return dto.AssetResponse{}, err
 	}
@@ -160,7 +162,7 @@ func UpdateRemoteAsset(ctx context.Context, group string, userID int, resourceID
 		return dto.AssetResponse{}, normalizeAssetAdapterError(ctx, "update", modelName, channel, time.Since(startedAt), err)
 	}
 	observeAssetChannelAlert(ctx, "asset_update", modelName, channel, nil)
-	return assetResponse(modelName, resourceID, result), nil
+	return assetResponse(channel.GetOtherSettings().AssetUpstreamProtocol, modelName, resourceID, result), nil
 }
 
 func DeleteRemoteAsset(ctx context.Context, group string, userID int, modelName, resourceID string) error {
@@ -169,7 +171,7 @@ func DeleteRemoteAsset(ctx context.Context, group string, userID int, modelName,
 	if err != nil {
 		return err
 	}
-	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, strings.HasPrefix(resourceID, model.FunCloudHostedAssetIDPrefix))
+	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, false)
 	if err != nil {
 		return err
 	}
@@ -253,19 +255,21 @@ func CreateAssetGroup(ctx context.Context, group string, userID int, req dto.Cre
 		return dto.AssetGroupResponse{}, ErrAssetUpstreamError
 	}
 	observeAssetChannelAlert(ctx, "asset_group_create", req.Model, channel, nil)
-	return assetGroupResponse(req.Model, result.ResourceID, result), nil
+	return assetGroupResponse(channel.GetOtherSettings().AssetUpstreamProtocol, req.Model, result.ResourceID, result), nil
 }
 
 func GetRemoteAssetGroup(ctx context.Context, group string, userID int, modelName, resourceID string, verificationSession bool) (dto.AssetGroupResponse, error) {
 	clienterrlog.Attach(ctx, clienterrlog.Report{Model: strings.TrimSpace(modelName)})
-	modelName, resourceID, err := validateAssetLookup(modelName, resourceID)
+	modelName, _, err := validateAssetLookup(modelName, resourceID)
 	if err != nil {
 		return dto.AssetGroupResponse{}, err
 	}
-	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, !verificationSession && strings.HasPrefix(resourceID, model.FunCloudHostedGroupIDPrefix))
+	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, false)
 	if err != nil {
 		return dto.AssetGroupResponse{}, err
 	}
+	protocol := channel.GetOtherSettings().AssetUpstreamProtocol
+	resourceID = assetProtocolID(protocol, resourceID)
 	if verificationSession {
 		verification, ok := adapter.(assetadapter.VerificationAdapter)
 		if !ok {
@@ -297,7 +301,7 @@ func GetRemoteAssetGroup(ctx context.Context, group string, userID int, modelNam
 		return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "asset_group", modelName, channel, time.Since(startedAt), err)
 	}
 	observeAssetChannelAlert(ctx, "asset_group_get", modelName, channel, nil)
-	return assetGroupResponse(modelName, resourceID, result), nil
+	return assetGroupResponse(protocol, modelName, resourceID, result), nil
 }
 
 func CheckAssetChannelConnectivity(ctx context.Context, channel *model.Channel) error {
@@ -324,7 +328,7 @@ func CheckAssetChannelConnectivity(ctx context.Context, channel *model.Channel) 
 	return nil
 }
 
-func assetAdapterForModel(ctx context.Context, group, modelName string, userID int, hosted bool) (*model.Channel, assetadapter.Adapter, error) {
+func assetAdapterForModel(ctx context.Context, group, modelName string, userID int, requireHosted bool) (*model.Channel, assetadapter.Adapter, error) {
 	clienterrlog.Attach(ctx, clienterrlog.Report{Model: strings.TrimSpace(modelName)})
 	if !asset_setting.Current().Enabled {
 		return nil, nil, ErrAssetLibraryUnavailable
@@ -356,9 +360,12 @@ func assetAdapterForModel(ctx context.Context, group, modelName string, userID i
 		return nil, nil, ErrAssetModelNotFound
 	}
 	settings := channel.GetOtherSettings()
-	if hosted || settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone ||
+	if settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone ||
 		settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolFunCloudHosted {
 		return channel, newFunCloudHostedMaterialAdapter(userID, modelName, kitdto.PlatformHostedAssetMedia()), nil
+	}
+	if requireHosted {
+		return nil, nil, ErrUnsupportedAssetOperation
 	}
 	clienterrlog.Attach(ctx, clienterrlog.Report{ChannelID: channel.Id, Protocol: string(channel.GetOtherSettings().AssetUpstreamProtocol)})
 	channel, adapter, err := assetAdapterWithAlert(channel, userID, modelName)
@@ -439,20 +446,32 @@ func validateAssetLookup(modelName, resourceID string) (string, string, error) {
 	return modelName, resourceID, nil
 }
 
-func assetResponse(modelName, fallbackID string, result assetadapter.AssetResult) dto.AssetResponse {
-	resourceID := strings.TrimSpace(result.ResourceID)
+// JD RY uses the entire ID as an opaque value, including surrounding whitespace.
+func assetProtocolID(protocol dto.AssetUpstreamProtocol, id string) string {
+	if protocol == dto.AssetUpstreamProtocolJDCloudRY {
+		return id
+	}
+	return strings.TrimSpace(id)
+}
+
+func assetResponse(protocol dto.AssetUpstreamProtocol, modelName, fallbackID string, result assetadapter.AssetResult) dto.AssetResponse {
+	resourceID := assetProtocolID(protocol, result.ResourceID)
 	if resourceID == "" {
 		resourceID = fallbackID
 	}
 	response := dto.AssetResponse{
-		Object:    "asset",
-		ID:        resourceID,
-		Model:     modelName,
-		Status:    normalizeAssetStatus(result.Status),
-		ErrorCode: publicAssetErrorCode(result.ErrorCode),
+		AssetGroupID: result.GroupID,
+		Object:       "asset",
+		ID:           resourceID,
+		Model:        modelName,
+		Status:       normalizeAssetStatus(result.Status),
+		ErrorCode:    publicAssetErrorCode(result.ErrorCode),
 	}
-	if value := strings.TrimSpace(result.ReferenceValue); value != "" {
-		response.Reference = "asset://" + strings.TrimPrefix(value, "asset://")
+	if value := assetProtocolID(protocol, result.ReferenceValue); value != "" {
+		if protocol != dto.AssetUpstreamProtocolJDCloudRY {
+			value = strings.TrimPrefix(value, "asset://")
+		}
+		response.Reference = "asset://" + value
 	}
 	if response.ErrorCode != "" {
 		response.Error = "asset operation failed"
@@ -460,8 +479,8 @@ func assetResponse(modelName, fallbackID string, result assetadapter.AssetResult
 	return response
 }
 
-func assetGroupResponse(modelName, fallbackID string, result assetadapter.GroupResult) dto.AssetGroupResponse {
-	resourceID := strings.TrimSpace(result.ResourceID)
+func assetGroupResponse(protocol dto.AssetUpstreamProtocol, modelName, fallbackID string, result assetadapter.GroupResult) dto.AssetGroupResponse {
+	resourceID := assetProtocolID(protocol, result.ResourceID)
 	if resourceID == "" {
 		resourceID = fallbackID
 	}

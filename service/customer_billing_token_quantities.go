@@ -17,7 +17,7 @@ func frozenCustomerTokenQuantities(log *model.Log, other map[string]any, express
 	used := billingexpr.UsedVars(expression)
 	quantities := make(map[string]float64)
 	input, output := float64(0), float64(0)
-	for _, key := range []string{"p", "c", "cr", "cc", "cc1h", "img", "img_cr", "ai", "img_o", "ao"} {
+	for _, key := range []string{"p", "c", "cr", "cc", "cc1h", "img", "img_cr", "ai", "ai_cr", "img_o", "ao"} {
 		if key != "p" && key != "c" && !used[key] {
 			continue
 		}

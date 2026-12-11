@@ -27,7 +27,7 @@ func ChatCompletionDeltaJSON(c *gin.Context, data string) string {
 			data = patched
 		}
 	}
-	return FilterSSEUsage(c, data, "usage")
+	return ProjectClientEventModel(c, FilterSSEUsage(c, data, "usage"), "model", "modelVersion")
 }
 
 func isChatCompletionDelivery(c *gin.Context) bool {

@@ -61,7 +61,7 @@ func (t *Task) projectModelArkDisplayUsage(usage *dto.ModelArkVideoTaskUsage) {
 			usage.PromptTokens = *display.PromptTokens
 		}
 		if display.WebSearch != nil {
-			usage.ToolUsage.WebSearch = *display.WebSearch
+			usage.ToolUsage = &dto.ModelArkVideoToolUsage{WebSearch: *display.WebSearch}
 		}
 	}
 

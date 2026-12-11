@@ -157,7 +157,14 @@ func evaluateFrozenBillingExpression(log billingReconciliationLog, facts custome
 	}
 	version := billingexpr.ExprVersion(expression)
 	normalizationVars := billingexpr.UsedVars(expression)
-	request := billingexpr.RequestInput{}
+	if normalizationVars["ai_cr"] && billingBreakdownString(facts.other["billing_usage_status"]) != "confirmed" {
+		return frozenExpressionEvaluation{}, BillingOriginalReplayMissingContext
+	}
+	request := billingexpr.RequestInput{ServiceTier: billingBreakdownString(facts.other["service_tier"])}
+	if normalizationVars["ai_cr"] && (!billingexpr.ValidServiceTier(request.ServiceTier) ||
+		(request.ServiceTier != "default" && !normalizationVars["service_tier"])) {
+		return frozenExpressionEvaluation{}, BillingOriginalReplayMissingContext
+	}
 	var used map[string]bool
 	var traces []billingexpr.RequestRuleTrace
 	probed := ast.Find(program.Node(), historicalBillingProbe) != nil
@@ -219,10 +226,18 @@ func evaluateFrozenBillingExpression(log billingReconciliationLog, facts custome
 	if !ok {
 		return frozenExpressionEvaluation{}, BillingOriginalReplayMissingUsage
 	}
+	denomination := float64(historicalCustomerQuotaPerUnit)
+	if normalizationVars["ai_cr"] {
+		var known bool
+		denomination, known = billingReconciliationFloat(facts.snapshot["quota_per_unit"])
+		if !known || denomination <= 0 {
+			return frozenExpressionEvaluation{}, BillingOriginalReplayMissingContext
+		}
+	}
 	snapshot := billingexpr.BillingSnapshot{
 		ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
 		ExprVersion: version, GroupRatio: group,
-		QuotaPerUnit: historicalCustomerQuotaPerUnit, UsdExchangeRate: rate,
+		QuotaPerUnit: denomination, UsdExchangeRate: rate,
 	}
 	result, err := billingexpr.ComputeTieredQuotaWithRequest(&snapshot, params, request)
 	if err != nil || result.Clamp != nil || result.ActualQuotaBeforeGroup < 0 ||
@@ -274,7 +289,7 @@ func frozenExpressionAmounts(facts customerExportFacts, parsed parsedBillingReco
 func historicalCustomerTokenParams(log billingReconciliationLog, facts customerExportFacts, used, normalization map[string]bool) (billingexpr.TokenParams, bool) {
 	var params billingexpr.TokenParams
 	usesTokens := false
-	for _, key := range []string{"p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ao"} {
+	for _, key := range []string{"p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ai_cr", "ao"} {
 		usesTokens = usesTokens || used[key]
 	}
 	if !usesTokens {
@@ -287,14 +302,17 @@ func historicalCustomerTokenParams(log billingReconciliationLog, facts customerE
 		}
 		for key, field := range map[string]*float64{"p": &params.P, "c": &params.C, "len": &params.Len,
 			"cr": &params.CR, "cc": &params.CC, "cc1h": &params.CC1h, "img": &params.Img,
-			"img_cr": &params.ImgCR, "img_o": &params.ImgO, "ai": &params.AI, "ao": &params.AO} {
+			"img_cr": &params.ImgCR, "img_o": &params.ImgO, "ai": &params.AI, "ai_cr": &params.AICR, "ao": &params.AO} {
 			value, ok := billingBreakdownNonNegativeInt(frozen[key])
-			if !ok && used[key] {
+			if !ok && (used[key] || normalization["ai_cr"] && key == "ai_cr") {
 				return params, false
 			}
 			*field = float64(value)
 		}
 		return params, true
+	}
+	if normalization["ai_cr"] {
+		return params, false
 	}
 	if log.PromptTokens < 0 || log.CompletionTokens < 0 {
 		return params, false

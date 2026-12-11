@@ -49,7 +49,8 @@ func TestFunCloudModelArkPublicResultPreservesReportedFields(t *testing.T) {
 	task := &model.Task{TaskID: "public-id", Status: model.TaskStatusSuccess}
 	task.Data = raw
 	public := task.ToModelArkVideoTask()
-	assert.EqualValues(t, 123, public.Seed)
+	require.NotNil(t, public.Seed)
+	assert.EqualValues(t, 123, *public.Seed)
 	require.NotNil(t, public.GenerateAudio)
 	assert.False(t, *public.GenerateAudio)
 	assert.Equal(t, 121, public.Frames)

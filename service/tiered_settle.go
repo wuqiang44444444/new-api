@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -83,6 +84,12 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		}
 	}
 	ai := float64(usage.PromptTokensDetails.AudioTokens)
+	aiCR := float64(0)
+	if usedVars["ai_cr"] && !isClaudeUsageSemantic && usage.PromptTokensDetails.AudioCachedTokens != nil {
+		aiCR = float64(*usage.PromptTokensDetails.AudioCachedTokens)
+		cr -= aiCR
+		ai -= aiCR
+	}
 	imgO := float64(usage.CompletionTokenDetails.ImageTokens)
 	ao := float64(usage.CompletionTokenDetails.AudioTokens)
 
@@ -111,6 +118,7 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 			cc = 0
 		}
 	} else {
+		p -= aiCR
 		if usedVars["cr"] {
 			p -= cr
 		}
@@ -173,7 +181,7 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 			for _, dim := range []struct {
 				key   string
 				value float64
-			}{{"cr", cr}, {"cc", ccExcluded}, {"cc1h", cc1h}, {"cc12h", cc12h}, {"img", img}, {"img_cr", imgCR}, {"ai", ai}} {
+			}{{"cr", cr}, {"cc", ccExcluded}, {"cc1h", cc1h}, {"cc12h", cc12h}, {"img", img}, {"img_cr", imgCR}, {"ai", ai}, {"ai_cr", aiCR}} {
 				if usedVars[dim.key] {
 					excludedP = append(excludedP, dim.value)
 				}
@@ -206,6 +214,7 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		ImgCR: imgCR,
 		ImgO:  imgO,
 		AI:    ai,
+		AICR:  aiCR,
 		AO:    ao,
 	}
 }
@@ -268,6 +277,9 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 	// The selected group is paid; clear a FreeModel flag frozen when the
 	// initial group was free so downstream state stays consistent.
 	relayInfo.PriceData.FreeModel = false
+	if relayInfo.UsesArkAudioBilling() {
+		return nil
+	}
 
 	if relayInfo.Billing == nil {
 		return PreConsumeBilling(c, snap.EstimatedQuotaAfterGroup, relayInfo)
@@ -299,18 +311,49 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 		requestInput.ImageCount = snap.EstimatedImageCount
 	}
 
+	arkAudio := relayInfo.UsesArkAudioBilling()
+	if arkAudio {
+		receipt := arkAudioBillingReceipt(relayInfo)
+		if receipt == nil {
+			if relayInfo.ArkAudioBilling == nil || relayInfo.ArkAudioBilling.Reason == "" {
+				arkAudioBillingFailure(relayInfo, "terminal_usage_missing")
+			}
+			return true, 0, nil
+		}
+		if receipt.ServiceTier != "default" && !billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)["service_tier"] {
+			arkAudioBillingFailure(relayInfo, "service_tier_not_priced")
+			return true, 0, nil
+		}
+		params = receipt.Tokens
+		requestInput.ServiceTier = receipt.ServiceTier
+	}
+
 	tr, err := billingexpr.ComputeTieredQuotaWithRequest(snap, params, requestInput)
 	if err != nil {
+		if arkAudio {
+			arkAudioBillingFailure(relayInfo, "expression_evaluation_failed")
+			return true, 0, nil
+		}
 		quota = relayInfo.FinalPreConsumedQuota
 		if quota <= 0 {
 			quota = snap.EstimatedQuotaAfterGroup
 		}
 		return true, quota, nil
 	}
+	if arkAudio && (tr.Clamp != nil || tr.BillingUnit != billingexpr.BillingUnitToken || tr.ActualQuotaBeforeGroup < 0 ||
+		math.IsNaN(tr.ActualQuotaBeforeGroup) || math.IsInf(tr.ActualQuotaBeforeGroup, 0)) {
+		noteQuotaClamp(relayInfo, tr.Clamp)
+		arkAudioBillingFailure(relayInfo, "invalid_model_charge")
+		return true, 0, nil
+	}
 	if relayInfo.ContractBillingFact != nil {
 		actualAfterGroup := decimal.NewFromFloat(tr.ActualQuotaBeforeGroup).Mul(decimal.NewFromFloat(snap.GroupRatio))
 		actualAfterContract, err := ApplyCustomerContractRatio(actualAfterGroup, relayInfo.ContractBillingFact)
 		if err != nil {
+			if arkAudio {
+				arkAudioBillingFailure(relayInfo, "contract_evaluation_failed")
+				return true, 0, nil
+			}
 			quota = relayInfo.FinalPreConsumedQuota
 			if quota <= 0 {
 				quota = snap.EstimatedQuotaAfterGroup
@@ -324,6 +367,10 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 	// consume log records it under admin_info, regardless of which caller
 	// (text, audio, WSS) consumes the returned quota. First non-nil wins.
 	noteQuotaClamp(relayInfo, tr.Clamp)
+	if arkAudio && tr.Clamp != nil {
+		arkAudioBillingFailure(relayInfo, "invalid_model_charge")
+		return true, 0, nil
+	}
 
 	return true, tr.ActualQuotaAfterGroup, &tr
 }
@@ -333,6 +380,9 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 func isFixedPriceSettlement(info *relaycommon.RelayInfo, result *billingexpr.TieredResult) bool {
 	if result != nil {
 		return result.BillingUnit == billingexpr.BillingUnitRequest
+	}
+	if info.UsesArkAudioBilling() {
+		return false
 	}
 	snap := info.TieredBillingSnapshot
 	return snap != nil && snap.BillingMode == "tiered_expr" && snap.EstimatedBillingUnit == billingexpr.BillingUnitRequest

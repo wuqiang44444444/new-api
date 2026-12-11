@@ -506,6 +506,9 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 		}
 		if viewerRole >= common.RoleAdminUser {
 			item.ChannelId = task.ChannelId
+			if !model.IsLinkVideoTaskClientProtocol(task.ClientProtocol) {
+				item.Properties = task.Properties
+			}
 			adminInfo := &dto.TaskAdminInfo{}
 			if execution := task.PrivateData.Execution; execution != nil {
 				adminInfo.RequestID = execution.RequestID

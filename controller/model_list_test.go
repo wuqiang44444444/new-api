@@ -552,6 +552,7 @@ func TestListModelsReturnsDisabledSeedanceModelsWithPublicAPIContracts(t *testin
 
 	ListModels(ctx, constant.ChannelTypeOpenAI)
 
+	assert.NotContains(t, recorder.Body.String(), `"hosted_assets"`)
 	assert.NotContains(t, recorder.Body.String(), "funcloud")
 	assert.NotContains(t, recorder.Body.String(), "feicai")
 	assert.NotContains(t, recorder.Body.String(), `"seedance-2-0-fast"`)
@@ -584,8 +585,6 @@ func TestListModelsReturnsDisabledSeedanceModelsWithPublicAPIContracts(t *testin
 	assert.True(t, feicaiModel.API.Assets.Supported)
 	assert.Equal(t, "platform_hosted", feicaiModel.API.Assets.ManagementMode)
 	require.NotNil(t, feicaiModel.API.Assets.Creation)
-	require.NotNil(t, funCloudModel.API.HostedAssets)
-	assert.Equal(t, feicaiModel.API.Assets.ReuseScope, funCloudModel.API.HostedAssets.ReuseScope)
 }
 
 func TestListModelsUsesAdvancedCustomEndpointTypesFromPricingCache(t *testing.T) {

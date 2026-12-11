@@ -36,9 +36,9 @@ Affinity、随机选渠、失败重选和 fallback 均不参与。
 历史任务按冻结版本履约。这些路径不出现在管理员 JSON 配置中。不要把第三方协议挂回 `DoubaoVideo`，也不要让客户端调用第三方
 私有路径。
 
-京东云按线路建立独立渠道，选择 `jdcloud_modelark_v3` 视频协议和 `none` 素材协议。
-管理员填写客户模型及其映射。已验证的 ry 目标为 `sdan-2.0-ry`、`sdan-2.5-ry`，
-hz 目标为 `sdan-2.0-hz`、`sdan-2.5-hz`。素材管理使用本站托管库，生成时托管引用签发为 HTTPS，
+京东云按线路建立独立渠道，视频协议选 `jdcloud_modelark_v3`。素材协议默认使用本站托管库（`none`）。如需对接 RY 素材，在管理员渠道编辑页选择「京东云 RY 上游素材库」并保存。该选项由 Seedance 插件 1.8.0 提供，运行中的实例需激活含此协议的插件版本。
+
+RY 素材与素材组共用渠道 Key，南向固定 `provider=ry`。`Provider Project` 按渠道填写，留空时请求省略 `ProjectName`。更换素材租户按第 3 节处理。切换前确认使用旧托管资源的账号仍能访问至少一个托管模式模型，否则这些账号将失去原有素材和组的管理入口。已验证的视频映射包含 `sdan-2.0-ry`、`sdan-2.5-ry`、`sdan-2.0-hz` 和 `sdan-2.5-hz`。
 京东已有的不透明素材引用交由所选渠道解析。正式计价、供应商账单与灰度验收见[路线图](../50-planning/路线图.md)。
 
 墨行统一为 `moxing_modelark_media_v1` 单协议，四个精确 Provider 模型
@@ -67,7 +67,8 @@ FunCloud 仅允许 `funcloud_modelark_v3` 新配置和新提交，四模型共�
 
 | 协议 | 必须配对的视频协议 | 管理字段 |
 | --- | --- | --- |
-| `none` | 任意 | 无素材库 |
+| `none` | 任意 | 素材管理使用本站托管库，无上游素材配置 |
+| `jdcloud_ry_assets_v1` | `jdcloud_modelark_v3` | RY 素材与组使用渠道 Base URL 和 Bearer Key，可选 Provider Project、TTL |
 | `volcengine_assets_action_v2024_01_01` | `modelark_v3_volcengine` | 素材 AK/SK、Project、固定 Region `cn-beijing`、TTL |
 | `byteplus_assets_action_v2024_01_01` | `modelark_v3_byteplus` | 素材 AK/SK、Project、Region、TTL |
 | `ark_assets_v1` | `ark_media_v1` | Base URL、同一单 Key、TTL |

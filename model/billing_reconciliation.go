@@ -648,6 +648,10 @@ func parseBillingReconciliationLog(log billingReconciliationLog) parsedBillingRe
 		parsed.inputTokens = 0
 		parsed.inputTokensUnavailable = true
 	}
+	if billingBreakdownString(other["billing_usage_status"]) == "unverified" {
+		parsed.inputTokens, parsed.outputTokens, parsed.cacheReadTokens = 0, 0, 0
+		parsed.inputTokensUnavailable, parsed.cacheReadUnavailable = true, true
+	}
 	parsed.unavailable = parsed.unavailable || parsed.fundingAdjustmentFailed
 	recoverHistoricalFixedRequestMode(log, other, snapshot, &parsed)
 	parsed.billableImageCount, parsed.billableImageApplicable = frozenBillingImage(log, parsed, customerExportFacts{other: other, snapshot: snapshot})

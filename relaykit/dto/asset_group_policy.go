@@ -21,7 +21,7 @@ func (p AssetUpstreamProtocol) GeneralAssetGroupPolicy() GeneralAssetGroupPolicy
 	case AssetUpstreamProtocolNone:
 		return GeneralAssetGroupPolicyNone
 	case AssetUpstreamProtocolVolcengineAction, AssetUpstreamProtocolNexhinaArkV1,
-		AssetUpstreamProtocolBytePlusAction,
+		AssetUpstreamProtocolJDCloudRY, AssetUpstreamProtocolBytePlusAction,
 		AssetUpstreamProtocolArkAssetsV1,
 		AssetUpstreamProtocolTokenSaveAssetsV1,
 		AssetUpstreamProtocolMoxingVolcAssetsV1,

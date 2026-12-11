@@ -204,7 +204,7 @@ func customerUsageTaskMeter(task *usageTaskRecord, pieces *usageTaskPieces, sett
 		}
 		if image != nil && snapshot.UsageUnits["image_count"] == "count" && len(snapshot.UsageUnits) == 1 {
 			vars := billingexpr.UsedVars(snapshot.ExprString)
-			for _, name := range []string{"p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ao"} {
+			for _, name := range []string{"p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ai_cr", "ao"} {
 				if vars[name] {
 					return BillingReconciliationModeUnknown, 0, false
 				}

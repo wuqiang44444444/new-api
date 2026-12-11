@@ -18,7 +18,7 @@ func setTaskCreateContractResponse(c *gin.Context, task *model.Task) {
 	}
 	switch task.ClientProtocol {
 	case model.TaskClientProtocolModelArkV3:
-		c.Set(middleware.TaskCreateContractResponseKey, gin.H{"id": task.TaskID})
+		c.Set(middleware.TaskCreateContractResponseKey, task.ModelArkCreateResponse())
 	case model.TaskClientProtocolKlingV1:
 		c.Set(middleware.TaskCreateContractResponseKey, gin.H{
 			"code":       0,

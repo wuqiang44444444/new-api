@@ -302,7 +302,8 @@ function structuredLeafCondition(
     rule.source === 'text' ||
     rule.source === 'token' ||
     // 任务用量字段条件不是请求条件，只保留规范化原文。
-    rule.source === 'usage'
+    rule.source === 'usage' ||
+    rule.source === 'service_tier'
   ) {
     return null
   }

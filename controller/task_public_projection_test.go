@@ -89,6 +89,30 @@ func TestLinkTaskPublicResponsesExcludePrivatePayloads(t *testing.T) {
 	assert.Equal(t, task.ChannelId, admin[0].ChannelId)
 }
 
+func TestCustomerImageTaskLogHidesMappedModel(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	task.ClientProtocol = model.TaskClientProtocolImageOpenAIV1
+	task.Properties = model.Properties{
+		OriginModelName:   "customer-image",
+		UpstreamModelName: "provider-image",
+	}
+	require.NoError(t, model.DB.Save(task).Error)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set("id", task.UserId)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/task/self?task_id="+task.TaskID, nil)
+	GetUserTask(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), `"origin_model_name":"customer-image"`)
+	assert.NotContains(t, recorder.Body.String(), "upstream_model_name")
+	assert.NotContains(t, recorder.Body.String(), "provider-image")
+
+	admin := tasksToDto([]*model.Task{task}, false, common.RoleAdminUser)
+	require.Len(t, admin, 1)
+	assert.Equal(t, task.Properties, admin[0].Properties)
+}
+
 func TestLinkCreationErrorUsesResolvedModelsAcrossProtocols(t *testing.T) {
 	for _, protocol := range []string{model.TaskClientProtocolModelArkV3, model.TaskClientProtocolKlingV1, model.TaskClientProtocolJimeng} {
 		recorder := httptest.NewRecorder()

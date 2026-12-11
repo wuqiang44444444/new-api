@@ -183,7 +183,7 @@ func (p *calculationPatcher) Visit(ptr *ast.Node) {
 		}
 		d.Op = "variable"
 		switch v.Value {
-		case "p", "c", "len", "cr", "cc", "cc1h", "img", "img_o", "ai", "ao":
+		case "p", "c", "len", "cr", "cc", "cc1h", "img", "img_o", "ai", "ai_cr", "ao":
 			d.Op = v.Value
 		}
 	case *ast.UnaryNode:

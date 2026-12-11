@@ -49,7 +49,7 @@ function Harness({
   )
 }
 
-function viduChannel(region: 'cn' | 'global'): Channel {
+function viduChannel(region: 'cn' | 'global', assetProtocol = 'none'): Channel {
   const models = ['2-5', '2-0', '2-0-fast', '2-0-mini'].map(
     (model) => `seedance-${model}-vidu-${region}`
   )
@@ -86,16 +86,19 @@ function viduChannel(region: 'cn' | 'global'): Channel {
     ),
     settings: JSON.stringify({
       video_upstream_protocol: 'vidu_modelark_v3',
-      asset_upstream_protocol: 'none',
+      asset_upstream_protocol: assetProtocol,
     }),
   })
 }
 
 describe('Vidu channel administration', () => {
-  test.each(['cn', 'global'] as const)(
+  test.each([
+    ['cn', 'none'],
+    ['global', 'funcloud_material_hosted'],
+  ] as const)(
     'loads and saves the %s channel without changing credentials, mapping or connection',
-    async (region) => {
-      const channel = viduChannel(region)
+    async (region, assetProtocol) => {
+      const channel = viduChannel(region, assetProtocol)
       const save = vi.fn()
       const client = new QueryClient({
         defaultOptions: { queries: { retry: false } },
@@ -109,6 +112,15 @@ describe('Vidu channel administration', () => {
         name: 'Seedance Video Protocol',
       })
       expect(selector).toHaveTextContent('Vidu Drama ModelArk V3')
+      const assetSelector = screen.getByRole('combobox', {
+        name: 'Seedance Asset Protocol',
+      })
+      expect(assetSelector).toHaveTextContent('Platform Hosted Asset Library')
+      await userEvent.click(assetSelector)
+      const options = await screen.findAllByRole('option')
+      expect(options).toHaveLength(1)
+      expect(options[0]).toHaveTextContent('Platform Hosted Asset Library')
+      await userEvent.click(options[0])
       await userEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
       const values = save.mock.calls[0][0] as ChannelFormValues
@@ -124,7 +136,7 @@ describe('Vidu channel administration', () => {
       expect(update).not.toHaveProperty('asset_credential')
       expect(JSON.parse(update.settings ?? '{}')).toMatchObject({
         video_upstream_protocol: 'vidu_modelark_v3',
-        asset_upstream_protocol: 'none',
+        asset_upstream_protocol: assetProtocol,
       })
       const create = transformFormDataToCreatePayload({
         ...values,

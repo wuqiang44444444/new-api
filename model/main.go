@@ -439,6 +439,9 @@ func migrateDB() error {
 	if err := migrateTaskUsageCheckIndex(DB); err != nil {
 		return err
 	}
+	if err := backfillSettledJDDeletes(DB); err != nil {
+		return err
+	}
 	if err := migrateDailyReportWindowIndex(); err != nil {
 		return err
 	}

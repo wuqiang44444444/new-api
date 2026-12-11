@@ -5,10 +5,12 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
-// projectLinkTaskPublicFields is the dashboard/generic DTO boundary. Provider
-// payloads are not public task data; media delivery uses the artifact endpoints.
-func projectLinkTaskPublicFields(task *model.Task, result *dto.TaskDto) *dto.TaskDto {
+// projectTaskPublicFields is the dashboard and generic customer DTO boundary.
+func projectTaskPublicFields(task *model.Task, result *dto.TaskDto) *dto.TaskDto {
 	if !model.IsLinkVideoTaskClientProtocol(task.ClientProtocol) {
+		properties := task.Properties
+		properties.UpstreamModelName = ""
+		result.Properties = properties
 		return result
 	}
 	result.Properties = struct {

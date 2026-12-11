@@ -13,16 +13,18 @@ operations:
 
 # 素材与素材组
 
-托管素材库按账号共享，统一接收图片、MP3 和 MP4。创建时填入当前 API Key 有权使用的客户模型 ID
+托管素材库按账号共享，统一接收图片、MP3、WAV 和 MP4。创建时填入当前 API Key 有权使用的客户模型 ID
 作为 `model`。托管入库按同一套文件规则校验，与所填模型无关。同账号下，不同 API Key 和新加入的
 Seedance 模型都可复用已有托管素材，无需重新上传。
 
 提交视频生成时，才按目标模型校验媒体类型、角色、数量、组合和规格。例如，MP3 可以先入库，
 但只能在支持参考音频的模型请求中使用，并须满足该模型的组合规则。
 
-已配置上游素材代理的模型仍可使用 `caller_managed_stateless`。创建本站托管素材或托管组时，
-在 JSON 中传 `"management_mode":"platform_hosted"`。省略该字段时，沿用模型配置的代理；没有配置代理时
-使用本站托管库。两种模式均提供单资源操作。
+管理员为每个渠道选择上游素材代理或本站托管库。素材与素材组使用同一模式。代理模式下，创建请求指定 `management_mode=platform_hosted` 会返回 HTTP 422 和 `unsupported_asset_operation`。代理模式只在 `api.assets` 发布当前合同。原先读取 `api.hosted_assets` 的客户端应改读 `api.assets.management_mode`。
+
+切换到上游库后，使用原模型查旧托管素材或组，请求会发往所选上游。管理旧资源请使用同账号获授权的托管模式模型；若这是账号唯一的托管模型，切换前应先安排另一个管理入口。已有托管引用仍可按目标视频模型的媒体规则用于生成。
+
+代理模式可能在素材详情的 `asset_group_id` 中返回与建组时不同的组号。请保存建组返回的 `id`，用于查组和向组中继续上传。生成视频使用素材返回的 `reference`。
 
 所有操作使用 Bearer 鉴权。路径中的素材 ID 和素材组 ID 都是服务端返回的不透明字符串，客户端不能解析、
 改写或根据前缀判断来源。素材用于视频参考，不是图片生成或图片编辑的任务结果。
@@ -32,8 +34,7 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 
 ## 调用前读取模型能力
 
-调用 `GET /v1/models/{customer_model}`。默认素材合同在 `api.assets`，同时配置了代理的模型在
-`api.hosted_assets` 另列本站托管合同。两处使用相同结构。
+调用 `GET /v1/models/{customer_model}`。当前素材合同在 `api.assets`。
 
 | 字段                           | 用途                                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------------------- |
@@ -55,7 +56,7 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 选择 `platform_hosted` 时，可直接创建素材，再使用返回的 `reference` 生成视频。
 如需分组，先创建普通素材组，并在创建素材时传入当前账号下的组 ID。同一账号的 API Key 共享素材与素材组。
 
-- 托管库统一接受 JPEG、PNG、WebP、BMP、TIFF、GIF、MP3 和 MP4。源地址须为当次可读的公开 HTTPS URL，
+- 托管库统一接受 JPEG、PNG、WebP、BMP、TIFF、GIF、MP3、WAV 和 MP4。源地址须为当次可读的公开 HTTPS URL，
   可以带临时签名。创建返回 `ready` 后，源 URL 过期不影响托管素材。
 - 创建校验媒体格式和 MIME，图片另验证解码内容。编码文件最大 100 MiB，图片最大 13,107,200 像素。
   具体限制以 `creation.source` 为准。格式或 MIME 校验失败时返回 `400 invalid_request`。
@@ -87,7 +88,7 @@ curl "{{OPENAI_BASE_URL}}/assets" \
   }'
 ```
 
-创建托管音频或视频时，将示例中的 `media_type` 分别改为 `audio` 或 `video`，并换成对应的 MP3 或 MP4 源地址。
+创建托管音频或视频时，将示例中的 `media_type` 分别改为 `audio` 或 `video`，并换成对应的 MP3、WAV 音频或 MP4 视频源地址。
 
 ### 创建请求参数
 
@@ -95,7 +96,7 @@ curl "{{OPENAI_BASE_URL}}/assets" \
 | ------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`              | string  | 是       | 素材名称；去除首尾空白后不能为空，最多 `64` 个字符                                                                                                                     |
 | `asset_kind`        | string  | 是       | `general` 或 `real_person`                                                                                                                                             |
-| `management_mode`   | string  | 否       | `platform_hosted` 显式选择本站托管。省略时使用模型的默认素材合同 |
+| `management_mode`   | string  | 否       | 仅托管模式可传 `platform_hosted`。省略时使用当前素材合同 |
 | `media_type`        | string  | 是       | `image`、`video` 或 `audio`，读取所选素材合同的 `media`                                                                                                |
 | `model`             | string  | 是       | 模型目录中的客户模型名，用于访问校验。默认代理模式也用它选择素材服务                                                                                                         |
 | `asset_group_id`    | string  | 条件使用 | AIGC 普通素材可省略；代理模式按模型策略使用默认组，裁剪后非空时原值交给上游；托管模式未填写时不分组，填写时校验当前账号组归属。`real_person` 必须传认证产生的专用组 ID |
@@ -213,7 +214,7 @@ curl "{{OPENAI_BASE_URL}}/asset-groups" \
 | -------------- | ------ | -------- | --------------------------------------------------------------------------------- |
 | `name`         | string | 是       | 素材组名称；最多 `64` 个字符；`aigctokenaigeneral` 为系统保留名称，调用方不得创建 |
 | `description`  | string | 否       | 素材组说明；最多 `300` 个字符                                                     |
-| `management_mode` | string | 否 | 普通组可传 `platform_hosted` 以显式选择托管库 |
+| `management_mode` | string | 否 | 托管模式的普通组可传 `platform_hosted` |
 | `group_kind`   | string | 是       | 普通组使用 `general`；真人认证流程使用 `real_person`                              |
 | `model`        | string | 是       | 客户模型名                                                                        |
 | `redirect_url` | string | 条件使用 | 真人认证完成后的客户端 HTTPS 跳转地址；普通组通常省略                             |

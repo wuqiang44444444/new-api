@@ -40,7 +40,7 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 | `api.video.creation.parameters` | 字段、默认值、枚举、上下限与特殊值 |
 | `api.video.creation.content_types` | 文本、图片、视频、音频角色及各自数量上限 |
 | `api.video.operations` | 支持创建、列表、查询、内容下载；删除/取消不支持 |
-| `api.assets` / `api.hosted_assets` | 查看本站托管素材库的创建合同 |
+| `api.assets` | 查看本站托管素材库的创建合同 |
 
 `available=false` 时，通过 `availability` 查看不可调用的原因。
 
@@ -106,7 +106,7 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 每段内联或文件音频不超过 15 MiB。存储不可用时返回 `503 reference_audio_unavailable`。
 参考媒体须能在生成期间访问，并满足目标模型的格式和时长要求。
 
-[托管素材库](api-reference/assets#平台托管素材)统一接收图片、MP3 和 MP4。添加新 Seedance 模型后，
+[托管素材库](api-reference/assets#平台托管素材)统一接收图片、MP3、WAV 和 MP4。添加新 Seedance 模型后，
 可直接使用同账号下已有素材的 `reference`，填入对应的媒体 URL 字段。提交生成时才按目标模型校验媒体限制。
 例如，已入库的 MP3 用于 Seedance V 生成时，仍须搭配参考图片或参考视频。
 

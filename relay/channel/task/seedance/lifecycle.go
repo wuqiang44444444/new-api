@@ -15,7 +15,6 @@ import (
 func (*TaskAdaptor) TaskLifecycleCapabilities(task *model.Task) channel.TaskLifecycleCapabilities {
 	supportsDelete := task != nil &&
 		task.PrivateData.VideoUpstreamProtocol != dto.VideoUpstreamProtocolNexhinaModelArkV3 &&
-		task.PrivateData.VideoUpstreamProtocol != dto.VideoUpstreamProtocolJDCloudModelArkV3 &&
 		(task.PrivateData.VideoUpstreamProfile == "" || task.PrivateData.VideoUpstreamProfile == dto.VideoUpstreamProfileOfficial)
 	return channel.TaskLifecycleCapabilities{
 		SupportsContent:        true,
@@ -61,9 +60,18 @@ func (*TaskAdaptor) deleteOfficialTask(ctx context.Context, task *model.Task, pr
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "application/json")
+	if trace, ok := ctx.Value(jdTraceIDKey{}).(string); task.IsJDVideoTask() && ok {
+		req.Header.Set("Trace-Id", trace)
+	}
 	client, err := service.GetHttpClientWithProxy(proxy)
 	if err != nil {
 		return err
+	}
+	if task.IsJDVideoTask() {
+		// A redirect may change DELETE into GET. Only the frozen target can acknowledge it.
+		direct := *client
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &direct
 	}
 	resp, err := client.Do(req)
 	service.WatchTaskHTTPBalance(ctx, task, "video_cancel", resp)
@@ -71,6 +79,9 @@ func (*TaskAdaptor) deleteOfficialTask(ctx context.Context, task *model.Task, pr
 		return err
 	}
 	defer resp.Body.Close()
+	if task.IsJDVideoTask() {
+		return jdDeleteReceipt(resp, task)
+	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return &channel.TaskLifecycleError{StatusCode: resp.StatusCode}

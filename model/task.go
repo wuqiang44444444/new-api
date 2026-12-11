@@ -477,6 +477,7 @@ func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 		// Batch 作业由专用 SystemTask 处理器推进；24 小时目标不是超时，
 		// 通用超时退款扫描不得按媒体任务预算终止或退款 Batch 作业。
 		Where("platform <> ?", constant.TaskPlatformAzureBatch).
+		Where("cancellation_state IS NULL OR cancellation_state NOT IN ?", jdDeleteStates).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
 		Limit(limit).
@@ -629,7 +630,7 @@ func (t *Task) Snapshot() taskSnapshot {
 
 func (Task *Task) Update() error {
 	if IsVideoFundTask(Task) {
-		_, err := Task.updateVideoFundObservation(nil)
+		_, err := Task.updateVideoFundObservation(nil, false)
 		return err
 	}
 	var err error
@@ -652,7 +653,7 @@ func (t *Task) UpdateQuota() error {
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 	if t.HasTypedVideoBillingFacts() {
-		won, err := t.updateSeedanceObservation(fromStatus)
+		won, err := t.updateSeedanceObservation(fromStatus, false)
 		if won {
 			// 错误事件（仅观察）：失败终态真实迁移提交后登记，CAS 结果天然防重。
 			submitTaskFailureEvent(t, fromStatus, "task_lifecycle")
@@ -660,7 +661,7 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 		return won, err
 	}
 	if IsVideoFundTask(t) {
-		won, err := t.updateVideoFundObservation(&fromStatus)
+		won, err := t.updateVideoFundObservation(&fromStatus, false)
 		if won {
 			submitTaskFailureEvent(t, fromStatus, "task_lifecycle")
 		}

@@ -330,11 +330,17 @@ export interface LogOtherData {
   image_count?: number
   expr_b64?: string
   matched_tier?: string
+  billing_usage_status?: 'confirmed' | 'unverified'
+  service_tier?: 'default' | 'fast' | 'flex'
   request_rules?: RequestRuleTrace[]
   // Backend-attached read-only projection of the frozen expression. Absent
   // for legacy logs; unit-price display must not guess without it.
   // Response-only statement facts; shared with the server export projection.
   billing_facts?: {
+    billing_usage_status?: 'confirmed' | 'unverified'
+    service_tier?: 'default' | 'fast' | 'flex'
+    model_precharged_quota?: number
+    settlement_delta_quota?: number
     billable_image_count?: number
     image_task_fully_refunded?: boolean
     image_precharge?: {

@@ -88,6 +88,8 @@ export function calculationFormula(
     case 'img':
     case 'img_o':
       return `${t('Image tokens')} (${op})`
+    case 'ai_cr':
+      return t('Cached audio input tokens')
     case 'ai':
     case 'ao':
       return `${t('Audio tokens')} (${op})`

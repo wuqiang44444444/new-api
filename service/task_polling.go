@@ -140,7 +140,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			task.FailReason = reason
 		}
 
-		won, err := task.UpdateWithStatus(oldStatus)
+		won, err := task.UpdateAfterUnconfirmedObservation(oldStatus)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("sweepTimedOutTasks CAS update error for task %s: %v", task.TaskID, err))
 			continue
@@ -679,7 +679,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	CaptureFallbackTaskPollingEvidence(adaptor, task, http.MethodGet, taskVideoUpstreamQueryBaseURL(task, ch, baseURL), resp.StatusCode, nil, responseBody, nil)
 
 	ObserveChannelVideoPoll(ctx, task, resp.StatusCode, nil, responseBody)
-	if task.IsVideoDraftOperation() && resp.StatusCode/100 != 2 {
+	if (task.IsVideoDraftOperation() || task.IsJDVideoTask()) && resp.StatusCode/100 != 2 {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, classifyPollHTTP(resp.StatusCode), resp.StatusCode, "")
 	}
 
@@ -723,7 +723,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("provider usage observation cannot change a successful task status")
 	}
 	parsedStatus := model.TaskStatus(taskResult.Status)
-	knownStatus := knownPollStatus(parsedStatus) || (task.HasMiniMaxBillingFacts() && parsedStatus == model.TaskStatusCancelled) || isViduProviderExpiry(task, parsedStatus)
+	knownStatus := knownPollStatus(parsedStatus) || (task.IsJDVideoTask() && (parsedStatus == model.TaskStatusCancelled || parsedStatus == model.TaskStatusExpired)) || (task.HasMiniMaxBillingFacts() && parsedStatus == model.TaskStatusCancelled) || isViduProviderExpiry(task, parsedStatus)
 	if parsedStatus == model.TaskStatusUnknown || parsedStatus == "" || !knownStatus {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassUnrecognized, resp.StatusCode, taskResult.Reason)
 	}
@@ -785,7 +785,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		taskResult.Progress = taskcommon.ProgressComplete
 		shouldFinalizeBilling = true
 	}
-	if task.HasMiniMaxBillingFacts() && parsedStatus.ShouldRefundOnTerminal() {
+	if (task.HasMiniMaxBillingFacts() || task.IsJDVideoTask()) && parsedStatus.ShouldRefundOnTerminal() {
 		shouldFinalizeBilling = true
 		if task.FinishTime == 0 {
 			task.FinishTime = now
@@ -835,7 +835,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if shouldFinalizeBilling {
 		RegisterVideoResultTransfer(ctx, task) // 仅在终态 CAS 提交成功后登记；失败任务是 no-op。
 		billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
-		if (task.Status == model.TaskStatusFailure || (task.HasMiniMaxBillingFacts() && task.Status.ShouldRefundOnTerminal()) || isViduProviderExpiry(task, task.Status)) && !billingSettled && task.Quota != 0 {
+		if refundableVideoObservation(task) && !billingSettled && task.Quota != 0 {
 			refundTaskWithReconcile(ctx, task, task.FailReason)
 		}
 		if !snap.Status.IsTerminal() && task.Status.IsTerminal() {
@@ -926,7 +926,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	}
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredSnapshot != nil {
 		// 用量表达式结算只适用于成功任务；失败任务由调用方全额退款。
-		if task.Status == model.TaskStatusFailure || (task.HasMiniMaxBillingFacts() && task.Status.ShouldRefundOnTerminal()) || isViduProviderExpiry(task, task.Status) {
+		if refundableVideoObservation(task) {
 			return false
 		}
 		usageFacts := make(map[string]any, len(bc.TieredSnapshot.UsageFacts)+len(taskResult.UsageFacts))
@@ -1024,6 +1024,9 @@ func recordPollFailure(ctx context.Context, adaptor TaskPollingAdaptor, task *mo
 	if typedVideoTaskSucceeded(task) {
 		return fmt.Errorf("provider usage observation failed (%s, HTTP %d)", class, statusCode)
 	}
+	if task.HasJDDeleteIntent() {
+		return nil
+	}
 	if task.IsVideoDraftOperation() {
 		return keepUnconfirmedDraftForReconciliation(ctx, task, fromStatus, "provider query did not confirm the video result")
 	}
@@ -1073,7 +1076,7 @@ func failTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 	}
 	logger.LogWarn(ctx, fmt.Sprintf("task %s polling failed: %s", task.TaskID, common.SanitizeTaskDiagnostic(reason)))
 	task.FailReason = task.PublicVideoErrorMessage(reason)
-	won, err := task.UpdateWithStatus(fromStatus)
+	won, err := task.UpdateAfterUnconfirmedObservation(fromStatus)
 	if err != nil {
 		return err
 	}

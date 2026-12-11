@@ -374,6 +374,7 @@ export const channelFormSchema = z
         'none',
         'volcengine_assets_action_v2024_01_01',
         'byteplus_assets_action_v2024_01_01',
+        'jdcloud_ry_assets_v1',
         'nexhina_ark_assets_v1',
         'ark_assets_v1',
         'tokensave_assets_v1',

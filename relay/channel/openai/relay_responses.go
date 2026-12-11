@@ -44,6 +44,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 	// compute usage
 	usage := &dto.Usage{}
+	service.ObserveArkAudioBillingReceipt(info, responseBody, true, false)
 	service.ApplyResponsesUsage(usage, responsesResponse.Usage)
 	// Count actual tool invocations from Output (not tool declarations).
 	for _, output := range responsesResponse.Output {
@@ -94,6 +95,19 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
 			return
+		}
+		if info.ArkAudioBilling != nil {
+			switch streamResponse.Type {
+			case "response.output_text.delta", "response.function_call_arguments.delta", "response.reasoning_summary_text.delta",
+				"response.reasoning_text.delta", "response.refusal.delta", "response.output_item.done":
+				info.ArkAudioBilling.Delivered = true
+			case "response.completed", "response.done":
+				service.ObserveArkAudioBillingReceipt(info, []byte(data), true, true)
+			case "response.incomplete":
+				if info.ArkAudioBilling.Delivered || (streamResponse.Response != nil && len(streamResponse.Response.Output) > 0) {
+					service.ObserveArkAudioBillingReceipt(info, []byte(data), true, true)
+				}
+			}
 		}
 		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
 			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {

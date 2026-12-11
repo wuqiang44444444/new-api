@@ -158,6 +158,15 @@ export const BILLING_VARS: BillingVar[] = [
     group: 'media',
   },
   {
+    key: 'ai_cr',
+    field: 'audioCachePrice',
+    tierField: 'audio_cache_unit_cost',
+    label: 'Cached audio input price',
+    shortLabel: 'Audio Cache',
+    side: 'input',
+    group: 'media',
+  },
+  {
     key: 'ao',
     field: 'audioOutputPrice',
     tierField: 'audio_output_unit_cost',

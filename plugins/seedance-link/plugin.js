@@ -339,7 +339,7 @@ const JDCLOUD_DEFAULT_MODEL_METADATA = {
   outputFormats: ["mp4", "mov"],
   modelArkFields: ["return_last_frame", "execution_expires_after", "tools"],
   allowPriority: true,
-  deleteVideo: false,
+  deleteVideo: true,
 };
 const JDCLOUD_MODEL_METADATA = {
   "sdan-2.5-ry": {
@@ -562,7 +562,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.7.1",
+  version: "1.8.4",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -587,7 +587,7 @@ export const meta = {
         models: Object.keys(JDCLOUD_MODEL_METADATA),
         modelMetadata: JDCLOUD_MODEL_METADATA,
         defaultModelMetadata: JDCLOUD_DEFAULT_MODEL_METADATA,
-        assetProtocols: ["none"],
+        assetProtocols: ["none", "jdcloud_ry_assets_v1"],
         defaultAssetProtocol: "none",
       },
       {
@@ -692,6 +692,16 @@ export const meta = {
       },
     ],
     assets: [
+      {
+        protocol: "jdcloud_ry_assets_v1",
+        label: "JD Cloud RY Asset Library",
+        credential: "channel",
+        groupPolicy: "default_fallback",
+        project: { required: false },
+        defaultURLTTLSeconds: 3600,
+        operations: ["create_asset", "get_asset", "create_asset_group", "get_asset_group"],
+        media: [{ kind: "general", mediaType: "image" }, { kind: "general", mediaType: "audio" }, { kind: "general", mediaType: "video" }],
+      },
       {
         protocol: "funcloud_material",
         label: "FunCloud Material Library",
@@ -824,7 +834,7 @@ export const meta = {
         region: { required: true, fixed: "cn-beijing" },
         defaultURLTTLSeconds: 3600,
       },
-      { protocol: "none", label: "No Asset Protocol", groupPolicy: "none", credential: "none" },
+      { protocol: "none", label: "Platform Hosted Asset Library", groupPolicy: "none", credential: "none" },
     ],
   },
 };
@@ -1129,6 +1139,7 @@ export const seedanceAssets = {
   cmcc_aicc_assets_v2: { buildRequest: buildCMCCAssetRequest, parseResponse: parseCMCCAssetResponse },
   tokensave_assets_v1: { buildRequest: buildTokenSaveAssetRequest, parseResponse: parseTokenSaveAssetResponse },
   moxing_volc_assets_v1: { buildRequest: buildMoxingAssetRequest, parseResponse: parseMoxingAssetResponse },
+  jdcloud_ry_assets_v1: { buildRequest: buildJDCloudRYAssetRequest, parseResponse: parseJDCloudRYAssetResponse },
   nexhina_ark_assets_v1: { buildRequest: buildNexhinaAssetRequest, parseResponse: parseNexhinaAssetResponse },
   ark_assets_v1: { buildRequest: buildArkAssetRequest, parseResponse: parseArkAssetResponse },
   byteplus_assets_action_v2024_01_01: { buildRequest: buildOfficialAssetRequest, parseResponse: parseOfficialAssetResponse },
@@ -1142,7 +1153,7 @@ function buildOfficialAssetRequest(input) {
   const request = input.request;
   const project = input.project;
   let action;
-  let body = { ProjectName: project };
+  const body = project ? { ProjectName: project } : {};
   switch (input.operation) {
     case "create_asset":
       action = "CreateAsset";
@@ -1195,6 +1206,24 @@ function buildOfficialAssetRequest(input) {
       throw new Error("unsupported_asset_operation");
   }
   return { action, body };
+}
+
+function buildJDCloudRYAssetRequest(input) {
+  const { action, body } = buildOfficialAssetRequest(input);
+  return { method: "POST", path: "/v1/asset/" + action + "?provider=ry", body };
+}
+
+function parseJDCloudRYAssetResponse(input) {
+  const raw = JSON.parse(input.body);
+  const output = parseOfficialAssetResponse(input, raw);
+  if (!output.result) return output;
+  const item = raw?.Result;
+  const id = strictOptionalString(item, "Id");
+  if (!trimSpace(id)) throw new Error("invalid JD asset result ID");
+  if (input.operation === "create_asset" || input.operation === "get_asset") {
+    output.result.GroupID = strictOptionalString(item, "GroupId");
+  }
+  return output;
 }
 
 function buildNexhinaAssetRequest(input) {
@@ -1266,8 +1295,7 @@ function officialGroupResult(item) {
   };
 }
 
-function parseOfficialAssetResponse(input) {
-  const raw = JSON.parse(input.body);
+function parseOfficialAssetResponse(input, raw = JSON.parse(input.body)) {
   if (raw != null && (typeof raw !== "object" || Array.isArray(raw))) throw new Error("invalid asset response");
   const metadataError = raw && raw.ResponseMetadata && raw.ResponseMetadata.Error;
   if (input.status < 200 || input.status >= 300) {

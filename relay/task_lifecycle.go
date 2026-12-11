@@ -37,6 +37,10 @@ func CancelQueuedVideoTaskForReconciliation(
 	task *model.Task,
 	providerChannel *model.Channel,
 ) (bool, error) {
+	// JD only acknowledges the DELETE. The automatic executor expects proof of cancellation.
+	if task != nil && task.IsJDVideoTask() {
+		return true, fmt.Errorf("automatic cancellation confirmation unavailable")
+	}
 	err := CancelQueuedVideoTask(ctx, task, providerChannel)
 	return channel.IsDefinitiveTaskLifecycleRejection(err), err
 }

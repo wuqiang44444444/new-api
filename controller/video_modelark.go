@@ -18,11 +18,11 @@ import (
 
 func ModelArkVideoList(c *gin.Context) {
 	pageNum, ok := modelArkPageValue(c, "page_num", 1)
-	if !ok || pageNum > 500 {
-		modelArkVideoError(c, http.StatusBadRequest, "invalid_page_num", "page_num must be between 1 and 500")
+	if !ok {
+		modelArkVideoError(c, http.StatusBadRequest, "invalid_page_num", "page_num must be at least 1")
 		return
 	}
-	pageSize, ok := modelArkPageValue(c, "page_size", 10)
+	pageSize, ok := modelArkPageValue(c, "page_size", model.ModelArkDefaultPageSize)
 	if !ok || pageSize > 500 {
 		modelArkVideoError(c, http.StatusBadRequest, "invalid_page_size", "page_size must be between 1 and 500")
 		return
@@ -82,6 +82,10 @@ func ModelArkVideoDelete(c *gin.Context) {
 	}
 	if !exists {
 		modelArkVideoError(c, http.StatusNotFound, "task_not_found", "task not found")
+		return
+	}
+	if task.IsJDVideoTask() {
+		modelArkDeleteJDTask(c, task)
 		return
 	}
 	lifecycle := relay.TaskLifecycleCapabilities(task)

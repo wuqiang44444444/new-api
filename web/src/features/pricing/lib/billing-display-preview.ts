@@ -23,7 +23,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type { BillingDisplayProjection } from '../types'
-import type { TokenVariable } from './billing-expression/types'
+import type { ServiceTier, TokenVariable } from './billing-expression/types'
 
 export type BillingExprPreviewSample = {
   /** openai: prompt 已含缓存等子类；anthropic: prompt 为纯文本输入。 */
@@ -39,6 +39,8 @@ export type BillingExprPreviewSample = {
   image_tokens?: number
   image_output_tokens?: number
   audio_input_tokens?: number
+  audio_cached_tokens?: number
+  service_tier?: ServiceTier
   audio_output_tokens?: number
   /** RFC3339 模拟时刻（可含时区偏移）；缺省为服务器当前时刻。 */
   pricing_time?: string

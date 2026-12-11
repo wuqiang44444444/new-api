@@ -226,6 +226,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = service.PreserveChannelFailoverError(c, channelErr, relayInfo.LastError)
 			break
 		}
+		if billingErr := service.ValidateArkAudioBillingRoute(relayInfo, channel.Type); billingErr != nil {
+			newAPIError = billingErr
+			break
+		}
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := prepareSelectedGroupBilling(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr

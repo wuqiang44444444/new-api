@@ -76,7 +76,7 @@ func TestJDCloudPublishedContractSupportsAdministratorModelMapping(t *testing.T)
 		}
 	}
 	require.NotNil(t, video)
-	assert.Equal(t, []string{"none"}, video.AssetProtocols)
+	assert.Equal(t, []string{"none", string(dto.AssetUpstreamProtocolJDCloudRY)}, video.AssetProtocols)
 	for _, tc := range []struct {
 		providerModel string
 		taskTypes     []string
@@ -108,7 +108,7 @@ func TestJDCloudPublishedContractSupportsAdministratorModelMapping(t *testing.T)
 			assert.NotContains(t, string(raw), video.Protocol)
 			for _, operation := range api.Operations {
 				if operation.Operation == "delete_video" {
-					assert.False(t, operation.Supported)
+					assert.True(t, operation.Supported)
 				}
 			}
 		})

@@ -30,17 +30,18 @@ var arkCacheClient = func() *http.Client {
 }()
 
 type ArkCacheReply struct {
-	ID        string            `json:"id"`
-	Object    string            `json:"object"`
-	Status    string            `json:"status"`
-	Model     string            `json:"model"`
-	CreatedAt int64             `json:"created_at"`
-	ExpireAt  int64             `json:"expire_at"`
-	Deleted   bool              `json:"deleted"`
-	Output    []ArkCacheOutput  `json:"output"`
-	Usage     common.RawMessage `json:"usage"`
-	Store     bool              `json:"store"`
-	Caching   struct {
+	ID          string            `json:"id"`
+	Object      string            `json:"object"`
+	ServiceTier string            `json:"service_tier"`
+	Status      string            `json:"status"`
+	Model       string            `json:"model"`
+	CreatedAt   int64             `json:"created_at"`
+	ExpireAt    int64             `json:"expire_at"`
+	Deleted     bool              `json:"deleted"`
+	Output      []ArkCacheOutput  `json:"output"`
+	Usage       common.RawMessage `json:"usage"`
+	Store       bool              `json:"store"`
+	Caching     struct {
 		Type string `json:"type"`
 	} `json:"caching"`
 	PreviousResponseID string `json:"previous_response_id"`

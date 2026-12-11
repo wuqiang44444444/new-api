@@ -118,6 +118,7 @@ const (
 	AssetUpstreamProtocolNone               AssetUpstreamProtocol = "none"
 	AssetUpstreamProtocolVolcengineAction   AssetUpstreamProtocol = "volcengine_assets_action_v2024_01_01"
 	AssetUpstreamProtocolBytePlusAction     AssetUpstreamProtocol = "byteplus_assets_action_v2024_01_01"
+	AssetUpstreamProtocolJDCloudRY          AssetUpstreamProtocol = "jdcloud_ry_assets_v1"
 	AssetUpstreamProtocolNexhinaArkV1       AssetUpstreamProtocol = "nexhina_ark_assets_v1"
 	AssetUpstreamProtocolArkAssetsV1        AssetUpstreamProtocol = "ark_assets_v1"
 	AssetUpstreamProtocolTokenSaveAssetsV1  AssetUpstreamProtocol = "tokensave_assets_v1"
@@ -146,7 +147,7 @@ func (p AssetUpstreamProtocol) TransportProfile() AssetUpstreamProfile {
 		return AssetUpstreamProfileNone
 	case AssetUpstreamProtocolVolcengineAction, AssetUpstreamProtocolBytePlusAction:
 		return AssetUpstreamProfileOfficial
-	case AssetUpstreamProtocolArkAssetsV1, AssetUpstreamProtocolNexhinaArkV1:
+	case AssetUpstreamProtocolArkAssetsV1, AssetUpstreamProtocolNexhinaArkV1, AssetUpstreamProtocolJDCloudRY:
 		return AssetUpstreamProfileArk
 	case AssetUpstreamProtocolTokenSaveAssetsV1:
 		return AssetUpstreamProfileRelay

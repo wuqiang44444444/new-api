@@ -330,6 +330,23 @@ describe('Seedance protocol validation', () => {
     assert.equal(result.success, false)
   })
 
+  test('saves an optional administrator project for JD RY assets', () => {
+    for (const project of ['', 'studio-ry']) {
+      const form = {
+        ...seedanceForm,
+        video_upstream_protocol: 'jdcloud_modelark_v3' as const,
+        asset_upstream_protocol: 'jdcloud_ry_assets_v1' as const,
+        asset_min_url_ttl_seconds: 3600,
+        asset_provider_project: project,
+      }
+      assert.equal(channelFormSchema.safeParse(form).success, true)
+      const payload = transformFormDataToCreatePayload(form)
+      const settings = JSON.parse(payload.channel.settings || '{}')
+      assert.equal(settings.asset_upstream_protocol, 'jdcloud_ry_assets_v1')
+      assert.equal(settings.asset_provider_project, project)
+    }
+  })
+
   test('accepts BytePlus official video and asset credentials together', () => {
     const result = channelFormSchema.safeParse({
       ...seedanceForm,

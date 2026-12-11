@@ -46,6 +46,11 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
 	}
+	// Media dimensions are verified after request conversion and channel
+	// selection. Reserve the model fee once the exact egress body is known.
+	if info.UsesArkAudioBilling() {
+		return nil
+	}
 	if priceData.FreeModel {
 		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
 		return nil

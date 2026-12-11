@@ -113,7 +113,7 @@ func replayTaskCreateIdempotency(c *gin.Context, claim *model.TaskCreateIdempote
 func replayTaskCreateResponse(c *gin.Context, protocol string, task *model.Task) {
 	switch protocol {
 	case model.TaskClientProtocolModelArkV3:
-		c.AbortWithStatusJSON(http.StatusOK, gin.H{"id": task.TaskID})
+		c.AbortWithStatusJSON(http.StatusOK, task.ModelArkCreateResponse())
 	case model.TaskClientProtocolKlingV1:
 		c.AbortWithStatusJSON(http.StatusOK, gin.H{
 			"code": 0, "message": "SUCCEED", "request_id": c.GetString(common.RequestIdKey),

@@ -191,17 +191,23 @@ func DeferVideoRefund(kind string, id int64, blocked bool) error {
 
 // Video observations may update provider results after refund, but never restore
 // a stale quota or erase the durable customer-refund instruction.
-func (t *Task) updateVideoFundObservation(from *TaskStatus) (bool, error) {
+func (t *Task) updateVideoFundObservation(from *TaskStatus, unconfirmed bool) (bool, error) {
 	var saved Task
 	applied := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).First(&saved, t.ID).Error; err != nil {
 			return err
 		}
-		if from != nil && saved.Status != *from {
+		if (from != nil && saved.Status != *from) || (unconfirmed && saved.HasJDDeleteIntent()) {
 			return nil
 		}
 		next := *t
+		// Polling older video rows also preserves the customer's separate DELETE receipt.
+		if saved.IsJDVideoTask() {
+			next.CancellationState, next.CancellationError = saved.CancellationState, saved.CancellationError
+			next.CancellationRequestedAt, next.CancellationCompletedAt = saved.CancellationRequestedAt, saved.CancellationCompletedAt
+			next.ClientDeletedAt = saved.ClientDeletedAt
+		}
 		next.Quota = saved.Quota
 		next.VideoRefund = saved.VideoRefund
 		next.VideoDeliveryState = saved.VideoDeliveryState

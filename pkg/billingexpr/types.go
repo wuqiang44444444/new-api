@@ -23,6 +23,8 @@ type RequestInput struct {
 	// ImageCount is a validated billing quantity, separate from the frozen
 	// request's n. Settlement can replace it with the actual returned count.
 	ImageCount *int
+	// ServiceTier is supplied by the billing host, not by request parameters.
+	ServiceTier string
 }
 
 // TokenParams holds all token dimensions passed into an Expr evaluation.
@@ -40,6 +42,7 @@ type TokenParams struct {
 	ImgCR float64 // image cache read tokens, separated only when explicitly priced
 	ImgO  float64 // image output tokens
 	AI    float64 // audio input tokens
+	AICR  float64 // audio cache read tokens, separated when explicitly priced
 	AO    float64 // audio output tokens
 }
 
@@ -107,10 +110,11 @@ type BillingSnapshot struct {
 type TieredResult struct {
 	Calculation *Calculation `json:"calculation,omitempty"`
 	// BillingTokens records the actual normalized inputs for successful token
-	// billing that explicitly references img_cr. Logs serialize these through
+	// billing that explicitly references img_cr or ai_cr. Logs serialize these through
 	// the shared injection path, not as additional snapshot state.
 	BillingTokens          *TokenParams       `json:"-"`
 	ImageCount             *int               `json:"image_count,omitempty"`
+	ServiceTier            string             `json:"service_tier,omitempty"`
 	BillingUnit            BillingUnit        `json:"billing_unit"`
 	FixedPrice             *float64           `json:"fixed_price,omitempty"`
 	ActualQuotaBeforeGroup float64            `json:"actual_quota_before_group"`

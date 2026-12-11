@@ -4,7 +4,7 @@ package dto
 func PlatformHostedAssetMedia() []PublicAssetSourceMediaTypes {
 	return []PublicAssetSourceMediaTypes{
 		{MediaType: "image", ContentTypes: []string{"image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff", "image/gif"}},
-		{MediaType: "audio", ContentTypes: []string{"audio/mpeg"}},
+		{MediaType: "audio", ContentTypes: []string{"audio/mpeg", "audio/wav", "audio/x-wav"}},
 		{MediaType: "video", ContentTypes: []string{"video/mp4"}},
 	}
 }

@@ -49,6 +49,7 @@ func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, re
 		Calculation:            trace.Calculation,
 		ImageCount:             trace.ImageCount,
 		BillingUnit:            trace.BillingUnit,
+		ServiceTier:            request.ServiceTier,
 		FixedPrice:             trace.FixedPrice,
 		ActualQuotaBeforeGroup: quotaBeforeGroup,
 		ActualQuotaAfterGroup:  afterGroup,
@@ -58,7 +59,7 @@ func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, re
 		Clamp:                  clamp,
 	}
 	used := UsedVarsByHash(snap.ExprString, snap.ExprHash)
-	if trace.BillingUnit == BillingUnitToken && (used["img_cr"] || used["img"] || used["img_o"]) {
+	if trace.BillingUnit == BillingUnitToken && (used["img_cr"] || used["img"] || used["img_o"] || used["ai_cr"]) {
 		result.BillingTokens = &params
 	}
 	return result, nil

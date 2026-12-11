@@ -66,7 +66,7 @@ func frozenChargeReplay(log billingReconciliationLog, parsed parsedBillingReconc
 	replay.OriginalQuota, replay.ExpectedQuota = &original, &expected
 	if result.BillingUnit == billingexpr.BillingUnitToken {
 		params := result.tokens
-		for key, value := range map[string]float64{"p": params.P, "c": params.C, "len": params.Len, "cr": params.CR, "cc": params.CC, "cc1h": params.CC1h, "img": params.Img, "img_cr": params.ImgCR, "img_o": params.ImgO, "ai": params.AI, "ao": params.AO} {
+		for key, value := range map[string]float64{"p": params.P, "c": params.C, "len": params.Len, "cr": params.CR, "cc": params.CC, "cc1h": params.CC1h, "img": params.Img, "img_cr": params.ImgCR, "img_o": params.ImgO, "ai": params.AI, "ai_cr": params.AICR, "ao": params.AO} {
 			if result.used[key] {
 				if replay.TokenInputs == nil {
 					replay.TokenInputs = make(map[string]float64)

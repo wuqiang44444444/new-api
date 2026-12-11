@@ -16,6 +16,10 @@ func settleSynchronousUsage(ctx *gin.Context, info *relaycommon.RelayInfo, expec
 	}
 	funded, err := settleBillingWithFunding(ctx, info, expectedQuota)
 	if err != nil {
+		if funded && info.ArkAudioBilling != nil {
+			delta := expectedQuota - bookedQuota
+			info.ArkAudioBilling.UnappliedKeyDelta = &delta
+		}
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 	if funded {

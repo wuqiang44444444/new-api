@@ -11,7 +11,7 @@ last-reviewed: 2026-11-12
 ## 适用范围
 
 API 客户通过 `GET /api/v3/contents/generations/tasks/{task_id}` 查询单项，或通过
-`GET /api/v3/contents/generations/tasks` 查询列表。每个返回的任务对象都有固定结构的 `usage`，
+`GET /api/v3/contents/generations/tasks` 查询列表。每个返回的任务对象都有 `usage`，
 适用于排队、运行、成功、失败、取消和过期任务。列表和单查在读取到同一任务版本时返回相同用量。
 
 该合同适用于使用本站 ModelArk V3 标准视频入口的 H3、Seedance、JD 及后续接入的模型。
@@ -20,7 +20,7 @@ API 客户通过 `GET /api/v3/contents/generations/tasks/{task_id}` 查询单项
 ## 响应结构
 
 以下是任务尚无可展示用量时的完整 `usage`。秒数是非负 JSON 数字，允许小数。图片、Token 和工具调用
-次数是非负整数。所有字段均存在，已确认的值按原单位展示，缺失或无法确认的值在响应中用 `0` 表示。
+次数是非负整数。已确认的值按原单位展示。京东云 Seedance 缺少搜索次数时省略 `tool_usage`，显式零返回 `{"web_search":0}`。其余用量沿用缺项补零的约定。
 
 ```json
 {

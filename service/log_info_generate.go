@@ -364,6 +364,26 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 		return
 	}
 	other.SetPublic("billing_mode", "tiered_expr")
+	if relayInfo.UsesArkAudioBilling() {
+		precharged := relayInfo.FinalPreConsumedQuota
+		if relayInfo.Billing != nil {
+			precharged = relayInfo.Billing.GetPreConsumedQuota()
+		}
+		other.SetPublic("model_precharged_quota", precharged)
+		if relayInfo.ArkAudioBilling != nil && relayInfo.ArkAudioBilling.UnappliedKeyDelta != nil {
+			other.SetAdmin("billing_key_adjustment_pending_quota", *relayInfo.ArkAudioBilling.UnappliedKeyDelta)
+		}
+		if result == nil {
+			other.SetPublic("billing_usage_status", "unverified")
+			other.SetPublic("cache_read_tokens_reported", false)
+			if relayInfo.ArkAudioBilling != nil {
+				other.SetAdmin("billing_usage_reason", relayInfo.ArkAudioBilling.Reason)
+			}
+			return
+		}
+		other.SetPublic("billing_usage_status", "confirmed")
+		other.SetPublic("service_tier", result.ServiceTier)
+	}
 	other.SetPublic("expr_b64", base64.StdEncoding.EncodeToString([]byte(snap.ExprString)))
 	if snap.UsdExchangeRate != nil {
 		// 最小汇率事实：解释费用、按冻结值展开历史展示；旧日志自然缺失
@@ -373,12 +393,16 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 	if result != nil {
 		if tokens := result.BillingTokens; tokens != nil && result.BillingUnit == billingexpr.BillingUnitToken {
 			other.SetPublic("image_cache_tokens", tokens.ImgCR)
-			other.SetPublic("billing_tokens", map[string]float64{
+			meter := map[string]float64{
 				"p": tokens.P, "c": tokens.C, "len": tokens.Len,
 				"cr": tokens.CR, "cc": tokens.CC, "cc1h": tokens.CC1h, "cc12h": tokens.CC12h,
 				"img": tokens.Img, "img_cr": tokens.ImgCR, "img_o": tokens.ImgO,
 				"ai": tokens.AI, "ao": tokens.AO,
-			})
+			}
+			if relayInfo.UsesArkAudioBilling() {
+				meter["ai_cr"] = tokens.AICR
+			}
+			other.SetPublic("billing_tokens", meter)
 		}
 		if result.ImageCount != nil {
 			other.SetPublic("image_count", *result.ImageCount)

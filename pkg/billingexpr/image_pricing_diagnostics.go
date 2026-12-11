@@ -41,7 +41,7 @@ func InspectImagePrices(expression string) (*ImageSizePriceTable, []ImagePriceWa
 			switch n.Value {
 			case "image_count":
 				usesImageCount = true
-			case "p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ao":
+			case "p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ai_cr", "ao":
 				warnings[ImagePriceWarning{"token_input", n.Value}] = true
 			}
 		case *ast.CallNode:

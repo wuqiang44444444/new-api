@@ -306,7 +306,7 @@ func TestMiniMaxOfficialV2FundingPollingAndOSS(t *testing.T) {
 	assert.Equal(t, "customer-video", public.Model)
 	expectedUsage := dto.ModelArkVideoTaskUsage{
 		TotalSeconds: 8.5, InputSeconds: 2.5, OutputSeconds: 6, InputAudioSeconds: 6.25,
-		InputImageCount: 1, CompletionTokens: 42, TotalTokens: 42,
+		InputImageCount: 1, CompletionTokens: 42, TotalTokens: 42, ToolUsage: &dto.ModelArkVideoToolUsage{WebSearch: 0},
 	}
 	assert.Equal(t, expectedUsage, public.Usage)
 	assert.NotContains(t, w.Body.String(), "_modelark_display_usage")

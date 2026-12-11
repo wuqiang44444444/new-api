@@ -8,38 +8,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLegacyModelArkLogModelMappingVisibility(t *testing.T) {
+func TestLogModelDiagnosticsVisibility(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, plugin string
-		hidden             bool
 	}{
-		{name: "create with frozen route", path: "/api/v3/contents/generations/tasks", hidden: true},
-		{name: "settlement with frozen Seedance plugin", plugin: "seedance-link", hidden: true},
-		{name: "settlement with frozen MiniMax plugin", plugin: "minimax-link", hidden: true},
+		{name: "create with frozen route", path: "/api/v3/contents/generations/tasks"},
+		{name: "settlement with frozen Seedance plugin", plugin: "seedance-link"},
+		{name: "settlement with frozen MiniMax plugin", plugin: "minimax-link"},
 		{name: "native video", path: "/v1/videos"},
+		{name: "native chat", path: "/v1/chat/completions"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			other := common.MapToJsonStr(map[string]any{
-				"task_id": "video-task", "request_path": tc.path, "is_model_mapped": true,
+			values := map[string]any{
+				"request_path": tc.path, "is_model_mapped": true,
 				"upstream_model_name": "mapped-video", "model_price": 0.04,
-				"admin_info": map[string]any{"task_plugin": map[string]any{"key": tc.plugin}},
-			})
+				"response_model": map[string]any{"requested_model": "customer", "returned_model": "provider-returned"},
+				"admin_info":     map[string]any{"task_plugin": map[string]any{"key": tc.plugin}},
+			}
+			if tc.name != "native chat" {
+				values["task_id"] = "video-task"
+			}
+			other := common.MapToJsonStr(values)
 			userLog := &Log{Other: other}
 			formatUserLogs([]*Log{userLog}, 0)
 			projected, err := common.StrToMap(userLog.Other)
 			require.NoError(t, err)
-			assert.Equal(t, "video-task", projected["task_id"])
+			assert.Equal(t, values["task_id"], projected["task_id"])
 			assert.Equal(t, 0.04, projected["model_price"])
-			if tc.hidden {
-				assert.NotContains(t, projected, "upstream_model_name")
-				assert.NotContains(t, projected, "is_model_mapped")
-			} else {
-				assert.Equal(t, "mapped-video", projected["upstream_model_name"])
-				assert.Equal(t, true, projected["is_model_mapped"])
-			}
+			assert.NotContains(t, projected, "upstream_model_name")
+			assert.NotContains(t, projected, "is_model_mapped")
+			assert.NotContains(t, projected, "response_model")
 			adminLog := &Log{Other: other}
 			FormatAdminLogs([]*Log{adminLog})
 			assert.Contains(t, adminLog.Other, "mapped-video")
+			assert.Contains(t, adminLog.Other, "provider-returned")
 		})
 	}
 }

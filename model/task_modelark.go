@@ -10,6 +10,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/modelarkusage"
 )
 
+const ModelArkDefaultPageSize = 20
+
 const ModelArkTaskListWindowSeconds int64 = 7 * 24 * 60 * 60
 
 type ModelArkTaskListFilter struct {
@@ -30,7 +32,7 @@ func ListModelArkVideoTasks(userID, appID int, filter ModelArkTaskListFilter) ([
 		filter.PageNum = 1
 	}
 	if filter.PageSize <= 0 {
-		filter.PageSize = 10
+		filter.PageSize = ModelArkDefaultPageSize
 	}
 	if filter.Now <= 0 {
 		filter.Now = common.GetTimestamp()
@@ -81,17 +83,31 @@ func ListModelArkVideoTasks(userID, appID int, filter ModelArkTaskListFilter) ([
 		return filtered[i].CreatedAt > filtered[j].CreatedAt
 	})
 	total := int64(len(filtered))
-	start := (filter.PageNum - 1) * filter.PageSize
-	if start >= len(filtered) {
+	if len(filtered) == 0 || filter.PageNum-1 > (len(filtered)-1)/filter.PageSize {
 		return []Task{}, total, nil
 	}
-	end := min(start+filter.PageSize, len(filtered))
+	start := (filter.PageNum - 1) * filter.PageSize
+	end := start + min(filter.PageSize, len(filtered)-start)
 	return filtered[start:end], total, nil
+}
+
+// ArkTaskID exposes the creation ID only for the verified JD RY route.
+func (t *Task) ArkTaskID() string {
+	if t.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 &&
+		t.Properties.UpstreamModelName == "sdan-2.5-ry" && strings.HasPrefix(t.PrivateData.UpstreamTaskID, "cgt-") {
+		return t.PrivateData.UpstreamTaskID
+	}
+	return ""
+}
+
+func (t *Task) ModelArkCreateResponse() dto.ModelArkVideoCreated {
+	return dto.ModelArkVideoCreated{ID: t.TaskID, ArkTaskID: t.ArkTaskID()}
 }
 
 func (t *Task) ToModelArkVideoTask() *dto.ModelArkVideoTask {
 	result := &dto.ModelArkVideoTask{
 		ID:          t.TaskID,
+		ArkTaskID:   t.ArkTaskID(),
 		Model:       t.Properties.OriginModelName,
 		Status:      t.Status.ToModelArkVideoStatus(),
 		ServiceTier: clientRequestServiceTier(t),
@@ -99,18 +115,22 @@ func (t *Task) ToModelArkVideoTask() *dto.ModelArkVideoTask {
 		UpdatedAt:   t.UpdatedAt,
 	}
 	var upstream struct {
-		Seed             int64  `json:"seed"`
-		Resolution       string `json:"resolution"`
-		Duration         int    `json:"duration"`
-		Frames           int    `json:"frames"`
-		Ratio            string `json:"ratio"`
-		FramesPerSecond  int    `json:"framespersecond"`
-		GenerateAudio    *bool  `json:"generate_audio"`
-		Draft            *bool  `json:"draft"`
-		SafetyIdentifier string `json:"safety_identifier"`
-		Priority         *int   `json:"priority"`
-		ServiceTier      string `json:"service_tier"`
-		Content          struct {
+		OutputFormat          json.RawMessage `json:"output_format"`
+		ExecutionExpiresAfter json.RawMessage `json:"execution_expires_after"`
+		UpstreamTaskID        json.RawMessage `json:"upstream_task_id"`
+		Seed                  json.RawMessage `json:"seed"`
+		Tools                 json.RawMessage `json:"tools"`
+		Resolution            string          `json:"resolution"`
+		Duration              int             `json:"duration"`
+		Frames                int             `json:"frames"`
+		Ratio                 string          `json:"ratio"`
+		FramesPerSecond       int             `json:"framespersecond"`
+		GenerateAudio         *bool           `json:"generate_audio"`
+		Draft                 *bool           `json:"draft"`
+		SafetyIdentifier      string          `json:"safety_identifier"`
+		Priority              *int            `json:"priority"`
+		ServiceTier           string          `json:"service_tier"`
+		Content               struct {
 			LastFrameURL string `json:"last_frame_url"`
 		} `json:"content"`
 		Usage struct {
@@ -123,7 +143,18 @@ func (t *Task) ToModelArkVideoTask() *dto.ModelArkVideoTask {
 	if len(t.Data) > 0 {
 		_ = common.Unmarshal(t.Data, &upstream)
 	}
-	result.Seed = upstream.Seed
+	result.Seed = modelArkOptional[int64](upstream.Seed)
+	if t.IsJDVideoTask() {
+		result.Tools = upstream.Tools
+		result.ExecutionExpiresAfter = modelArkOptional[int](upstream.ExecutionExpiresAfter)
+		result.OutputFormat = modelArkOptional[string](upstream.OutputFormat)
+		result.UpstreamTaskID = modelArkOptional[string](upstream.UpstreamTaskID)
+	} else {
+		if result.Seed != nil && *result.Seed == 0 {
+			result.Seed = nil
+		}
+		result.Usage.ToolUsage = &dto.ModelArkVideoToolUsage{}
+	}
 	result.Resolution = upstream.Resolution
 	result.Duration = upstream.Duration
 	result.Frames = upstream.Frames
@@ -146,7 +177,7 @@ func (t *Task) ToModelArkVideoTask() *dto.ModelArkVideoTask {
 		result.Usage.PromptTokens = *prompt
 	}
 	if search := modelarkusage.RawWebSearch(upstream.Usage.ToolUsage); search != nil {
-		result.Usage.ToolUsage.WebSearch = *search
+		result.Usage.ToolUsage = &dto.ModelArkVideoToolUsage{WebSearch: *search}
 	}
 	t.projectSeedanceAcceptedUsage(result)
 	t.projectModelArkDisplayUsage(&result.Usage)
@@ -166,6 +197,16 @@ func (t *Task) ToModelArkVideoTask() *dto.ModelArkVideoTask {
 		result.Error = &dto.ModelArkVideoTaskError{Code: "expired", Message: "Video generation expired"}
 	}
 	return result
+}
+
+// Optional response fields are published only when the observation contains
+// a value of the advertised JSON type. An explicit zero or empty string survives.
+func modelArkOptional[T int | int64 | string](raw json.RawMessage) *T {
+	var value *T
+	if len(raw) == 0 || common.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	return value
 }
 
 func (s TaskStatus) ToModelArkVideoStatus() string {

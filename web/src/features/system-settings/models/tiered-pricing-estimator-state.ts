@@ -54,6 +54,7 @@ export function createDefaultExtras(): ExtraTokenValues {
  imageCacheTokens: 0,
     imageOutputTokens: 0,
     audioInputTokens: 0,
+    audioCacheTokens: 0,
     audioOutputTokens: 0,
   }
 }

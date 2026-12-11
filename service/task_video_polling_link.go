@@ -81,6 +81,9 @@ func linkVideoContractViolationHandled(ctx context.Context, task *model.Task, er
 	if !errors.As(err, &contractViolation) {
 		return false, nil
 	}
+	if task.HasJDDeleteIntent() {
+		return true, nil
+	}
 	if markErr := markTaskReconciliationRequired(ctx, task, contractViolation.Reason); markErr != nil {
 		return true, markErr
 	}
@@ -120,4 +123,13 @@ func clearLinkVideoFailReasonOnRecovery(fromStatus model.TaskStatus, task *model
 		task.Status == model.TaskStatusSuccess {
 		task.FailReason = ""
 	}
+}
+
+// Only the protocols whose polling contract recognizes cancellation or expiry
+// can settle those observations through the shared terminal refund path.
+func refundableVideoObservation(task *model.Task) bool {
+	if task.HasMiniMaxBillingFacts() || task.IsJDVideoTask() {
+		return task.Status.ShouldRefundOnTerminal()
+	}
+	return task.Status == model.TaskStatusFailure || isViduProviderExpiry(task, task.Status)
 }

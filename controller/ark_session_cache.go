@@ -206,7 +206,8 @@ func handleArkSessionWrite(c *gin.Context, pilot *service.ArkPrefixCachePilot, r
 			usage := arkSessionInferenceUsage(reply.Usage, int(*request.MaxOutput))
 			if usage != nil {
 				row.InputTokens, row.OutputTokens, row.ReadTokens = usage.PromptTokens, usage.CompletionTokens, usage.PromptTokensDetails.CachedTokens
-				row.InferenceQuota, row.InferenceLog, err = service.ArkSessionInferenceFacts(c, billing, usage)
+				billing.FinalPreConsumedQuota = row.InferenceHeldQuota
+				row.InferenceQuota, row.InferenceLog, err = service.ArkSessionInferenceFacts(c, billing, usage, reply.ServiceTier)
 				if err == nil && row.InferenceQuota >= 0 && row.InferenceQuota <= row.InferenceHeldQuota {
 					row.State = model.ArkCacheInferencePending
 				}

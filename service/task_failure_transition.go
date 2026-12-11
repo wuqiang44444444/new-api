@@ -21,7 +21,7 @@ func failTaskWithBilling(ctx context.Context, task *model.Task, reason string) (
 		task.PrivateData.AsyncBilling.Operation = "refund"
 		task.PrivateData.AsyncBilling.Reason = reason
 	}
-	won, err := task.UpdateWithStatus(fromStatus)
+	won, err := task.UpdateAfterUnconfirmedObservation(fromStatus)
 	if err != nil || !won {
 		return won, err
 	}

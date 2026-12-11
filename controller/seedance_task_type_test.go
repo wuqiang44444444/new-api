@@ -2,10 +2,14 @@ package controller
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -185,5 +189,53 @@ func TestFeicaiUnsupportedOperationBeforePricingAndHold(t *testing.T) {
 			assert.Contains(t, response, `"code":"invalid_video_parameter"`)
 			assertNoAdditionalDraftAttempt(t, fx, 0, seedanceFundsInitialQuota)
 		})
+	}
+}
+
+func TestJDCloudRYCustomerAliasReturnsArkTaskID(t *testing.T) {
+	const base = "/api/v3/contents/generations/tasks"
+	const upstreamID = "cgt-ry-alias"
+	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+	fx.engine.GET(base+"/:task_id", middleware.TaskClientProtocol(model.TaskClientProtocolModelArkV3), middleware.VideoTaskReadTokenAuth(), ModelArkVideoGet)
+	fx.engine.GET(base, middleware.TaskClientProtocol(model.TaskClientProtocolModelArkV3), middleware.VideoTaskReadTokenAuth(), ModelArkVideoList)
+	fx.createBodyRes.Store(`{"id":"cgt-ry-alias"}`)
+	var created dto.ModelArkVideoCreated
+	require.NoError(t, common.UnmarshalJsonStr(fx.submitCreateBody(`{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"duration":4}`), &created))
+	require.NotEmpty(t, created.ID)
+	require.NotEqual(t, upstreamID, created.ID)
+	require.Equal(t, upstreamID, created.ArkTaskID)
+	var sent struct{ Model string }
+	require.NoError(t, common.Unmarshal(fx.createRequestBody(), &sent))
+	require.Equal(t, "sdan-2.5-ry", sent.Model)
+
+	read := func(path string, target any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer sk-"+strings.Repeat("f", 32))
+		w := httptest.NewRecorder()
+		fx.engine.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), target))
+	}
+	var single dto.ModelArkVideoTask
+	var list dto.ModelArkVideoTaskList
+	read(base+"/"+created.ID, &single)
+	assert.Nil(t, single.UpstreamTaskID)
+	assert.Nil(t, single.ExecutionExpiresAfter)
+	assert.Nil(t, single.OutputFormat)
+	assert.Nil(t, single.Usage.ToolUsage)
+	fx.queryBodyRes.Store(`{"id":"cgt-ry-alias","status":"succeeded","upstream_task_id":"observation-id","execution_expires_after":0,"output_format":"mov","content":{"video_url":"https://fixture.example/video.mp4"},"usage":{"completion_tokens":20,"tool_usage":{"web_search":0}}}`)
+	fx.pollOnce(created.ID)
+	read(base+"/"+created.ID, &single)
+	read(base, &list)
+	require.Len(t, list.Items, 1)
+	for _, task := range []*dto.ModelArkVideoTask{&single, list.Items[0]} {
+		assert.Equal(t, created.ID, task.ID)
+		assert.Equal(t, "customer-video", task.Model)
+		assert.Equal(t, upstreamID, task.ArkTaskID)
+		assert.Equal(t, common.GetPointer("observation-id"), task.UpstreamTaskID)
+		assert.Equal(t, common.GetPointer(0), task.ExecutionExpiresAfter)
+		assert.Equal(t, common.GetPointer("mov"), task.OutputFormat)
+		assert.Equal(t, &dto.ModelArkVideoToolUsage{WebSearch: 0}, task.Usage.ToolUsage)
 	}
 }

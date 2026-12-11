@@ -112,6 +112,10 @@ type CustomerExportRow struct {
 	OriginalExact            bool                        `json:"original_exact"`
 	HasAuxiliaryCharge       bool                        `json:"has_auxiliary_charge"`
 	BillingLineItems         string                      `json:"billing_line_items"` // Safe JSON: quantity, unit, USD price basis and component subtotal
+	BillingUsageStatus       string                      `json:"billing_usage_status,omitempty"`
+	ServiceTier              string                      `json:"service_tier,omitempty"`
+	ModelPrechargedQuota     *int64                      `json:"model_precharged_quota,omitempty"`
+	SettlementDeltaQuota     *int64                      `json:"settlement_delta_quota,omitempty"`
 	MatchedTier              string                      `json:"matched_tier"`
 	ExplanationStatus        string                      `json:"explanation_status"`     // available / unavailable / not_applicable
 	PriceConversionBasis     string                      `json:"price_conversion_basis"` // frozen_quota_conversion / recorded_usd_price
@@ -301,6 +305,17 @@ func buildCustomerExportRow(scanned customerExportScanRow, fact billingReconcili
 		CacheWriteTokens:       parsed.cacheWrite.total,
 		Quota:                  int64(scanned.Quota),
 		HasAuxiliaryCharge:     parsed.hasAuxiliaryCharge,
+	}
+	status := billingBreakdownString(facts.other["billing_usage_status"])
+	if status == "confirmed" || status == "unverified" {
+		row.BillingUsageStatus = status
+		if status == "confirmed" {
+			row.ServiceTier = billingBreakdownString(facts.other["service_tier"])
+		}
+		if precharged, ok := billingBreakdownNonNegativeInt(facts.other["model_precharged_quota"]); ok {
+			before, delta := int64(precharged), row.Quota-int64(precharged)
+			row.ModelPrechargedQuota, row.SettlementDeltaQuota = &before, &delta
+		}
 	}
 	if seconds == nil {
 		row.BillableDurations = exportBillingDurations(fact, parsed, facts)

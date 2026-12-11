@@ -194,7 +194,7 @@ export type BillingDisplayRule = {
   fallback?: number
   op?: 'and' | 'or' | 'not' | ''
   children?: BillingDisplayRule[]
-  source?: 'time' | 'param' | 'header' | 'text' | 'token' | 'usage'
+  source?: 'time' | 'param' | 'header' | 'text' | 'token' | 'usage' | 'service_tier'
   time_func?: string
   timezone?: string
   compare_op?: string

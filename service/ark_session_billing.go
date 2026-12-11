@@ -30,7 +30,7 @@ func ArkSessionInferenceHold(info *relaycommon.RelayInfo, inputLimit, outputLimi
 				}
 				switch quantity {
 				case "p", "cr", "len", "c":
-				case "cc", "cc1h", "cc12h", "img", "img_cr", "img_o", "ai", "ao":
+				case "cc", "cc1h", "cc12h", "img", "img_cr", "img_o", "ai", "ai_cr", "ao":
 					// Ark Session's text receipt does not report these dimensions.
 				default:
 					if rate != 0 {
@@ -80,11 +80,19 @@ func ArkSessionInferenceHold(info *relaycommon.RelayInfo, inputLimit, outputLimi
 	return common.QuotaFromDecimalStrict(quota.Ceil())
 }
 
-func ArkSessionInferenceFacts(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) (int, string, error) {
+func ArkSessionInferenceFacts(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, providerTier ...string) (int, string, error) {
 	summary := calculateTextQuotaSummary(c, info, usage)
 	var tieredResult *billingexpr.TieredResult
 	if snap := info.TieredBillingSnapshot; snap != nil {
 		params := BuildTieredTokenParams(usage, false, billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash))
+		if info.UsesArkAudioBilling() {
+			if len(providerTier) == 0 || !billingexpr.ValidServiceTier(providerTier[0]) {
+				return 0, "", model.ErrArkCacheFunds
+			}
+			info.ArkAudioBilling = &relaycommon.ArkAudioBillingEvidence{
+				Receipt: &relaycommon.ArkAudioBillingReceipt{Tokens: params, ServiceTier: providerTier[0]},
+			}
+		}
 		ok, quota, result := TryTieredSettle(info, params)
 		if !ok || result == nil {
 			return 0, "", model.ErrArkCacheFunds

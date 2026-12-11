@@ -65,7 +65,7 @@ Content-Type: application/json
 
 - `api.video.creation` 给出创建方法、路径、内容类型、必填字段和应填写的客户模型名；
 - `api.video.operations` 给出全部统一视频入口；
-- `api.assets` 给出默认素材合同。配置了上游代理时，通过 `api.hosted_assets` 读取账号级托管合同。
+- `api.assets` 给出管理员选定的素材合同。
 
 客户模型名由部署方定义，目录不会返回上游原始模型名或 Provider。分辨率、时长、媒体数量和扩展字段
 以公开参数、媒体合同及已验证场景限制为准。合同外字段在发送上游前返回 400。

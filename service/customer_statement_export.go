@@ -89,6 +89,9 @@ func customerStatementDetailRecord(language string, row model.CustomerExportRow,
 	if row.InputTokensUnavailable {
 		values["input_tokens"] = ""
 	}
+	if row.BillingUsageStatus == "unverified" {
+		values["output_tokens"] = ""
+	}
 	values["is_stream"] = csvStream(language, row.IsStream)
 	values["contract_id"] = csvIdentity(row.ContractID)
 	values["contract_version"] = csvIdentity(row.ContractVersion)
@@ -119,6 +122,18 @@ func customerStatementDetailRecord(language string, row model.CustomerExportRow,
 	reasons := customerExportEstimateReasons(language, row.EstimateReasons)
 	durations := csvDurationNote(language, row.BillableDurations)
 	var refundNote string
+	if row.BillingUsageStatus == "unverified" {
+		refundNote = csvText(language, "Model usage unverified", "模型用量未确认")
+	}
+	if row.ServiceTier != "" {
+		refundNote = csvNotes(refundNote, csvText(language, "Service tier ", "服务档位 ")+row.ServiceTier)
+	}
+	if row.ModelPrechargedQuota != nil && row.SettlementDeltaQuota != nil {
+		amount := exportCurrencyAmount(strconv.FormatInt(*row.ModelPrechargedQuota, 10), scope)
+		delta := exportCurrencyAmount(strconv.FormatInt(*row.SettlementDeltaQuota, 10), scope)
+		refundNote = csvNotes(refundNote, csvText(language, "Precharged amount ", "预扣金额 ")+amount,
+			csvText(language, "Settlement adjustment ", "结算差额 ")+delta)
+	}
 	if row.ImageTaskFullyRefunded {
 		refundNote = customerStatementExportValue(language, "event_type", "task_refunded_hold")
 		if precharge := row.ImagePrecharge; precharge != nil {

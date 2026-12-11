@@ -180,6 +180,11 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, _ *r
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+a.apiKey)
+	if a.protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && c != nil {
+		if trace := c.GetHeader("Trace-Id"); trace != "" {
+			req.Header.Set("Trace-Id", trace)
+		}
+	}
 	return a.applyCMCCRequestHeaders(c, req)
 }
 

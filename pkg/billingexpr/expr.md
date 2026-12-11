@@ -38,6 +38,8 @@ Powered by [expr-lang/expr](https://github.com/expr-lang/expr). Expressions are 
 | `cc12h` | 缓存创建 token 数 — 12小时 TTL（OpenAI 专用） |
 | `img` | 图片输入 token 数 |
 | `img_cr` | 图片缓存读取 token 数；只有表达式显式引用且上游提供有效缓存模态明细时才单独拆分 |
+| `ai_cr` | 方舟 Seed 2.1 Lite 隐式音频缓存命中的输入 token 数；引用后启用直连方舟音频计量 |
+| `service_tier` | 方舟终态回执确认的服务档位，取 `default`、`fast` 或 `flex`；与 `ai_cr` 一起使用 |
 | `ai` | 音频输入 token 数 |
 
 **输出侧变量：**
@@ -89,6 +91,12 @@ OpenAI 兼容图片接口可报告
 
 缺少图片缓存明细时，`img_cr=0`，缓存总量继续进入 `cr`，沿用原有通用缓存计费，
 不推测图片缓存比例。不引用 `img_cr` 的既有表达式保持原有归一化行为。
+
+方舟直连 Chat 和 Responses 的计费表达式引用 `ai_cr` 时，从缓存总量和音频总量中同时
+移除音频缓存交集，分别得到 `cr` 与 `ai`，再按表达式引用的分项从 `p` 扣除对应 token。
+纯文本托管 Session 的 `ai` 与 `ai_cr` 为零。实际档位来自可信终态回执，即使请求指定
+其他档位也按当前请求的冻结价格结算。终态缺失、分项矛盾或求值失败时，模型目标
+扣款为零，退款经同步资金结算完成，账单标注用量未确认。
 负数、超过总量或无法形成有效输入集合的明细会记录诊断并回退原有逻辑。
 Anthropic 的独立缓存计数语义不采用这一 OpenAI 图片拆分。
 

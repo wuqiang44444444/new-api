@@ -13,8 +13,8 @@ import (
 )
 
 func TestAssetResponseReturnsOpaqueProviderIDAndReference(t *testing.T) {
-	response := assetResponse("customer-model", "provider-resource-id", assetadapter.AssetResult{
-		ResourceID: "provider-resource-id", ReferenceValue: "provider-reference-id", Status: "active",
+	response := assetResponse(dto.AssetUpstreamProtocolVolcengineAction, "customer-model", "provider-resource-id", assetadapter.AssetResult{
+		ResourceID: " provider-resource-id ", ReferenceValue: " asset://provider-reference-id ", Status: "active",
 	})
 
 	assert.Equal(t, "asset", response.Object)

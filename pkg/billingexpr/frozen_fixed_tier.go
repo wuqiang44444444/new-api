@@ -221,7 +221,7 @@ func usesFrozenPricingInput(node ast.Node) bool {
 			return false
 		}
 		switch id.Value {
-		case "p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ao", "image_count",
+		case "p", "c", "len", "cr", "cc", "cc1h", "img", "img_cr", "img_o", "ai", "ai_cr", "ao", "service_tier", "image_count",
 			UsdExchangeRateFunc, requestRuleTraceFunction, requestRuleTraceIntFunction, "$env", "u":
 			return true
 		}

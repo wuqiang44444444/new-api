@@ -18,7 +18,11 @@ func appendBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, other *mod
 	if relayInfo == nil {
 		return
 	}
-	appendBillingStatementIdentitySnapshot(other, relayInfo.OriginModelName, relayInfo.GetUpstreamModelName())
+	denomination := 0.0
+	if relayInfo.UsesArkAudioBilling() {
+		denomination = relayInfo.TieredBillingSnapshot.QuotaPerUnit
+	}
+	appendBillingStatementIdentitySnapshotWithMode(other, relayInfo.OriginModelName, relayInfo.GetUpstreamModelName(), "", denomination)
 }
 
 func appendPerCallBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
@@ -32,7 +36,7 @@ func appendBillingStatementIdentitySnapshot(other *model.LogOther, originModel s
 	appendBillingStatementIdentitySnapshotWithMode(other, originModel, upstreamModel, "")
 }
 
-func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, originModel string, upstreamModel string, explicitMode string) {
+func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, originModel string, upstreamModel string, explicitMode string, frozenDenomination ...float64) {
 	if other == nil {
 		return
 	}
@@ -63,10 +67,15 @@ func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, origi
 		"provider_model":   providerModel,
 		"customer_model":   originModel,
 	}
+	denomination := 0.0
+	if len(frozenDenomination) != 0 {
+		denomination = frozenDenomination[0]
+	}
 	if expression, _ := values["expr_b64"].(string); expression == "" && values["task_billing_event"] == nil {
-		if denomination := common.QuotaPerUnit; denomination > 0 && !math.IsInf(denomination, 0) {
-			snapshot["quota_per_unit"] = denomination
-		}
+		denomination = common.QuotaPerUnit
+	}
+	if denomination > 0 && !math.IsInf(denomination, 0) {
+		snapshot["quota_per_unit"] = denomination
 	}
 	for _, key := range []string{
 		"model_price", "model_ratio", "completion_ratio", "cache_ratio",

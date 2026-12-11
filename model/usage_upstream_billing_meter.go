@@ -48,13 +48,13 @@ func setUpstreamExpressionTokenMeter(metrics *UsageAnalyticsMetrics, replay *Fro
 		}
 		count := int64(value)
 		switch key {
-		case "p", "ai", "img", "cr", "img_cr", "cc", "cc1h", "cc12h":
+		case "p", "ai", "ai_cr", "img", "cr", "img_cr", "cc", "cc1h", "cc12h":
 			addBillingStatementValue(&metrics.InputTokens, count)
 		case "c", "ao", "img_o":
 			addBillingStatementValue(&metrics.OutputTokens, count)
 		}
 		switch key {
-		case "cr", "img_cr":
+		case "cr", "img_cr", "ai_cr":
 			addBillingStatementValue(&metrics.CacheReadTokens, count)
 		case "cc", "cc1h", "cc12h":
 			addBillingStatementValue(&metrics.CacheWriteTokens, count)

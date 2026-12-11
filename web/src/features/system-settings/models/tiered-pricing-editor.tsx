@@ -301,7 +301,7 @@ function RawExprEditor({ exprString, onChange }: RawExprEditorProps) {
             {t('Variables')}: <code>len</code>, <code>p</code>, <code>c</code>,{' '}
             <code>cr</code>, <code>cc</code>, <code>cc1h</code>,{' '}
             <code>cc12h</code>, <code>img</code>, <code>img_cr</code>,{' '}
-            <code>img_o</code>, <code>ai</code>, <code>ao</code>
+            <code>img_o</code>, <code>ai</code>, <code>ai_cr</code>, <code>ao</code>
           </div>
           <div>
             {t('Functions')}: <code>tier(name, value)</code>,{' '}
@@ -715,12 +715,16 @@ Input side:
 - cc12h — cache-create token count (12-hour TTL, OpenAI-specific)
 - img — image input token count
 - ai — audio input token count
+- ai_cr — audio cache input tokens; enables separate Ark implicit audio cache billing
+- img_cr — image cache input tokens; deducted from img and cr only when the upstream reports a valid image cache breakdown
 
 Output side:
 - c — output token count. Also auto-excludes sub-categories priced separately
 - img_o — image output token count
-- img_cr — image cache input tokens; deducted from img and cr only when the upstream reports a valid image cache breakdown
 - ao — audio output token count
+
+Pricing condition:
+- service_tier — verified Ark service tier (default, fast or flex)
 
 ### p/c Auto-exclusion
 

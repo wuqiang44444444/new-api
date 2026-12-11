@@ -282,6 +282,7 @@ type InputTokenDetails struct {
 	CacheWriteTokensDetails *CacheWriteTokenDetails `json:"cache_write_tokens_details,omitempty"`
 	TextTokens              int                     `json:"text_tokens"`
 	AudioTokens             int                     `json:"audio_tokens"`
+	AudioCachedTokens       *int                    `json:"audio_cached_tokens,omitempty"`
 	ImageTokens             int                     `json:"image_tokens"`
 	// CacheCreationInputTokens is already included in prompt_tokens. Billing
 	// takes the larger of this value, CacheWriteTokens, and CachedCreationTokens,
@@ -315,6 +316,10 @@ func (d *CachedTokenDetails) HasTokens() bool {
 
 // Clone preserves presence information without sharing mutable usage fields.
 func (d InputTokenDetails) Clone() InputTokenDetails {
+	if d.AudioCachedTokens != nil {
+		value := *d.AudioCachedTokens
+		d.AudioCachedTokens = &value
+	}
 	if d.CachedTokensDetails != nil {
 		cached := *d.CachedTokensDetails
 		if cached.TextTokens != nil {

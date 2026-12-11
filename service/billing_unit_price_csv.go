@@ -50,7 +50,7 @@ var billingUnitPriceChineseLabels = map[string]string{
 	"Cache Write (5m)": "5 分钟缓存写入", "Cache Write (1h)": "1 小时缓存写入", "Cache Write (12h)": "12 小时缓存写入",
 	"Cache storage fee": "缓存存储费", "Image In": "图片输入", "Image Out": "图片输出", "Image Cache": "图片缓存读取",
 	"Image Generation": "图片生成",
-	"Audio In":         "音频输入", "Audio Out": "音频输出", "Additional charge": "附加费用",
+	"Audio In":         "音频输入", "Audio Cache": "音频缓存", "Audio Out": "音频输出", "Additional charge": "附加费用",
 	"Precharge price per image": "预扣单张价格", "Precharge price per request": "预扣单次价格",
 	"seconds": "时长", "duration": "时长", "duration_seconds": "时长",
 }

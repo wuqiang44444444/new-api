@@ -233,8 +233,6 @@ func TestConfiguredSeedancePublicModelsIncludeDisabledAPIContracts(t *testing.T)
 	assert.Equal(t, "platform_hosted", feicai.API.Assets.ManagementMode)
 	assert.True(t, publicOperationSupported(feicai.API.Assets.Operations, "create_asset"))
 	require.NotNil(t, feicai.API.Assets.Creation)
-	require.NotNil(t, official.API.HostedAssets)
-	assert.Equal(t, feicai.API.Assets.ReuseScope, official.API.HostedAssets.ReuseScope)
 
 	tokenSave := byModel["seedance-tokensave-disabled"]
 	assert.True(t, tokenSave.API.Assets.Supported)

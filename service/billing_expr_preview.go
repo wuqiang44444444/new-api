@@ -36,6 +36,8 @@ type BillingExprPreviewSample struct {
 	ImageTokens           int64  `json:"image_tokens,omitempty"`
 	ImageOutputTokens     int64  `json:"image_output_tokens,omitempty"`
 	AudioInputTokens      int64  `json:"audio_input_tokens,omitempty"`
+	AudioCachedTokens     *int   `json:"audio_cached_tokens,omitempty"`
+	ServiceTier           string `json:"service_tier,omitempty"`
 	AudioOutputTokens     int64  `json:"audio_output_tokens,omitempty"`
 	// PricingTime 是可选模拟时刻（RFC3339，可含时区偏移）。缺省为服务器
 	// 收到试算请求的时刻；时区换算仍由表达式参数决定。
@@ -178,6 +180,13 @@ func evaluateBillingExpressionPreview(expression string, sample *BillingExprPrev
 	usage.PromptTokensDetails.CachedTokens = int(sample.CacheReadTokens)
 	usage.PromptTokensDetails.ImageTokens = int(sample.ImageTokens)
 	usage.PromptTokensDetails.AudioTokens = int(sample.AudioInputTokens)
+	if sample.AudioCachedTokens != nil {
+		input, read, audio, hit := sample.PromptTokens, sample.CacheReadTokens, sample.AudioInputTokens, int64(*sample.AudioCachedTokens)
+		if usageSemantic != "openai" || hit < 0 || hit > min(read, audio) || read > input || audio-hit > input-read {
+			return nil, fmt.Errorf("audio_cached_tokens conflicts with the input token breakdown")
+		}
+		usage.PromptTokensDetails.AudioCachedTokens = sample.AudioCachedTokens
+	}
 	usage.CompletionTokenDetails.ImageTokens = int(sample.ImageOutputTokens)
 	usage.CompletionTokenDetails.AudioTokens = int(sample.AudioOutputTokens)
 	if usageSemantic == "anthropic" {
@@ -215,12 +224,19 @@ func evaluateBillingExpressionPreview(expression string, sample *BillingExprPrev
 		ExprVersion:     billingexpr.ExprVersion(expression),
 		UsdExchangeRate: rate,
 	}
+	serviceTier := sample.ServiceTier
+	if serviceTier == "" {
+		serviceTier = "default"
+	} else if !billingexpr.ValidServiceTier(serviceTier) {
+		return nil, fmt.Errorf("invalid trial service tier")
+	}
 	outcome, err := billingexpr.ComputeTieredQuotaWithRequest(snapshot, params, billingexpr.RequestInput{
 		PricingTime:  &pricingTime,
 		Body:         body,
 		Headers:      sample.Headers,
 		ExchangeRate: rate,
 		ImageCount:   sample.ImageCount,
+		ServiceTier:  serviceTier,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("expression evaluation failed: %v", err)

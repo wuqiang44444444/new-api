@@ -23,6 +23,7 @@ import (
 type PluginAssetAdapter struct {
 	connection      *OfficialActionAdapter
 	cmcc            *CMCCAICCV2Adapter
+	project         string
 	bearer          client
 	plugin          *jsplugin.LoadedPlugin
 	protocol        string
@@ -47,8 +48,8 @@ func NewPluginAssetAdapter(plugin *jsplugin.LoadedPlugin, declaration *jsplugin.
 			return nil, err
 		}
 		return &PluginAssetAdapter{cmcc: connection, plugin: plugin, protocol: string(protocol), declaration: *declaration}, nil
-	case dto.AssetUpstreamProtocolNexhinaArkV1, dto.AssetUpstreamProtocolArkAssetsV1, dto.AssetUpstreamProtocolTokenSaveAssetsV1, dto.AssetUpstreamProtocolMoxingVolcAssetsV1, dto.AssetUpstreamProtocolFunCloudMaterial:
-		return &PluginAssetAdapter{plugin: plugin, protocol: string(protocol), declaration: *declaration, bearer: newClient(baseURL, credential, httpClient)}, nil
+	case dto.AssetUpstreamProtocolJDCloudRY, dto.AssetUpstreamProtocolNexhinaArkV1, dto.AssetUpstreamProtocolArkAssetsV1, dto.AssetUpstreamProtocolTokenSaveAssetsV1, dto.AssetUpstreamProtocolMoxingVolcAssetsV1, dto.AssetUpstreamProtocolFunCloudMaterial:
+		return &PluginAssetAdapter{plugin: plugin, protocol: string(protocol), declaration: *declaration, project: strings.TrimSpace(project), bearer: newClient(baseURL, credential, httpClient)}, nil
 	default:
 		return nil, ErrAssetOperationUnsupported
 	}
@@ -206,6 +207,8 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 	args := map[string]any{"operation": operation, "request": requestInput}
 	if a.connection != nil {
 		args["project"] = a.connection.providerProject
+	} else if a.protocol == string(dto.AssetUpstreamProtocolJDCloudRY) {
+		args["project"] = a.project
 	}
 	output, err := a.plugin.Engine.CallPathWithAdmissionTimeout(ctx, 2*time.Second, "seedanceAssets", []string{a.protocol, "buildRequest"}, args)
 	if err != nil {

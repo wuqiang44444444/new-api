@@ -88,7 +88,7 @@ func (row CustomerExportRow) frozenImagePricingTokens() CustomerInputTokenBreakd
 				return CustomerInputTokenBreakdown{}
 			}
 			imageCacheRecorded = true
-		case "Cache Read", "Cache Write", "Cache Write (1h)", "Audio In":
+		case "Cache Read", "Cache Write", "Cache Write (1h)", "Audio In", "Audio Cache":
 			if *line.Quantity != 0 {
 				return CustomerInputTokenBreakdown{}
 			}
@@ -143,6 +143,11 @@ func (row *CustomerExportRow) FreezeStatementInputTokens(other map[string]any, r
 func (row CustomerExportRow) imageBillingMeterProvesText(priced CustomerInputTokenBreakdown, other, meter map[string]any) bool {
 	for _, key := range []string{"ai", "cr", "img_cr", "cc", "cc1h"} {
 		if count := customerStatementDirectInputCount(meter[key]); count == nil || *count != 0 {
+			return false
+		}
+	}
+	if cachedAudio, exists := meter["ai_cr"]; exists {
+		if count := customerStatementDirectInputCount(cachedAudio); count == nil || *count != 0 {
 			return false
 		}
 	}

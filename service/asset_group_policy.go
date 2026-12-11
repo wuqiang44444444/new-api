@@ -39,7 +39,7 @@ func resolveAssetGroupID(channel *model.Channel, assetKind, providedGroupID stri
 		if record == nil || strings.TrimSpace(record.ProviderGroupID) == "" {
 			return "", ErrDefaultAssetGroupNotConfigured
 		}
-		return strings.TrimSpace(record.ProviderGroupID), nil
+		return assetProtocolID(channel.GetOtherSettings().AssetUpstreamProtocol, record.ProviderGroupID), nil
 	default:
 		return "", ErrAssetUpstreamUnavailable
 	}

@@ -201,6 +201,7 @@ type RelayInfo struct {
 	// and again before settlement. Non-nil only when billing mode is "tiered_expr".
 	TieredBillingSnapshot *billingexpr.BillingSnapshot
 	BillingRequestInput   *billingexpr.RequestInput
+	ArkAudioBilling       *ArkAudioBillingEvidence
 	BillingImageCount     *int
 	CompletedImageCount   int64
 	ReportedImageCount    *int64

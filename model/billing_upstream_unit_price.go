@@ -102,7 +102,7 @@ func frozenUpstreamExpressionUnitPrices(facts customerExportFacts) []BillingUnit
 	if tier == nil {
 		return nil
 	}
-	labels := map[string]string{"p": "Input", "c": "Output", "cr": "Cache Read", "cc": "Cache Write", "cc1h": "Cache Write (1h)", "cc12h": "Cache Write (12h)", "img": "Image In", "img_cr": "Image Cache", "img_o": "Image Out", "ai": "Audio In", "ao": "Audio Out"}
+	labels := map[string]string{"p": "Input", "c": "Output", "cr": "Cache Read", "cc": "Cache Write", "cc1h": "Cache Write (1h)", "cc12h": "Cache Write (12h)", "img": "Image In", "img_cr": "Image Cache", "img_o": "Image Out", "ai": "Audio In", "ai_cr": "Audio Cache", "ao": "Audio Out"}
 	var prices []BillingUnitPrice
 	for _, key := range slices.Sorted(maps.Keys(tier.UnitPrices)) {
 		unit, label := "token", labels[key]

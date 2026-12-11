@@ -46,6 +46,7 @@ type AssetRequest struct {
 }
 
 type AssetResult struct {
+	GroupID        string
 	ResourceID     string
 	BusinessID     string
 	ReferenceType  string

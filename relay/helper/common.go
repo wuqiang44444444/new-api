@@ -221,7 +221,7 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 		common.SysError(common.LogText("error marshalling stream response: %s", err.Error()))
 	} else {
 		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-		c.Render(-1, common.CustomEvent{Data: "data: " + string(common.FilterResponseUsage(c, jsonData, claudeEventUsagePath(resp.Type)))})
+		c.Render(-1, common.CustomEvent{Data: "data: " + common.ProjectClientEventModel(c, common.FilterSSEUsage(c, string(jsonData), claudeEventUsagePath(resp.Type)), "message.model", "model")})
 	}
 	_ = FlushWriter(c)
 	return nil
@@ -233,7 +233,7 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
 	}
 
 	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	data = common.FilterSSEUsage(c, data, claudeEventUsagePath(resp.Type))
+	data = common.ProjectClientEventModel(c, common.FilterSSEUsage(c, data, claudeEventUsagePath(resp.Type)), "message.model", "model")
 	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
 	_ = FlushWriter(c)
 }
@@ -247,7 +247,7 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 	if err := event.Render(c.Writer); err != nil {
 		return err
 	}
-	event.Data = "data: " + common.FilterSSEUsage(c, data, "response.usage", "usage")
+	event.Data = "data: " + common.ProjectClientEventModel(c, common.FilterSSEUsage(c, data, "response.usage", "usage"), "response.model", "model")
 	if err := event.Render(c.Writer); err != nil {
 		return err
 	}

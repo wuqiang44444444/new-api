@@ -69,10 +69,22 @@ func normalizeJDCloudObservation(body []byte, task *model.Task) ([]byte, error) 
 	delete(observation, "safety_identifier")
 	delete(observation, "task_id")
 	delete(observation, "upstream_id")
-	delete(observation, "upstream_task_id")
-	normalized, err := common.Marshal(observation)
-	if err != nil {
-		return nil, err
+	if raw := observation["upstream_task_id"]; common.GetJsonType(raw) != "string" {
+		delete(observation, "upstream_task_id")
 	}
-	return validatePluginProviderObservation(normalized, dto.VideoUpstreamProtocolJDCloudModelArkV3, task.Properties.OriginModelName, task.Properties.UpstreamModelName)
+	// Keep pass-through values as raw JSON. Only error and content need
+	// inspection by the shared sanitizer.
+	result := make(map[string]any, len(observation))
+	for key, raw := range observation {
+		if key == "error" || key == "content" {
+			var value any
+			if err := common.Unmarshal(raw, &value); err != nil {
+				return nil, err
+			}
+			result[key] = value
+		} else {
+			result[key] = raw
+		}
+	}
+	return sanitizePluginObservationFields(result, dto.VideoUpstreamProtocolJDCloudModelArkV3, task.Properties.OriginModelName, task.Properties.UpstreamModelName)
 }

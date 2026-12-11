@@ -126,12 +126,23 @@ func ListTaskUsageRecovery(reviewOnly bool, offset, limit int) ([]TaskUsageRecov
 	if reviewOnly {
 		q = q.Where("usage_review_at > ?", 0)
 	}
+	// Project overdue active DELETEs from durable task facts. This lets the
+	// existing review list survive a restart without scheduling another DELETE.
+	q = q.Or("cancellation_state IN ? AND cancellation_requested_at > 0 AND cancellation_requested_at <= ? AND status NOT IN ? AND COALESCE(video_refund_state, '') = ''",
+		jdDeleteStates, GetDBTimestamp()-TaskUsageCheckWindowSeconds, TerminalTaskStatuses())
 	var tasks []Task
 	if err := q.Order("id").Offset(offset).Limit(limit).Find(&tasks).Error; err != nil {
 		return nil, err
 	}
 	out := make([]TaskUsageRecoveryItem, 0, len(tasks))
 	for _, t := range tasks {
+		if t.HasJDDeleteIntent() && t.Status.IsActive() {
+			out = append(out, TaskUsageRecoveryItem{
+				TaskID: t.TaskID, UserID: t.UserId, AppID: t.AppID, Model: t.Properties.OriginModelName, HeldQuota: t.Quota,
+				StartedAt: t.CancellationRequestedAt, ReviewAt: t.CancellationRequestedAt + TaskUsageCheckWindowSeconds, LastError: "jd_task_outcome_unconfirmed",
+			})
+			continue
+		}
 		if !t.usesVideoUsageRecovery() {
 			continue
 		}

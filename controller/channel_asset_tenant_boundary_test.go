@@ -188,6 +188,13 @@ func TestConfirmedAssetTenantCredentialRotationIsAuditedWithoutSecrets(t *testin
 }
 
 func TestConfirmedAssetTenantReplacementKeepsChannelAndModelsAndRotatesScope(t *testing.T) {
+	for _, protocol := range []dto.AssetUpstreamProtocol{dto.AssetUpstreamProtocolVolcengineAction, dto.AssetUpstreamProtocolJDCloudRY} {
+		t.Run(string(protocol), func(t *testing.T) { testConfirmedAssetProjectReplacement(t, protocol) })
+	}
+}
+
+func testConfirmedAssetProjectReplacement(t *testing.T, protocol dto.AssetUpstreamProtocol) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db := setupAssetTenantControllerTestDB(t)
 	pluginVersion := seedPublishedSeedanceControllerArtifact(t)
@@ -207,19 +214,29 @@ func TestConfirmedAssetTenantReplacementKeepsChannelAndModelsAndRotatesScope(t *
 		BaseURL:      common.GetPointer("https://ark.cn-beijing.volces.com"),
 		ModelMapping: common.GetPointer(`{"customer-seedance":"doubao-seedance-2-0-fast-260128"}`),
 	}
-	channel.SetOtherSettings(dto.ChannelOtherSettings{
+	settings := dto.ChannelOtherSettings{
 		VideoUpstreamProtocol: dto.VideoUpstreamProtocolModelArkV3Volcengine,
-		AssetUpstreamProtocol: dto.AssetUpstreamProtocolVolcengineAction,
+		AssetUpstreamProtocol: protocol,
 		AssetMinURLTTLSeconds: 3600,
 		AssetProviderProject:  "default",
 		AssetRegion:           model.VolcengineAssetActionRegion,
-	})
+	}
+	credential := &dto.ChannelAssetCredentialInput{AccessKeyID: "asset-access", SecretAccessKey: "asset-secret"}
+	if protocol == dto.AssetUpstreamProtocolJDCloudRY {
+		channel.BaseURL = common.GetPointer("https://provider.example")
+		channel.ModelMapping = common.GetPointer(`{"customer-seedance":"sdan-2.5-ry"}`)
+		settings.VideoUpstreamProtocol = dto.VideoUpstreamProtocolJDCloudModelArkV3
+		settings.AssetProviderProject = ""
+		settings.AssetRegion = ""
+		credential = nil
+	}
+	channel.SetOtherSettings(settings)
 	require.NoError(t, channel.ValidateSettings())
-	require.NoError(t, model.InsertChannelWithAssetCredentialActor(
-		channel,
-		&dto.ChannelAssetCredentialInput{AccessKeyID: "asset-access", SecretAccessKey: "asset-secret"},
-		rootUserID,
-	))
+	if credential == nil {
+		require.NoError(t, channel.InsertWithActor(rootUserID))
+	} else {
+		require.NoError(t, model.InsertChannelWithAssetCredentialActor(channel, credential, rootUserID))
+	}
 	originalScope, err := model.ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
 
@@ -259,7 +276,7 @@ func TestConfirmedAssetTenantReplacementKeepsChannelAndModelsAndRotatesScope(t *
 
 	storedBefore, err := model.GetChannelById(channel.Id, true)
 	require.NoError(t, err)
-	assert.Equal(t, "default", storedBefore.GetOtherSettings().AssetProviderProject)
+	assert.Equal(t, settings.AssetProviderProject, storedBefore.GetOtherSettings().AssetProviderProject)
 	scopeBefore, err := model.ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
 	assert.Equal(t, originalScope, scopeBefore)

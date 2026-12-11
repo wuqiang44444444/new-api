@@ -124,7 +124,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/models" \
 | `api.video.creation.parameters`    | 顶层字段的类型、必填性、固定值、默认值、枚举、推荐值和上下限 |
 | `api.video.creation.content_types` | `content` 允许的媒体类型、角色、子字段和数量边界             |
 | `api.video.operations`             | 创建、列表、查询、删除与内容下载的路径和支持状态             |
-| `api.assets` / `api.hosted_assets`   | 默认素材合同，以及配置上游代理时单独列出的账号级托管合同   |
+| `api.assets`   | 管理员选定的素材管理合同   |
 
 模型名由部署方定义。客户端只能发送目录中的客户模型名，不能从名称推断分辨率、时长、媒体组合、
 上游模型或 Provider。
@@ -404,13 +404,15 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 
 ### 创建响应
 
-创建成功返回 HTTP `200`，只返回平台任务 ID：
+创建成功返回 HTTP `200`。所有任务都有平台任务 ID，示例如下。
 
 ```json
 {
   "id": "task-public-id"
 }
 ```
+
+经上游确认的线路还可在创建、单查与列表项中返回 `ark_task_id`，值为创建时取得的字节任务号。本站任务查询、取消与下载使用 `id`。京东云任务单查和列表项可另带 `upstream_task_id`，取自上游查询；两个上游任务号可能不同。创建与删除可使用可选请求头 `Trace-Id` 关联京东云请求。
 
 客户端必须立即保存 `id`，随后通过任务查询接口读取状态。HTTP `200` 只表示任务已建立，不表示视频
 已经生成完成。
@@ -489,7 +491,9 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks/task-public-id" \
 | `usage.prompt_tokens`         | integer | 来源明确的输入 Token 数                                                               |
 | `usage.completion_tokens`     | integer | 归一后的完成 Token 数                                                                 |
 | `usage.total_tokens`          | integer | 归一后的总 Token 数                                                                   |
-| `usage.tool_usage.web_search` | integer | 已确认的搜索调用次数                                                                  |
+| `execution_expires_after` | integer | 京东云查询返回的任务有效期（秒），有值时展示 |
+| `output_format` | string | 京东云查询返回的实际封装格式，有值时展示 |
+| `usage.tool_usage.web_search` | integer | 已确认的搜索调用次数。京东云任务缺少该计数时省略 `tool_usage`                                                                  |
 | `error.code`                  | string  | 失败、取消或过期时的公开错误码                                                        |
 | `error.message`               | string  | 脱敏错误说明                                                                          |
 | `created_at` / `updated_at`   | integer | Unix 秒时间戳                                                                         |
@@ -512,8 +516,8 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks?page_num=1&page_size=2
 
 | 查询参数              | 默认值    | 约束与说明                                                                     |
 | --------------------- | --------- | ------------------------------------------------------------------------------ |
-| `page_num`            | `1`       | `1`～`500`                                                                     |
-| `page_size`           | `10`      | `1`～`500`                                                                     |
+| `page_num`            | `1`       | 正整数，超出已有数据时返回空数组                                                                     |
+| `page_size`           | `20`      | `1`～`500`                                                                     |
 | `filter.status`       | 全部      | `queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `expired`           |
 | `filter.task_ids`     | 无        | 可重复查询参数，最多 `500` 个，例如 `?filter.task_ids=id1&filter.task_ids=id2` |
 | `filter.model`        | 无        | 精确匹配创建时的客户模型名                                                     |
@@ -548,7 +552,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks?page_num=1&page_size=2
 }
 ```
 
-`total` 是过滤后的总数，`items` 是当前页的任务对象数组。运行中任务也返回完整的 `usage`；
+`total` 是过滤后的总数，`items` 是当前页的任务对象数组。运行中任务也返回 `usage`；
 上例中的零值不表示用量已确认或结算已完成。
 
 ## 删除或取消任务
@@ -568,7 +572,9 @@ curl -X DELETE "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks/task-public-
 {}
 ```
 
-删除语义取决于当前任务状态与模型公开的生命周期能力：
+京东云任务由上游判断能否取消或删除，包括运行中和已取消任务。HTTP `200 {}` 表示上游受理。删除后查不到任务时，网关保留最后确认的任务和资金状态；退款依据已核实的终态或对账证据。返回 `delete_outcome_unknown` 时请查询原任务。已成片但计费用量尚待确认时，删除返回 HTTP `409` 和 `delete_awaiting_usage`，上游记录保留，待用量核实后可再发删除请求。终态删除回执和结算都已确认后，任务自动从单查和列表中隐藏。
+
+其他渠道按模型公开的生命周期能力处理：
 
 - 排队任务只有在模型支持取消时才能取消；
 - `running` 任务不能删除；

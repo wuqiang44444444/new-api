@@ -37,7 +37,7 @@ operations: []
 
 ## 素材
 
-- 创建托管素材时，从 `api.assets` 或 `api.hosted_assets` 读取 `platform_hosted` 合同。提交生成时再核对目标模型的媒体限制。
+- 创建托管素材时，从 `api.assets` 读取 `platform_hosted` 合同。提交生成时再核对目标模型的媒体限制。
 - 调用方需要同时保存客户模型、不透明 ID 和返回的 `asset://` 引用。
 - 代理素材的存在性和兼容性由素材服务判断。托管素材在视频预扣前检查账号归属、媒体槽位和对象可用性。
 - `404 model_not_found` 表示客户模型不可用。`422 unsupported_asset_operation` 表示所选素材合同未开放该操作，
