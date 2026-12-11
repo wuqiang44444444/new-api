@@ -319,7 +319,7 @@ func TestConvertResponseProviderToOAIChatUsage(t *testing.T) {
 	assert.Equal(t, 3, toChat.Usage.BillingUsage.ClaudeUsage.CacheReadInputTokens)
 	assert.Equal(t, 4, toChat.Usage.BillingUsage.ClaudeUsage.CacheCreationInputTokens)
 	assert.Equal(t, 5, toChat.Usage.BillingUsage.ClaudeUsage.OutputTokens)
-	assert.Nil(t, toChat.Usage.BillingUsage.ClaudeUsage.OutputTokensDetails)
+	assert.Equal(t, 2, toChat.Usage.BillingUsage.ClaudeUsage.GetThinkingTokens())
 	chatValue := toChat.Value.(*dto.OpenAITextResponse)
 	require.Len(t, chatValue.Choices, 1)
 	require.Len(t, chatValue.Choices[0].Message.ParseToolCalls(), 1)

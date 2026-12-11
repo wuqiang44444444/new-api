@@ -203,9 +203,8 @@ func MergeClaudeUsageNonZero(current *ClaudeUsage, incoming *ClaudeUsage) *Claud
 			merged.ServerToolUse.ToolSearchRequests = incoming.ServerToolUse.ToolSearchRequests
 		}
 	}
-	if incoming.OutputTokensDetails != nil {
-		outputTokensDetails := *incoming.OutputTokensDetails
-		merged.OutputTokensDetails = &outputTokensDetails
+	if details := incoming.OutputTokensDetails; details != nil && (merged.OutputTokensDetails == nil || details.ThinkingTokens != nil) {
+		merged.OutputTokensDetails = cloneClaudeOutputTokensDetails(details)
 	}
 	// cloneClaudeUsage strips BillingUsage so a nested Claude snapshot cannot
 	// recurse. Restore the client-visible sidecar here: incoming wins when

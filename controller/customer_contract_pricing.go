@@ -114,8 +114,10 @@ func respondContractDiscountOverlayPricing(c *gin.Context, snapshot *model.Contr
 	// Publish only groups backed by effective contract sources for this mode.
 	usableGroup := make(map[string]string)
 	groupRatio := make(map[string]float64)
+	listedPricing := make([]model.Pricing, 0, len(views))
 	for i := range views {
 		service.AttachPricingBillingDisplayOne(&views[i].Pricing)
+		listedPricing = append(listedPricing, views[i].Pricing)
 		for _, group := range views[i].EnableGroup {
 			usableGroup[group] = setting.GetUsableGroupDescription(group)
 			groupRatio[group], _ = service.ResolveCustomerContractNativeGroupRatio(userGroup, group)
@@ -130,6 +132,7 @@ func respondContractDiscountOverlayPricing(c *gin.Context, snapshot *model.Contr
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        []string{},
+		"model_order":        service.BuildModelSquareOrder(listedPricing),
 		"pricing_version":    "customer-contract",
 	}
 	if batch {

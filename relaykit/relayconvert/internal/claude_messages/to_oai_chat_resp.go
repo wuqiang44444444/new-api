@@ -417,7 +417,7 @@ func BuildMessageDeltaPatchUsage(claudeResponse *dto.ClaudeResponse, claudeInfo 
 	return usage
 }
 
-func claudeBillingUsageFromSemanticUsage(usage *dto.Usage) *dto.BillingUsage {
+func claudeBillingUsageFromSemanticUsage(usage *dto.Usage, thinkingTokens *int) *dto.BillingUsage {
 	if usage == nil {
 		return nil
 	}
@@ -431,6 +431,9 @@ func claudeBillingUsageFromSemanticUsage(usage *dto.Usage) *dto.BillingUsage {
 		CacheCreationInputTokens: usage.PromptTokensDetails.CachedCreationTokens,
 		CacheReadInputTokens:     usage.PromptTokensDetails.CachedTokens,
 		OutputTokens:             usage.CompletionTokens,
+	}
+	if thinkingTokens != nil {
+		claudeUsage.OutputTokensDetails = &dto.ClaudeOutputTokensDetails{ThinkingTokens: thinkingTokens}
 	}
 	if cacheCreation5m > 0 || cacheCreation1h > 0 {
 		claudeUsage.CacheCreation = &dto.ClaudeCacheCreationUsage{
@@ -457,7 +460,7 @@ func updateClaudeStreamBillingUsage(claudeUsage *dto.ClaudeUsage, claudeInfo *Cl
 	if claudeInfo.Usage.BillingUsage != nil && !claudeInfo.billingUsageSynthesized {
 		return
 	}
-	claudeInfo.Usage.BillingUsage = claudeBillingUsageFromSemanticUsage(claudeInfo.Usage)
+	claudeInfo.Usage.BillingUsage = claudeBillingUsageFromSemanticUsage(claudeInfo.Usage, claudeInfo.reasoningTokens)
 	claudeInfo.billingUsageSynthesized = claudeInfo.Usage.BillingUsage != nil
 }
 
@@ -472,7 +475,7 @@ func FinalizeClaudeStreamBillingUsage(claudeInfo *ClaudeResponseInfo) {
 		return
 	}
 
-	billingUsage := claudeBillingUsageFromSemanticUsage(claudeInfo.Usage)
+	billingUsage := claudeBillingUsageFromSemanticUsage(claudeInfo.Usage, claudeInfo.reasoningTokens)
 	if billingUsage != nil && !claudeInfo.Done {
 		billingUsage.Estimated = true
 	}
@@ -538,7 +541,6 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 			claudeInfo.Usage.ClaudeCacheCreation5mTokens = messageUsage.GetCacheCreation5mTokens()
 			claudeInfo.Usage.ClaudeCacheCreation1hTokens = messageUsage.GetCacheCreation1hTokens()
 			claudeInfo.Usage.CompletionTokens = messageUsage.OutputTokens
-			updateClaudeStreamBillingUsage(messageUsage, claudeInfo, false)
 		}
 	} else if claudeResponse.Type == "content_block_delta" {
 		if claudeResponse.Delta != nil {
@@ -575,7 +577,6 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 				claudeInfo.Usage.CompletionTokens = claudeResponse.Usage.OutputTokens
 			}
 			claudeInfo.Usage.TotalTokens = claudeInfo.Usage.PromptTokens + claudeInfo.Usage.CompletionTokens
-			updateClaudeStreamBillingUsage(claudeResponse.Usage, claudeInfo, true)
 		}
 
 		claudeInfo.Done = true
@@ -590,6 +591,9 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 	}
 	if tokens, reported := eventUsage.ReportedThinkingTokens(); reported {
 		claudeInfo.reasoningTokens = &tokens
+	}
+	if eventUsage != nil {
+		updateClaudeStreamBillingUsage(eventUsage, claudeInfo, claudeResponse.Type == "message_delta")
 	}
 	if claudeInfo.reasoningTokens != nil {
 		setReasoningTokens(claudeInfo.Usage, *claudeInfo.reasoningTokens)

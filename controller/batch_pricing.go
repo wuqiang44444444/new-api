@@ -41,7 +41,18 @@ func respondBatchPricing(c *gin.Context) bool {
 		}
 		ratios[group] = ratio
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": items, "vendors": []model.PricingVendor{}, "group_ratio": ratios, "usable_group": usable, "supported_endpoint": model.GetSupportedEndpointMap(), "auto_groups": []string{}, "pricing_version": "azure-batch", "execution_mode": "batch"})
+	c.JSON(http.StatusOK, gin.H{
+		"success":            true,
+		"data":               items,
+		"vendors":            []model.PricingVendor{},
+		"group_ratio":        ratios,
+		"usable_group":       usable,
+		"supported_endpoint": model.GetSupportedEndpointMap(),
+		"auto_groups":        []string{},
+		"model_order":        service.BuildModelSquareOrder(items),
+		"pricing_version":    "azure-batch",
+		"execution_mode":     "batch",
+	})
 	return true
 }
 

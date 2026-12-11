@@ -84,13 +84,17 @@ func TestClaudeChatCompletionsReasoningUsage(t *testing.T) {
 					assert.Equal(t, 50, displayUsage.CompletionTokens)
 					assert.Equal(t, 180, displayUsage.TotalTokens)
 
-					wantBilling := dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{
+					wantClaudeUsage := &dto.ClaudeUsage{
 						InputTokens:              100,
 						OutputTokens:             50,
 						CacheReadInputTokens:     20,
 						CacheCreationInputTokens: 10,
 						CacheCreation:            &dto.ClaudeCacheCreationUsage{Ephemeral5mInputTokens: 10},
-					})
+					}
+					if tc.startDetails != "" || tc.endDetails != "" {
+						wantClaudeUsage.OutputTokensDetails = &dto.ClaudeOutputTokensDetails{ThinkingTokens: &tc.wantThinking}
+					}
+					wantBilling := dto.NewClaudeMessagesBillingUsage(wantClaudeUsage)
 					expected, ok := wantBilling.CanonicalUsage()
 					require.True(t, ok)
 					billable, ok := state.Usage.BillingUsage.CanonicalUsage()

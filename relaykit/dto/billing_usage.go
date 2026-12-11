@@ -407,8 +407,7 @@ func cloneClaudeUsage(usage *ClaudeUsage) *ClaudeUsage {
 	}
 	clone := *usage
 	clone.BillingUsage = nil
-	// Claude reports thinking as a breakdown of the already billable output.
-	clone.OutputTokensDetails = nil
+	clone.OutputTokensDetails = cloneClaudeOutputTokensDetails(usage.OutputTokensDetails)
 	if usage.CacheCreation != nil {
 		cacheCreation := *usage.CacheCreation
 		clone.CacheCreation = &cacheCreation
@@ -416,6 +415,18 @@ func cloneClaudeUsage(usage *ClaudeUsage) *ClaudeUsage {
 	if usage.ServerToolUse != nil {
 		serverToolUse := *usage.ServerToolUse
 		clone.ServerToolUse = &serverToolUse
+	}
+	return &clone
+}
+
+func cloneClaudeOutputTokensDetails(details *ClaudeOutputTokensDetails) *ClaudeOutputTokensDetails {
+	if details == nil {
+		return nil
+	}
+	clone := *details
+	if details.ThinkingTokens != nil {
+		thinkingTokens := *details.ThinkingTokens
+		clone.ThinkingTokens = &thinkingTokens
 	}
 	return &clone
 }
