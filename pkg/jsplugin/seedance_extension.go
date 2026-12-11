@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/QuantumNous/new-api/pluginkit"
 )
 
 // MetaKeyFromSource compiles the module and returns only its declared meta
@@ -23,7 +25,7 @@ func MetaKeyFromSource(source string, options Options) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("plugin meta must be an object")
 	}
-	key, err := stringMetaField(object, "key")
+	key, err := pluginkit.ReadMetadataString(object, "key")
 	if err != nil {
 		return "", err
 	}
@@ -76,8 +78,7 @@ func CompileSeedanceExtension(source string, options Options, contract SeedanceE
 	if err != nil {
 		return nil, SeedanceExtensionInfo{}, err
 	}
-	engine.key = meta.Key
-	engine.version = meta.Version
+	engine.BindExtensionMetadata(meta)
 	if err = validateSeedanceExtensionHooks(engine, contract, protocols); err != nil {
 		return nil, SeedanceExtensionInfo{}, err
 	}
@@ -94,7 +95,7 @@ func CompileSeedanceExtension(source string, options Options, contract SeedanceE
 }
 
 func validateSeedanceExtensionContract(contract *SeedanceExtensionContract) error {
-	if !pluginKeyPattern.MatchString(contract.Key) || len(contract.Key) > 30 {
+	if !ValidPluginKey(contract.Key) {
 		return fmt.Errorf("seedance extension contract key %q is invalid", contract.Key)
 	}
 	if len(contract.Protocols) == 0 {
@@ -134,23 +135,23 @@ func decodeSeedanceExtensionMeta(value any, contract SeedanceExtensionContract) 
 	}
 	meta := Meta{}
 	var err error
-	if meta.APIVersion, err = integerMetaField(object, "apiVersion"); err != nil {
+	if meta.APIVersion, err = pluginkit.ReadMetadataVersion(object); err != nil {
 		return Meta{}, nil, err
 	}
-	if meta.Key, err = stringMetaField(object, "key"); err != nil {
+	if meta.Key, err = pluginkit.ReadMetadataString(object, "key"); err != nil {
 		return Meta{}, nil, err
 	}
-	if meta.Name, err = stringMetaField(object, "name"); err != nil {
+	if meta.Name, err = pluginkit.ReadMetadataString(object, "name"); err != nil {
 		return Meta{}, nil, err
 	}
-	if meta.Icon, err = stringMetaField(object, "icon"); err != nil {
+	if meta.Icon, err = pluginkit.ReadMetadataString(object, "icon"); err != nil {
 		return Meta{}, nil, err
 	}
 	meta.Icon = strings.TrimSpace(meta.Icon)
-	if meta.Description, err = localizedTextMetaField(object, "description", maxMetaDescriptionRunes); err != nil {
+	if meta.Description, err = pluginkit.ReadMetadataDescription(object); err != nil {
 		return Meta{}, nil, err
 	}
-	if meta.Version, err = stringMetaField(object, "version"); err != nil {
+	if meta.Version, err = pluginkit.ReadMetadataString(object, "version"); err != nil {
 		return Meta{}, nil, err
 	}
 	author, ok := object["author"].(map[string]any)
@@ -162,7 +163,7 @@ func decodeSeedanceExtensionMeta(value any, contract SeedanceExtensionContract) 
 			return Meta{}, nil, fmt.Errorf("plugin meta author has unknown field %q", field)
 		}
 	}
-	if meta.Author.Name, err = stringMetaField(author, "name"); err != nil {
+	if meta.Author.Name, err = pluginkit.ReadMetadataString(author, "name"); err != nil {
 		return Meta{}, nil, err
 	}
 	if rawURL, exists := author["url"]; exists {
@@ -171,7 +172,7 @@ func decodeSeedanceExtensionMeta(value any, contract SeedanceExtensionContract) 
 			return Meta{}, nil, fmt.Errorf("plugin meta author field %q must be a string", "url")
 		}
 	}
-	protocols, err := strictStringSlice(object, "seedanceProtocols")
+	protocols, err := pluginkit.ReadMetadataStringList(object, "seedanceProtocols")
 	if err != nil {
 		return Meta{}, nil, err
 	}
@@ -181,16 +182,16 @@ func decodeSeedanceExtensionMeta(value any, contract SeedanceExtensionContract) 
 	if strings.TrimSpace(meta.Key) == "" || strings.TrimSpace(meta.Name) == "" || strings.TrimSpace(meta.Version) == "" {
 		return Meta{}, nil, fmt.Errorf("plugin meta key, name, and version are required")
 	}
-	if len(meta.Key) > 30 {
+	if len(meta.Key) > pluginkit.MaxPluginKeyLength {
 		return Meta{}, nil, fmt.Errorf("plugin meta key must not exceed 30 characters")
 	}
-	if !pluginKeyPattern.MatchString(meta.Key) {
+	if !ValidPluginKey(meta.Key) {
 		return Meta{}, nil, fmt.Errorf("plugin meta key %q is invalid", meta.Key)
 	}
 	if meta.Key != contract.Key {
 		return Meta{}, nil, fmt.Errorf("seedance extension meta key must be %q", contract.Key)
 	}
-	if !pluginVersionPattern.MatchString(meta.Version) {
+	if !pluginkit.ValidPluginVersion(meta.Version) {
 		return Meta{}, nil, fmt.Errorf("plugin meta version %q is not a semantic version", meta.Version)
 	}
 	if len(protocols) == 0 {

@@ -5,12 +5,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -248,4 +252,52 @@ func TestEmailKeyStatusIsDerivedAndReadOnly(t *testing.T) {
 	UpdateOption(context)
 	assert.Contains(t, response.Body.String(), `"success":false`)
 	assert.Contains(t, response.Body.String(), "read-only")
+}
+
+func TestPasswordResetDeliveryUsesExactStoredMailbox(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.AuthFlow{}))
+	previousDB, previousRedis, previousServerAddress := model.DB, common.RedisEnabled, system_setting.ServerAddress
+	model.DB, common.RedisEnabled, system_setting.ServerAddress = db, false, "https://gateway.example"
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.RedisEnabled = previousRedis
+		system_setting.ServerAddress = previousServerAddress
+	})
+
+	const mailbox = "Victim+Tag@Example.com"
+	require.NoError(t, db.Create(&model.User{
+		Username: "victim", Email: mailbox, AffCode: "vic1",
+		Status: common.UserStatusEnabled, AuthVersion: 1,
+	}).Error)
+	require.NoError(t, db.Create(&model.User{
+		Username: "other", Email: "victim+tag@exàmple.com", AffCode: "oth1",
+		Status: common.UserStatusEnabled, AuthVersion: 1,
+	}).Error)
+
+	type resetDelivery struct {
+		To   []string `json:"to"`
+		HTML string   `json:"html"`
+	}
+	var deliveries []resetDelivery
+	configureEmailDelivery(t, map[string]string{
+		"EmailProvider": "resend",
+		"ResendApiKey":  "test-key",
+		"ResendFrom":    "sender@example.com",
+	})
+	http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+		var delivery resetDelivery
+		require.NoError(t, common.DecodeJson(request.Body, &delivery))
+		deliveries = append(deliveries, delivery)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"email-1"}`)), Header: make(http.Header)}, nil
+	})
+
+	service.DeliverPasswordReset("victim+tag@exámple.com", "en")
+	assert.Empty(t, deliveries)
+	service.DeliverPasswordReset(model.NormalizeEmail(mailbox), "en")
+	require.Len(t, deliveries, 1)
+	assert.Equal(t, []string{mailbox}, deliveries[0].To)
+	assert.Regexp(t, regexp.MustCompile(`https://gateway\.example/user/reset#token=[A-Za-z0-9_-]{43}`), deliveries[0].HTML)
 }

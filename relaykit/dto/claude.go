@@ -724,6 +724,16 @@ func (u *ClaudeUsage) GetCacheCreation1hTokens() int {
 	return u.CacheCreation.Ephemeral1hInputTokens
 }
 
+// GetThinkingTokens returns the reported reasoning tokens, bounded by
+// output_tokens so the OpenAI reasoning_tokens never exceeds completion_tokens.
+func (u *ClaudeUsage) GetThinkingTokens() int {
+	tokens, _ := u.ReportedThinkingTokens()
+	if u == nil {
+		return 0
+	}
+	return min(max(tokens, 0), max(u.OutputTokens, 0))
+}
+
 func (u *ClaudeUsage) GetCacheCreationTotalTokens() int {
 	if u == nil {
 		return 0

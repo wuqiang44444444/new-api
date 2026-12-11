@@ -28,6 +28,12 @@ import {
   type PricingCurrency,
 } from '@/features/model-pricing/currency'
 import { BILLING_EXTRA_VARS } from '@/features/pricing/lib/billing-expr'
+import { compileBillingExpression } from '@/features/pricing/lib/billing-expression/parser'
+import {
+  CACHE_PRICING_MODES,
+  getCachePriceLabels,
+  getCachePricingMode,
+} from '@/features/pricing/lib/cache-pricing'
 import {
   buildEstimatorTokens,
   type ExtraTokenValues,
@@ -43,12 +49,14 @@ import { useBillingExpressionPreview } from './use-billing-expression-preview'
 // ---------------------------------------------------------------------------
 
 type EstimatorProps = {
+  modelName?: string
   currency: PricingCurrency
   effectiveExpr: string
   fullExpr: string
 }
 
 export function TokenExpressionPreview({
+  modelName,
   effectiveExpr,
   fullExpr,
   currency,
@@ -72,11 +80,38 @@ export function TokenExpressionPreview({
     audioOutputTokens: 0,
   })
 
+  const compiled = useMemo(
+    () => compileBillingExpression(effectiveExpr),
+    [effectiveExpr]
+  )
+  const cacheMode =
+    compiled.status === 'ready'
+      ? getCachePricingMode(compiled.variables, modelName)
+      : 'custom'
   const tokens = useMemo(() => {
-    const values = buildEstimatorTokens(promptTokens, completionTokens, extras, effectiveExpr)
+    const activeExtras = { ...extras }
+    for (const variable of BILLING_EXTRA_VARS) {
+      if (
+        variable.field &&
+        CACHE_PRICING_MODES.custom.variables.includes(variable.key) &&
+        !CACHE_PRICING_MODES[cacheMode].variables.includes(variable.key)
+      ) {
+        const key = variable.field.replace(
+          'Price',
+          'Tokens'
+        ) as keyof ExtraTokenValues
+        activeExtras[key] = 0
+      }
+    }
+    const values = buildEstimatorTokens(
+      promptTokens,
+      completionTokens,
+      activeExtras,
+      effectiveExpr
+    )
     if (lengthOverride.trim()) values.len = Number(lengthOverride)
     return values
-  }, [promptTokens, completionTokens, extras, lengthOverride, effectiveExpr])
+  }, [promptTokens, completionTokens, extras, lengthOverride, effectiveExpr, cacheMode])
 
   const preview = useBillingExpressionPreview(
     effectiveExpr.trim()
@@ -91,7 +126,11 @@ export function TokenExpressionPreview({
   const error = preview.result?.error
 
   return (
-    <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
+    <div
+      role='group'
+      aria-label={t('Token estimator')}
+      className='bg-muted/30 space-y-3 rounded-md border p-3'
+    >
       <div className='space-y-1'>
         <h4 className='text-sm font-medium'>{t('Token estimator')}</h4>
         <p className='text-muted-foreground text-xs'>
@@ -142,7 +181,11 @@ export function TokenExpressionPreview({
           // BILLING_EXTRA_VARS only contains pricing variables; they are
           // guaranteed to have a non-null `field` (the `len` condition-only
           // variable is filtered out). Narrow the type here for safety.
-          if (!variable.field) return null
+          if (
+            !variable.field ||
+            (CACHE_PRICING_MODES.custom.variables.includes(variable.key) &&
+              !CACHE_PRICING_MODES[cacheMode].variables.includes(variable.key))
+          ) return null
           const stateKey = variable.field.replace(
             'Price',
             'Tokens'
@@ -150,7 +193,7 @@ export function TokenExpressionPreview({
           return (
             <div key={variable.key} className='space-y-1'>
               <Label htmlFor={`${inputId}-${variable.key}`} className='text-xs'>
-                {t(variable.shortLabel)}
+                {t(getCachePriceLabels(variable, cacheMode).shortLabel)}
               </Label>
               <DraftNumberInput
                 id={`${inputId}-${variable.key}`}

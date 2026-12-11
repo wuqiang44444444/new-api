@@ -49,3 +49,23 @@ func TestOpenAIStreamDeliveryFiltersExactUsagePaths(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeStreamFiltersUsageAndDelimitsEachEvent(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{
+		ResponseUsageFilters: []string{"usage.cost"},
+	})
+	const start = `{"type":"message_start","message":{"usage":{"input_tokens":20,"cost":1}}}`
+	const delta = `{"type":"message_delta","usage":{"output_tokens":4,"cost":2}}`
+
+	ClaudeChunkData(c, dto.ClaudeResponse{Type: "message_start"}, start)
+	ClaudeChunkData(c, dto.ClaudeResponse{Type: "message_delta"}, delta)
+
+	require.Equal(t, "event: message_start\n"+
+		"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":20}}}\n\n"+
+		"event: message_delta\n"+
+		"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":4}}\n\n",
+		recorder.Body.String())
+}

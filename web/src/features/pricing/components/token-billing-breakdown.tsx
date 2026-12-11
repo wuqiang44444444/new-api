@@ -27,6 +27,7 @@ import {
   recordedBillingScenario,
 } from '../lib/billing-display'
 import { BILLING_VARS, type RequestRuleTrace } from '../lib/billing-expr'
+import { getCachePriceLabels, getCachePricingMode } from '../lib/cache-pricing'
 import {
   formatTaskUsageUnitPrice,
   type DynamicPriceOptions,
@@ -35,6 +36,7 @@ import type { BillingDisplayProjection, BillingDisplayTier } from '../types'
 import { imageTokenPriceLabel } from '../lib/image-token-price-display'
 
 type Props = {
+  modelName?: string
   imageGeneration?: boolean
   expression: string
   projection?: BillingDisplayProjection | null
@@ -88,6 +90,7 @@ export function TokenBillingBreakdown(props: Props) {
         BILLING_VARS.findIndex((item) => item.key === a) -
         BILLING_VARS.findIndex((item) => item.key === b)
     )
+  const cacheMode = getCachePricingMode(variables, props.modelName)
   const labelPrices = {
     imagePrice: rows.every(({ tier }) => typeof tier.unit_prices.img === 'number') ? rows[0]?.tier.unit_prices.img : undefined,
     imageCachePrice: rows.every(({ tier }) => typeof tier.unit_prices.img_cr === 'number') ? rows[0]?.tier.unit_prices.img_cr : undefined,
@@ -150,18 +153,32 @@ export function TokenBillingBreakdown(props: Props) {
               )
             },
           },
-          ...variables.map((variable) => ({
-            id: variable,
-            header: t(
-              imageTokenPriceLabel(variable, BILLING_VARS.find((item) => item.key === variable)?.shortLabel ?? variable, props.imageGeneration, labelPrices)
-            ),
-            cellClassName: 'text-right font-mono tabular-nums',
-            cell: ({ tier }: PriceRow) => (
-              <span title={props.imageGeneration ? t('Unit price before discounts: {{price}} USD per 1M tokens.', { price: tier.unit_prices[variable] ?? 0 }) : undefined}>
-                {amount(tier.unit_prices[variable] ?? 0)}
-              </span>
-            ),
-          })),
+          ...variables.map((variable) => {
+            const billingVar = BILLING_VARS.find((item) => item.key === variable)
+            const label = billingVar
+              ? getCachePriceLabels(billingVar, cacheMode).shortLabel
+              : variable
+            return {
+              id: variable,
+              header: t(
+                imageTokenPriceLabel(variable, label, props.imageGeneration, labelPrices)
+              ),
+              cellClassName: 'text-right font-mono tabular-nums',
+              cell: ({ tier }: PriceRow) => (
+                <span
+                  title={
+                    props.imageGeneration
+                      ? t('Unit price before discounts: {{price}} USD per 1M tokens.', {
+                          price: tier.unit_prices[variable] ?? 0,
+                        })
+                      : undefined
+                  }
+                >
+                  {amount(tier.unit_prices[variable] ?? 0)}
+                </span>
+              ),
+            }
+          }),
           ...(hasFixed
             ? [
                 {

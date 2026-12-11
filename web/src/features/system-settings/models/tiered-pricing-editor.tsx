@@ -1036,6 +1036,8 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
         {editorMode === 'visual' && visualDocument && (
           <VisualBillingDocumentEditor
+            key={`${modelName ?? ''}:${visualDocument.source}`}
+            modelName={modelName}
             document={visualDocument}
             currency={currency}
             issues={serialized && !serialized.ok ? serialized.issues : []}
@@ -1115,6 +1117,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       </div>
 
       <TokenExpressionPreview
+        modelName={modelName}
         effectiveExpr={effectiveExpr}
         fullExpr={
           editorMode === 'raw'

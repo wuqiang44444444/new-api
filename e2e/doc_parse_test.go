@@ -11,12 +11,12 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -99,8 +99,9 @@ func TestDocumentPluginRunsGenericBatchArtifactChain(t *testing.T) {
 	require.Nil(t, taskErr)
 	require.NotNil(t, parsed)
 	require.Equal(t, "doc-upstream-1", parsed.UpstreamTaskID)
+	const taskUserID, taskAppID = 7, 11
 	task := model.Task{
-		TaskID: info.PublicTaskID, Platform: "doc-parse", UserId: 7, ChannelId: channel.Id,
+		TaskID: info.PublicTaskID, Platform: "doc-parse", UserId: taskUserID, AppID: taskAppID, ChannelId: channel.Id,
 		Status: model.TaskStatusInProgress, Data: parsed.TaskData,
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: parsed.UpstreamTaskID,
@@ -121,7 +122,8 @@ func TestDocumentPluginRunsGenericBatchArtifactChain(t *testing.T) {
 
 	queryRecorder := httptest.NewRecorder()
 	queryContext, _ := gin.CreateTestContext(queryRecorder)
-	queryContext.Set("id", 7)
+	queryContext.Set("id", taskUserID)
+	queryContext.Set("token_id", taskAppID)
 	queryContext.Params = gin.Params{{Key: "key", Value: task.TaskID}}
 	queryContext.Request = httptest.NewRequest(http.MethodGet, "/v1/tasks/"+task.TaskID+"/artifacts", nil)
 	controller.GetTaskArtifacts(queryContext)
@@ -139,7 +141,8 @@ func TestDocumentPluginRunsGenericBatchArtifactChain(t *testing.T) {
 	t.Cleanup(func() { *system_setting.GetFetchSetting() = originalFetch })
 	contentRecorder := httptest.NewRecorder()
 	contentContext, _ := gin.CreateTestContext(contentRecorder)
-	contentContext.Set("id", 7)
+	contentContext.Set("id", taskUserID)
+	contentContext.Set("token_id", taskAppID)
 	contentContext.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: "text"}}
 	contentContext.Request = httptest.NewRequest(http.MethodGet, "/v1/tasks/"+task.TaskID+"/artifacts/text/content", nil)
 	controller.TaskArtifactContent(contentContext)

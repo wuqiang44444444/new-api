@@ -57,7 +57,7 @@ func DeliverPasswordReset(email, fallbackLanguage string) {
 	content = RenderMailTemplate(subject, content)
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), common.ShortMailSubmissionTimeout)
-		err = common.SendAccountEmail(ctx, subject, email, content)
+		err = common.SendAccountEmail(ctx, subject, strings.TrimSpace(user.Email), content)
 		cancel()
 		if !errors.Is(err, common.ErrMailBusy) {
 			break

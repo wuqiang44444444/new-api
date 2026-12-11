@@ -245,7 +245,7 @@ func SendEmailVerification(c *gin.Context) {
 	}
 	if err != nil {
 		if errors.Is(err, common.ErrMailBusy) {
-			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Mail delivery is busy"))
+			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Mail delivery is busy"), nil)
 			return
 		}
 		common.ApiError(c, err)

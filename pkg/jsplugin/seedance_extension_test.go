@@ -46,8 +46,6 @@ func TestCompileSeedanceExtensionAcceptsValidArtifact(t *testing.T) {
 	assert.Empty(t, plugin.Meta.Routes)
 	assert.Empty(t, plugin.Meta.Protocols)
 	assert.Empty(t, plugin.Meta.UsageSchema)
-	assert.Equal(t, "seedance-link", plugin.Engine.key)
-	assert.Equal(t, "1.0.0", plugin.Engine.version)
 }
 
 func TestCompileSeedanceExtensionNeverEntersDefaultRegistry(t *testing.T) {

@@ -327,7 +327,7 @@ func (info *ClaudeResponseInfo) OpenAIUsage() dto.Usage {
 }
 
 func setReasoningTokens(usage *dto.Usage, tokens int) {
-	usage.CompletionTokenDetails.ReasoningTokens = tokens
+	usage.CompletionTokenDetails.ReasoningTokens = min(tokens, max(usage.CompletionTokens, 0))
 	usage.ReasoningTokensReported = true
 }
 
@@ -590,6 +590,9 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 	}
 	if tokens, reported := eventUsage.ReportedThinkingTokens(); reported {
 		claudeInfo.reasoningTokens = &tokens
+	}
+	if claudeInfo.reasoningTokens != nil {
+		setReasoningTokens(claudeInfo.Usage, *claudeInfo.reasoningTokens)
 	}
 	if oaiResponse != nil {
 		oaiResponse.Id = claudeInfo.ResponseId
