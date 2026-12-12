@@ -21,6 +21,9 @@ func RequireBillingStatementMaintenanceTx(tx *gorm.DB, expectedGeneration int64)
 }
 
 func requireBillingStatementWritableTx(ctx context.Context, tx *gorm.DB) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	maintenance, err := lockBillingStatementMaintenanceTx(ctx, tx)
 	if err != nil {
 		return err

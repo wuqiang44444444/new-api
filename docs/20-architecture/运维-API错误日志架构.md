@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-05
+last-reviewed: 2026-12-12
 ---
 
 # API 错误日志架构
@@ -55,6 +55,11 @@ Link 托管视频 `/v1/videos/{task_id}/content` 的 GET/HEAD 正常交付等待
 - 合同拒绝诊断来自同一次授权和候选资格判断，附带已冻结合同 ID/版本、配置候选数量及受控不可用类别；
   不重新选渠或建立另一套准入规则。素材上游诊断复用 adapter 的结构化安全字段，源站读取与 Provider
   操作保持独立阶段；公开响应仍使用原有脱敏错误。
+- ModelArk V3 视频请求在素材校验、来源检查、资金预检和图片准备处记录具体失败原因。
+  只读预检用 `funding_preflight` 区分令牌、钱包和订阅额度不足，与实际预扣 `billing_preconsume` 分开。
+  已确认的视频提交 HTTP 拒绝在 `video_submission` 保留上游状态及可安全提取的错误码和消息。
+  创建结果未知仍走 `create_outcome_unknown`。中间件和控制器出口只补齐缺失字段，
+  仅用已登记的公开码推导原因，不从错误文案反推，也不改写历史事件。
 - 渠道级状态转换复用 `audit_logs` 的 `channel_status_change` 事件，记录数据库事务中的实际前后状态、
   自动/人工来源、固定原因类别与请求关联 ID。自动探测错误事件与其触发的状态转换共用 request_id；
   异步操作仅传递预先冻结的安全元数据。自动/手工状态与 Ability 更新原子提交，普通编辑和标签操作

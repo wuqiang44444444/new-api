@@ -68,6 +68,7 @@ export type UpstreamDetailSelection = {
 }
 
 type UpstreamDetailPanelProps = {
+  paused?: boolean
   period: { start_timestamp: number; end_timestamp: number }
   selection: UpstreamDetailSelection
   onClose: () => void
@@ -166,6 +167,7 @@ export function UpstreamDetailPanel(props: UpstreamDetailPanelProps) {
           />
         </div>
         <UpstreamExportAction
+          paused={props.paused}
           payload={{
             job_type: 'upstream_details',
             start_timestamp: props.period.start_timestamp,

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-12
 ---
 
 # 06 飞彩 Seedance 全模型上线验收手册
@@ -86,8 +86,9 @@ Provider 模型。当前渠道只使用代码协议 `feicai_videos_v1` 和无 `-
 
 - 图片 HTTP、HTTPS 与允许的图片 Data URL 分别验证；音频、视频只使用 HTTPS。
 - 验证带 userinfo URL、本地路径、相对路径、错误 Data MIME、非法 Base64 和过期 URL 均失败关闭或得到可信 Provider 拒绝。
-- 验证直接媒体可用；`asset://<opaque-id>` 原样进入飞彩 Provider，由上游明确接受或拒绝，平台不查询
-  素材、识别来源或 fallback。素材 CRUD 元数据仍为不支持。
+- 验证直接媒体可用。已有上游素材引用原样进入飞彩，由上游接受或拒绝，平台不预查、不换渠道。
+- `asset_upstream_protocol=none` 应发布本站托管素材库（`platform_hosted`）。按[托管验收](04-素材库验收操作手册.md#7-本站托管素材)
+  验证本站引用先授权再签名，出站不含本站 ID。未接入飞彩上游素材库。
 - Pro PI 验证 1/3 个参考视频的顺序和抓取时间；其它九个模型验证任意视频输入拒绝。
 - 后台结果转存验证冻结 Key、同源 HTTPS 和带凭据回源时拒绝重定向；客户端交付验证
   `preparing / ready / unavailable`、固定 24 小时 GET 签名、授权查询续签与内容入口 302。

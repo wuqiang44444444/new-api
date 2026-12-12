@@ -17,21 +17,27 @@ type quotaRejection struct {
 
 func (err quotaRejection) Unwrap() error { return err.error }
 
-func ObserveQuotaRejection(c *gin.Context, err error) bool {
+func quotaRejectionReason(err error) string {
 	var rejected quotaRejection
-	var reason string
 	switch {
 	case errors.As(err, &rejected):
-		reason = rejected.reason
+		return rejected.reason
 	case errors.Is(err, model.ErrTaskAttemptTokenQuota):
-		reason = clienterrlog.APIKeyQuotaInsufficient
+		return clienterrlog.APIKeyQuotaInsufficient
 	case errors.Is(err, model.ErrTaskAttemptWalletFallbackRejected):
-		reason = clienterrlog.WalletQuotaInsufficient
+		return clienterrlog.WalletQuotaInsufficient
 	case errors.Is(err, model.ErrTaskAttemptSubscriptionUnavailable):
-		reason = clienterrlog.SubscriptionQuotaInsufficient
+		return clienterrlog.SubscriptionQuotaInsufficient
 	case errors.Is(err, model.ErrTaskAttemptInsufficientQuota):
-		reason = clienterrlog.WalletQuotaInsufficient
+		return clienterrlog.WalletQuotaInsufficient
 	default:
+		return ""
+	}
+}
+
+func ObserveQuotaRejection(c *gin.Context, err error) bool {
+	reason := quotaRejectionReason(err)
+	if reason == "" {
 		return false
 	}
 	clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{

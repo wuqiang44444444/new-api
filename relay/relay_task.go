@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relay/channel/task/seedance"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -403,6 +404,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// 7. All published video Link contracts require a durable attempt.
 	// Legacy non-video Task routes retain their existing billing path.
 	if service.RequiresVideoTaskCreateAttempt(info) {
+		if taskErr := seedance.PrepareVideoImages(c, info, adaptor); taskErr != nil {
+			return nil, taskErr
+		}
 		if apiErr := service.PrepareTaskCreateAttempt(c, info); apiErr != nil {
 			return nil, service.TaskErrorFromAPIError(apiErr)
 		}

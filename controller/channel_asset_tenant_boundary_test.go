@@ -188,7 +188,7 @@ func TestConfirmedAssetTenantCredentialRotationIsAuditedWithoutSecrets(t *testin
 }
 
 func TestConfirmedAssetTenantReplacementKeepsChannelAndModelsAndRotatesScope(t *testing.T) {
-	for _, protocol := range []dto.AssetUpstreamProtocol{dto.AssetUpstreamProtocolVolcengineAction, dto.AssetUpstreamProtocolJDCloudRY} {
+	for _, protocol := range []dto.AssetUpstreamProtocol{dto.AssetUpstreamProtocolVolcengineAction, dto.AssetUpstreamProtocolJDCloud} {
 		t.Run(string(protocol), func(t *testing.T) { testConfirmedAssetProjectReplacement(t, protocol) })
 	}
 }
@@ -222,10 +222,11 @@ func testConfirmedAssetProjectReplacement(t *testing.T, protocol dto.AssetUpstre
 		AssetRegion:           model.VolcengineAssetActionRegion,
 	}
 	credential := &dto.ChannelAssetCredentialInput{AccessKeyID: "asset-access", SecretAccessKey: "asset-secret"}
-	if protocol == dto.AssetUpstreamProtocolJDCloudRY {
+	if protocol == dto.AssetUpstreamProtocolJDCloud {
 		channel.BaseURL = common.GetPointer("https://provider.example")
 		channel.ModelMapping = common.GetPointer(`{"customer-seedance":"sdan-2.5-ry"}`)
 		settings.VideoUpstreamProtocol = dto.VideoUpstreamProtocolJDCloudModelArkV3
+		settings.AssetProvider = "ry"
 		settings.AssetProviderProject = ""
 		settings.AssetRegion = ""
 		credential = nil

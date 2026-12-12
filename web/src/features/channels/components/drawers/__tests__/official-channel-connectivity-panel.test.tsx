@@ -32,6 +32,7 @@ import {
   getChannelDefaultAssetGroup,
   testChannelAssetAction,
 } from '../../../api'
+import { publishedSeedanceConfiguration } from '../../../lib/__tests__/seedance-plugin-fixture'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   type ChannelFormValues,
@@ -61,6 +62,7 @@ beforeAll(async () => {
 })
 
 function ConnectivityPanelHarness(props: {
+  jdHosted?: boolean
   tokenSave?: boolean
   hosted?: boolean
 }) {
@@ -70,6 +72,10 @@ function ConnectivityPanelHarness(props: {
       : 'volcengine_assets_action_v2024_01_01'
   let videoProtocol: ChannelFormValues['video_upstream_protocol'] =
     props.tokenSave ? 'tokensave_media_task_v1' : 'modelark_v3_volcengine'
+  if (props.jdHosted) {
+    assetProtocol = 'none'
+    videoProtocol = 'jdcloud_modelark_v3'
+  }
   if (props.hosted) {
     assetProtocol = 'funcloud_material_hosted'
     videoProtocol = 'funcloud_modelark_v3'
@@ -78,6 +84,7 @@ function ConnectivityPanelHarness(props: {
     defaultValues: {
       ...CHANNEL_FORM_DEFAULT_VALUES,
       type: 67,
+      seedance_plugin_configuration: publishedSeedanceConfiguration,
       video_upstream_protocol: videoProtocol,
       asset_upstream_protocol: assetProtocol,
     },
@@ -96,7 +103,7 @@ function ConnectivityPanelHarness(props: {
           <OfficialChannelConnectivityPanel
             channelId={27}
             control={form.control}
-            credentialConfigured
+            credentialConfigured={!props.jdHosted}
             savedAssetProtocol={assetProtocol}
             savedVideoProtocol={videoProtocol}
             sensitiveLocked={false}
@@ -109,6 +116,20 @@ function ConnectivityPanelHarness(props: {
 }
 
 describe('Official channel default asset group', () => {
+  test('offers the video default group even when the public library is hosted', async () => {
+    vi.mocked(getChannelDefaultAssetGroup).mockResolvedValue({
+      success: true,
+      data: { supported: true, configured: false, name: 'aigctokenaigeneral' },
+    })
+    render(<ConnectivityPanelHarness jdHosted />)
+    expect(await screen.findByText('Not configured')).toBeTruthy()
+    expect(
+      screen
+        .getByRole('button', { name: 'Create or reuse default asset group' })
+        .hasAttribute('disabled')
+    ).toBe(false)
+  })
+
   test('shows that no system asset group is required when the saved protocol does not support one', async () => {
     vi.mocked(getChannelDefaultAssetGroup).mockResolvedValue({
       success: true,

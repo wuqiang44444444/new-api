@@ -19,13 +19,14 @@ const (
 	SystemTaskStatusSucceeded SystemTaskStatus = "succeeded"
 	SystemTaskStatusFailed    SystemTaskStatus = "failed"
 
-	SystemTaskTypeLogCleanup     = "log_cleanup"
-	SystemTaskTypeChannelTest    = "channel_test"
-	SystemTaskTypeModelUpdate    = "model_update"
-	SystemTaskTypeMidjourneyPoll = "midjourney_poll"
-	SystemTaskTypeAsyncTaskPoll  = "async_task_poll"
-	SystemTaskTypeChannelBalance = "channel_balance"
-	SystemTaskTypeCleanup        = "system_task_cleanup"
+	SystemTaskTypeUsageReportMail = "usage_report_mail"
+	SystemTaskTypeLogCleanup      = "log_cleanup"
+	SystemTaskTypeChannelTest     = "channel_test"
+	SystemTaskTypeModelUpdate     = "model_update"
+	SystemTaskTypeMidjourneyPoll  = "midjourney_poll"
+	SystemTaskTypeAsyncTaskPoll   = "async_task_poll"
+	SystemTaskTypeChannelBalance  = "channel_balance"
+	SystemTaskTypeCleanup         = "system_task_cleanup"
 
 	systemTaskCleanupBatchSize  = 500
 	SystemTaskTypeBatchProgress = "batch_progress"
@@ -110,6 +111,9 @@ func GenerateSystemTaskID() (string, error) {
 }
 
 func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, error) {
+	if StatementTaskPaused(taskType) {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	taskID, err := GenerateSystemTaskID()
 	if err != nil {
 		return nil, err
@@ -373,6 +377,9 @@ func DeleteFinishedSystemTasks(ctx context.Context, cutoff int64) (int64, error)
 }
 
 func ClaimSystemTask(id int64, taskType string, runnerID string, lockUntil int64) (*SystemTask, bool, error) {
+	if StatementTaskPaused(taskType) {
+		return nil, false, nil
+	}
 	now := common.GetTimestamp()
 	var task SystemTask
 	if err := DB.Where("id = ? AND type = ? AND status = ?", id, taskType, SystemTaskStatusPending).First(&task).Error; err != nil {
@@ -529,6 +536,9 @@ func ExpireStaleSystemTaskLocks(now int64) error {
 		return err
 	}
 	for _, lock := range locks {
+		if StatementTaskPaused(lock.Type) {
+			continue
+		}
 		if err := MarkSystemTaskLeaseExpired(lock.TaskID); err != nil {
 			return err
 		}

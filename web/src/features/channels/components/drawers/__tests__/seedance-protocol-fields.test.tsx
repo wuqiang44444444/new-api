@@ -50,29 +50,54 @@ function declaredVideoLabel(protocol: string): string {
   return video.label
 }
 
-function declaredAssetLabel(protocol: string): string {
+function declaredAsset(protocol: string) {
   const asset = publishedSeedanceConfiguration.assets.find(
     (asset) => asset.protocol === protocol
   )
   if (!asset) throw new Error(`missing declared asset protocol: ${protocol}`)
-  return asset.label
+  return asset
 }
 
 function SeedanceProtocolFieldsHarness(
   props: {
+    pendingUpgrade?: boolean
+    verifiedJD?: boolean
     models?: string
     modelMapping?: string
     boundaryChanges?: AssetTenantBoundaryChange[]
   } = {}
 ) {
+  const configuration = props.pendingUpgrade
+    ? {
+        ...publishedSeedanceConfiguration,
+        videos: publishedSeedanceConfiguration.videos.map((v) => ({
+          ...v,
+          videoImageAssetProtocol: undefined,
+        })),
+        pendingVersion: '1.10.1',
+        pendingImageAssets: {
+          jdcloud_modelark_v3: declaredAsset('jdcloud_assets_v1'),
+        },
+      }
+    : publishedSeedanceConfiguration
   const form = useForm<ChannelFormValues>({
     defaultValues: {
       ...CHANNEL_FORM_DEFAULT_VALUES,
       type: 67,
       models: props.models || '',
       model_mapping: props.modelMapping || '',
-      video_upstream_protocol: 'modelark_v3_volcengine',
-      asset_upstream_protocol: 'volcengine_assets_action_v2024_01_01',
+      video_upstream_protocol: props.pendingUpgrade
+        ? 'jdcloud_modelark_v3'
+        : 'modelark_v3_volcengine',
+      asset_upstream_protocol: props.pendingUpgrade
+        ? 'none'
+        : 'volcengine_assets_action_v2024_01_01',
+      ...(props.verifiedJD && {
+        video_upstream_protocol: 'jdcloud_modelark_v3',
+        asset_upstream_protocol: 'jdcloud_assets_v1',
+        asset_provider: 'ry',
+        asset_verification_mode: 'h5_redirect',
+      }),
     },
   })
 
@@ -83,7 +108,7 @@ function SeedanceProtocolFieldsHarness(
           control={form.control}
           sensitiveLocked={false}
           boundaryChanges={props.boundaryChanges}
-          configuration={publishedSeedanceConfiguration}
+          configuration={configuration}
         />
       </Form>
     </I18nextProvider>
@@ -91,6 +116,45 @@ function SeedanceProtocolFieldsHarness(
 }
 
 describe('Seedance protocol fields', () => {
+  test('undoing a tenant change restores the draft verification choice, including an explicit disable', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<SeedanceProtocolFieldsHarness verifiedJD />)
+    const mode = () =>
+      screen.getByRole('combobox', { name: 'Real-person verification' })
+    const changed = (
+      <SeedanceProtocolFieldsHarness
+        verifiedJD
+        boundaryChanges={[
+          { field: 'asset_provider', previous: 'ry', next: 'hs' },
+        ]}
+      />
+    )
+    const original = <SeedanceProtocolFieldsHarness verifiedJD />
+    expect(mode().textContent).toContain(
+      'H5 verification with required redirect'
+    )
+    const provider = screen.getByRole('textbox', { name: /Asset Provider/ })
+    await user.clear(provider)
+    await user.type(provider, 'hs')
+    rerender(changed)
+    expect(mode().hasAttribute('disabled')).toBe(true)
+    expect(mode().textContent).toContain('No real-person verification')
+    await user.clear(provider)
+    await user.type(provider, 'ry')
+    rerender(original)
+    expect(mode().hasAttribute('disabled')).toBe(false)
+    expect(mode().textContent).toContain(
+      'H5 verification with required redirect'
+    )
+    await user.click(mode())
+    await user.click(
+      await screen.findByRole('option', { name: 'No real-person verification' })
+    )
+    rerender(changed)
+    rerender(original)
+    expect(mode().textContent).toContain('No real-person verification')
+  })
+
   test('explains the channel asset boundary and lists the sharing models', () => {
     render(<SeedanceProtocolFieldsHarness models='seedance-a, seedance-b' />)
 
@@ -123,18 +187,88 @@ describe('Seedance protocol fields', () => {
     expect(screen.getByText(/default.*lumen-test/)).toBeTruthy()
   })
 
+  test('previews the upgrade fields without advertising active JD image preparation', () => {
+    render(<SeedanceProtocolFieldsHarness pendingUpgrade />)
+    expect(screen.getByText(/Before activating version 1\.10\.1/)).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: /Asset Provider/ })).toBeTruthy()
+    expect(screen.getByText(/receives image URLs directly/)).toBeTruthy()
+    expect(
+      screen.queryByText(/gateway creates upstream image assets/)
+    ).toBeNull()
+  })
+
+  test('keeps JD video image processing and routing independent of the selected library', async () => {
+    const user = userEvent.setup()
+    render(<SeedanceProtocolFieldsHarness />)
+    await user.click(
+      screen.getByRole('combobox', { name: 'Seedance Video Protocol' })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: 'JD Cloud ModelArk V3' })
+    )
+    const assets = screen.getByRole('combobox', {
+      name: 'Asset library management',
+    })
+    expect(
+      screen.getByText(/gateway creates upstream image assets/)
+    ).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: /Asset Provider/ })).toBeTruthy()
+    await user.click(assets)
+    await user.click(
+      await screen.findByRole('option', { name: 'JD Cloud Asset Library' })
+    )
+    const provider = screen.getByRole('textbox', { name: /Asset Provider/ })
+    expect(provider.getAttribute('aria-required')).toBe('true')
+    await user.type(provider, 'tdapi')
+    const verification = screen.getByRole('combobox', {
+      name: 'Real-person verification',
+    })
+    await user.click(verification)
+    await user.click(
+      await screen.findByRole('option', {
+        name: 'H5 verification without redirect',
+      })
+    )
+    expect(verification.textContent).toContain(
+      'H5 verification without redirect'
+    )
+    await user.clear(provider)
+    await user.type(provider, 'hs')
+    expect(verification.textContent).toContain('No real-person verification')
+    expect(verification.hasAttribute('disabled')).toBe(true)
+    await user.clear(provider)
+    await user.type(provider, 'tdapi')
+    expect(
+      screen.getByRole('textbox', { name: 'Provider Project' })
+    ).toBeTruthy()
+    await user.click(assets)
+    await user.click(
+      await screen.findByRole('option', { name: declaredAsset('none').label })
+    )
+    expect(
+      screen.getByText(/gateway creates upstream image assets/)
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('combobox', { name: 'Real-person verification' })
+    ).toBeNull()
+    expect(screen.getByDisplayValue('tdapi')).toBeTruthy()
+    expect(
+      screen.getByRole('textbox', { name: 'Provider Project' })
+    ).toBeTruthy()
+  })
+
   test('uses wide selectors and links the selected video provider to its asset library', async () => {
     const user = userEvent.setup()
     render(<SeedanceProtocolFieldsHarness />)
 
-    const volcengineAssetLabel = declaredAssetLabel(
+    const volcengineAssetLabel = declaredAsset(
       'volcengine_assets_action_v2024_01_01'
-    )
+    ).label
     const videoTrigger = screen.getByRole('combobox', {
       name: 'Seedance Video Protocol',
     })
     const assetTrigger = screen.getByRole('combobox', {
-      name: 'Seedance Asset Protocol',
+      name: 'Asset library management',
     })
     expect(videoTrigger.className).toContain('max-w-2xl')
     expect(assetTrigger.className).toContain('max-w-2xl')
@@ -153,7 +287,7 @@ describe('Seedance protocol fields', () => {
     ).toBeTruthy()
     expect(
       within(initialListbox).queryByRole('option', {
-        name: declaredAssetLabel('byteplus_assets_action_v2024_01_01'),
+        name: declaredAsset('byteplus_assets_action_v2024_01_01').label,
       })
     ).toBeNull()
     await user.keyboard('{Escape}')
@@ -166,7 +300,7 @@ describe('Seedance protocol fields', () => {
     )
 
     expect(assetTrigger.textContent).toContain(
-      declaredAssetLabel('moxing_volc_assets_v1')
+      declaredAsset('moxing_volc_assets_v1').label
     )
   })
 
@@ -179,14 +313,14 @@ describe('Seedance protocol fields', () => {
       name: 'Seedance Video Protocol',
     })
     const assetTrigger = screen.getByRole('combobox', {
-      name: 'Seedance Asset Protocol',
+      name: 'Asset library management',
     })
 
     await user.click(videoTrigger)
     await user.click(await screen.findByRole('option', { name: feicaiLabel }))
 
     expect(videoTrigger.textContent).toContain(feicaiLabel)
-    expect(assetTrigger.textContent).toContain(declaredAssetLabel('none'))
+    expect(assetTrigger.textContent).toContain(declaredAsset('none').label)
   })
 
   test('pairs FunCloud ModelArk V3 with the FunCloud material library', async () => {
@@ -197,7 +331,7 @@ describe('Seedance protocol fields', () => {
       name: 'Seedance Video Protocol',
     })
     const assetTrigger = screen.getByRole('combobox', {
-      name: 'Seedance Asset Protocol',
+      name: 'Asset library management',
     })
     await user.click(videoTrigger)
     await user.click(
@@ -207,13 +341,13 @@ describe('Seedance protocol fields', () => {
     )
 
     expect(assetTrigger.textContent).toContain(
-      declaredAssetLabel('funcloud_material')
+      declaredAsset('funcloud_material').label
     )
     await user.click(assetTrigger)
     const listbox = await screen.findByRole('listbox')
     expect(
       within(listbox).getByRole('option', {
-        name: declaredAssetLabel('funcloud_material'),
+        name: declaredAsset('funcloud_material').label,
       })
     ).toBeTruthy()
   })

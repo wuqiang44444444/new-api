@@ -180,6 +180,9 @@ func (t *Task) updateSeedanceObservation(fromStatus TaskStatus, unconfirmed bool
 		}
 		if !preserveDraftResult {
 			saved.PrivateData.ResultURL = t.PrivateData.ResultURL
+			if err := saved.preserveSeedanceResult(&stored); err != nil {
+				return err
+			}
 		}
 		saved.PrivateData.PollFailures = t.PrivateData.PollFailures
 		saved.PrivateData.AsyncBilling = next

@@ -90,6 +90,8 @@ type billingReportLine struct {
 }
 
 type BillingReportManifest struct {
+	Paused           bool   `json:"paused,omitempty"`
+	LastPublishedDay string `json:"last_published_day,omitempty"`
 	UsageReportRebuildStatus
 	Version        string   `json:"version"`
 	PublishedDays  int      `json:"published_days"`
@@ -144,7 +146,7 @@ func resolveBillingReport(ctx context.Context, db *gorm.DB, start, end int64, ve
 	now := common.GetTimestamp()
 	today := time.Unix(now, 0).In(UsageAnalyticsZone())
 	todayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location()).Unix()
-	report := &BillingReportManifest{Version: "-"}
+	report := &BillingReportManifest{Version: "-", Paused: BillingStatementsPaused() && jobID == ""}
 	for day := start; day <= min(end, todayStart); day += billingReportDaySeconds {
 		report.ExpectedDays++
 	}
@@ -201,6 +203,9 @@ func resolveBillingReport(ctx context.Context, db *gorm.DB, start, end int64, ve
 		}
 		row.Incomplete = row.Incomplete || issues[row.Start]
 		selected = append(selected, row)
+		if report.Paused {
+			report.LastPublishedDay = date
+		}
 		if seen[row.Start] {
 			return ctx, nil, common.NewMessage("Invalid billing report version")
 		}

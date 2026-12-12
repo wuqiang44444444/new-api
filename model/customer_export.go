@@ -260,6 +260,7 @@ func (job *CustomerExportJob) DecodeArtifact() *CustomerExportArtifact {
 }
 
 type CustomerExportJobView struct {
+	Paused          bool                    `json:"paused,omitempty"`
 	ConfirmExisting bool                    `json:"confirm_existing,omitempty"`
 	JobID           string                  `json:"job_id"`
 	UserId          int                     `json:"user_id"`
@@ -281,6 +282,7 @@ type CustomerExportJobView struct {
 // ToView 是客户安全的任务投影：不暴露执行器、槽位或内部状态列。
 func (job *CustomerExportJob) ToView() CustomerExportJobView {
 	view := CustomerExportJobView{
+		Paused:          StatementExportPaused(job.JobType),
 		ConfirmExisting: job.ConfirmExisting,
 		JobID:           job.JobID,
 		UserId:          job.UserId,
@@ -334,6 +336,9 @@ func CreateCustomerExportJob(userId int, targetUserId int, jobType string, filte
 }
 
 func createCustomerExportJob(userId int, targetUserId int, jobType string, filters CustomerExportFilters, reuse CustomerExportReuse, newJobError error) (*CustomerExportJob, bool, error) {
+	if StatementExportPaused(jobType) {
+		return nil, false, ErrBillingStatementMaintenanceActive
+	}
 	filtersText, err := common.Marshal(filters)
 	if err != nil {
 		return nil, false, err
@@ -352,6 +357,11 @@ func createCustomerExportJob(userId int, targetUserId int, jobType string, filte
 func createCustomerExportJobOnce(userId int, targetUserId int, jobType string, filtersText string, activeKey string, lastAttempt bool, reuse CustomerExportReuse, filters CustomerExportFilters, newJobError error) (*CustomerExportJob, bool, error) {
 	var created *CustomerExportJob
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if BillingStatementsPaused() {
+			if err := parkStatementExports(tx); err != nil {
+				return err
+			}
+		}
 		var existing CustomerExportJob
 		activeErr := tx.Where("active_key = ?", activeKey).First(&existing).Error
 		if activeErr != nil && !errors.Is(activeErr, gorm.ErrRecordNotFound) {
@@ -524,6 +534,9 @@ func CancelCustomerExportJob(jobID string, userId int) (*CustomerExportJob, erro
 	if err != nil {
 		return nil, err
 	}
+	if StatementExportPaused(job.JobType) {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	switch job.Status {
 	case CustomerExportJobStatusQueued:
 		err = DB.Transaction(func(tx *gorm.DB) error {
@@ -588,7 +601,7 @@ func freeCustomerExportSlot(tx *gorm.DB, jobID string) error {
 // 全站唯一的源数据读取器（SystemTask 类型租约），认领同时校验槽位仍然在握。
 func ClaimNextQueuedCustomerExportJob(executor string, leaseUntil int64, maxQueueWaitSeconds int64) (*CustomerExportJob, error) {
 	var jobs []*CustomerExportJob
-	if err := DB.Where("status = ?", CustomerExportJobStatusQueued).Order("updated_at asc, id asc").Limit(5).Find(&jobs).Error; err != nil {
+	if err := runnableCustomerExports(DB).Where("status = ?", CustomerExportJobStatusQueued).Order("updated_at asc, id asc").Limit(5).Find(&jobs).Error; err != nil {
 		return nil, err
 	}
 	now := common.GetTimestamp()
@@ -683,7 +696,7 @@ func UpdateCustomerExportProgress(ctx context.Context, jobID string, executor st
 // 重新唤醒下一轮。
 func CountQueuedCustomerExportJobs() (int64, error) {
 	var count int64
-	err := DB.Model(&CustomerExportJob{}).Where("status = ?", CustomerExportJobStatusQueued).Count(&count).Error
+	err := runnableCustomerExports(DB.Model(&CustomerExportJob{})).Where("status = ?", CustomerExportJobStatusQueued).Count(&count).Error
 	return count, err
 }
 
@@ -722,7 +735,7 @@ func FinishCustomerExportJob(jobID string, executor string, status CustomerExpor
 			updates["artifact"] = string(artifactText)
 			updates["expires_at"] = artifact.ExpiresAt
 		}
-		query := tx.Model(&CustomerExportJob{}).Where("job_id = ? AND status IN ?", jobID, []CustomerExportJobStatus{CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait})
+		query := runnableCustomerExports(tx.Model(&CustomerExportJob{})).Where("job_id = ? AND status IN ?", jobID, []CustomerExportJobStatus{CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait})
 		if executor != "" {
 			query = query.Where("executor = ?", executor)
 		}
@@ -748,7 +761,7 @@ func FinishCustomerExportJob(jobID string, executor string, status CustomerExpor
 func FailCustomerExportJobById(jobID string, errorCode string, errorMessage string) (bool, error) {
 	var failed bool
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&CustomerExportJob{}).
+		result := runnableCustomerExports(tx.Model(&CustomerExportJob{})).
 			Where("job_id = ? AND (status = ? OR (status IN ? AND lease_until <= ?))", jobID, CustomerExportJobStatusQueued, []CustomerExportJobStatus{CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait}, common.GetTimestamp()).
 			Updates(map[string]any{
 				"status":      CustomerExportJobStatusFailed,
@@ -781,7 +794,7 @@ func FailCustomerExportJobById(jobID string, errorCode string, errorMessage stri
 // persisted checkpoints and terminates other interrupted exports.
 func RecoverInterruptedCustomerExportJobs(now int64) (int64, error) {
 	var expired []*CustomerExportJob
-	if err := DB.Where("status IN ? AND lease_until > 0 AND lease_until < ?", []CustomerExportJobStatus{CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait}, now).Limit(100).Find(&expired).Error; err != nil {
+	if err := runnableCustomerExports(DB).Where("status IN ? AND lease_until > 0 AND lease_until < ?", []CustomerExportJobStatus{CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait}, now).Limit(100).Find(&expired).Error; err != nil {
 		return 0, err
 	}
 	var recovered int64
@@ -840,7 +853,7 @@ func FindExpiredCustomerExportArtifacts(limit int) ([]*CustomerExportJob, error)
 		limit = 20
 	}
 	var jobs []*CustomerExportJob
-	err := DB.Where("status IN ? AND artifact <> ''", []CustomerExportJobStatus{CustomerExportJobStatusExpired, CustomerExportJobStatusFailed, CustomerExportJobStatusCancelled}).Order("cleanup_attempt_at asc, id asc").Limit(limit).Find(&jobs).Error
+	err := runnableCustomerExports(DB).Where("status IN ? AND artifact <> ''", []CustomerExportJobStatus{CustomerExportJobStatusExpired, CustomerExportJobStatusFailed, CustomerExportJobStatusCancelled}).Order("cleanup_attempt_at asc, id asc").Limit(limit).Find(&jobs).Error
 	return jobs, err
 }
 
@@ -880,7 +893,7 @@ func SaveCustomerExportCleanupRemainder(ctx context.Context, jobID string, remai
 
 // CleanupCustomerExportJobRecords 删除超过保留期的终态任务行；仅限终态。
 func CleanupCustomerExportJobRecords(now int64, retentionSeconds int64) (int64, error) {
-	result := DB.Where("artifact = '' AND status IN ? AND finished_at > 0 AND finished_at < ?", []CustomerExportJobStatus{
+	result := runnableCustomerExports(DB).Where("artifact = '' AND status IN ? AND finished_at > 0 AND finished_at < ?", []CustomerExportJobStatus{
 		CustomerExportJobStatusSucceeded, CustomerExportJobStatusFailed,
 		CustomerExportJobStatusCancelled, CustomerExportJobStatusExpired,
 	}, now-retentionSeconds).Delete(&CustomerExportJob{})

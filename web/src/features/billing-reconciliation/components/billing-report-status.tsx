@@ -31,6 +31,19 @@ export function BillingReportStatus({
 
   return (
     <div className='flex min-w-0 flex-wrap items-center gap-2'>
+      {!snapshot && report.paused && (
+        <span role='status' className='text-muted-foreground text-sm'>
+          {t(
+            'Billing records are under maintenance. Try again when maintenance ends.'
+          )}
+          {report.last_published_day && (
+            <>
+              {' '}
+              {t('Data as of {{time}}', { time: report.last_published_day })}
+            </>
+          )}
+        </span>
+      )}
       <Badge variant='outline' className={reportBadgeClassName}>
         {snapshot ? (
           t('Snapshot covers {{published}} of {{expected}} days', {

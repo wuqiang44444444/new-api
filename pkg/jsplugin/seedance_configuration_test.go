@@ -62,6 +62,8 @@ func TestSeedanceConfigurationRejectsInvalidDeclarations(t *testing.T) {
 		{"missing declaration", seedanceConfigurationFixture, "null", "must be an object"},
 		{"native routing injection", "videos: [", `models: ["native-model"], videos: [`, "unknown field"},
 		{"secret value injection", `credential: "asset_key_pair"`, `credential: "asset_key_pair", secret: "not-a-real-secret"`, "unknown field"},
+		{"verification without operation", `credential: "asset_key_pair"`, `credential: "asset_key_pair", verification: {redirect:"required"}`, "invalid asset verification"},
+		{"custom verification mapping", `credential: "asset_key_pair"`, `credential: "asset_key_pair", verification: {callbackField:"url"}`, "unknown field"},
 		{"arbitrary auth slot", `credential: "asset_key_pair"`, `credential: "custom_auth"`, "credential slot"},
 		{"arbitrary field", `project: {required: true}`, `project: {required: true, script: "value"}`, "unknown field"},
 		{"unimplemented asset operation", `protocol: "test_assets"`, `protocol: "missing_assets"`, "unsupported asset configuration"},

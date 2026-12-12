@@ -32,12 +32,12 @@ func recordVideoResultStorageHealth(ctx context.Context, now int64) error {
 	}
 	if backlog == 0 {
 		gapCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		hasGap, err := model.HasHostedVideoResultGap(gapCtx, videoResultTransferPlatforms, now-int64(videoResultSweepWindow.Seconds()))
+		gaps, err := model.FindVideoResultRegistrationGaps(gapCtx, videoResultTransferPlatforms, now-int64(videoResultSweepWindow.Seconds()), 1)
 		cancel()
 		if err != nil {
 			return err
 		}
-		if !hasGap {
+		if len(gaps) == 0 {
 			return model.CloseResourceAlert(ctx, key, now)
 		}
 	}

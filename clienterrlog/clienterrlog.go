@@ -20,6 +20,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 )
 
@@ -205,11 +206,14 @@ func (r *requestReport) merge(report Report) {
 	// upstream_*/provider_code belong to the asset upstream safety diagnostics.
 	for _, key := range []string{"asset_kind", "media_type", "group_kind", "operation", "field", "source_status", "source_content_type", "required_min_ttl_seconds", "decoded_width", "decoded_height",
 		"contract_id", "contract_version", "candidates_total", "candidates_blocked",
-		"upstream_status", "provider_code", "upstream_stage"} {
+		"upstream_status", "provider_code", "upstream_stage", "provider_message"} {
 		if _, exists := r.detail[key]; exists {
 			continue
 		}
 		value := SanitizeLogValue(report.Detail[key], 128)
+		if key == "provider_message" {
+			value = strings.Join(strings.Fields(common.PublicTaskErrorMessage(report.Detail[key])), " ")
+		}
 		if value == "" {
 			continue
 		}

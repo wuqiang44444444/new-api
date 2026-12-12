@@ -73,7 +73,7 @@ func dailyReportLogQuery(ctx context.Context, start, end, upper int64, types []i
 func dailyReportKnownLogCleanup(ctx context.Context, db *gorm.DB, start int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if ShouldTrackBillingStatementRevision() {
+	if billingRetentionReadable() {
 		var partial int64
 		if err := db.WithContext(ctx).Model(&BillingStatementRetention{}).
 			Where("period_start = ? AND status = ?", naturalMonthStartAt(start), BillingStatementRetentionPartial).

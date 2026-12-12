@@ -57,6 +57,8 @@ func defaultAssetGroupChannel(c *gin.Context) (*model.Channel, bool) {
 
 func writeDefaultAssetGroupError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, model.ErrDefaultAssetGroupBusy):
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "Default asset group configuration in progress", "error_code": "default_asset_group_busy"})
 	case errors.Is(err, service.ErrUnsupportedAssetOperation), errors.Is(err, service.ErrAssetLibraryUnsupported):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
 			"success": false, "message": "asset group operation is not supported by this channel", "error_code": "unsupported_asset_operation",

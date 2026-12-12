@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-12
 ---
 
 # API Key 用量账单使用指南
@@ -41,14 +41,14 @@ last-reviewed: 2026-11-12
 
 月账单接口使用 `start_timestamp` 和 `end_timestamp`（Unix 秒），表示北京时间自然月的开始
 及月末最后一秒，两端都包含。可用 `token_id` 和 `model_name` 缩小查询范围。日报下钻和导出保留页面所用版本，正式版本按相应版本入口读取。
-筛选、版本及导出合同见[客户与上游对账架构](../20-architecture/账单计费-客户与上游对账架构.md)。
+筛选、版本及导出合同见[客户账单与月结架构](../20-architecture/账单计费-客户账单与月结架构.md)。
 
 ## 4. 已接入旧用量接口的调用方
 
 `GET /api/billing/self` 和 `GET /api/billing/self/breakdown` 保留周期查询。二者使用
 `start_timestamp`、`end_timestamp`（Unix 秒，跨度最长 31 天），可按 `token_id` 和
-`model_name` 筛选。该接口的基础金额口径和日志构成适用于原调用方，详见
-[API Key 用量账单架构](../20-architecture/账单计费-APIKEY用量账单架构.md)。
+`model_name` 筛选。显式传入的 `token_id` 必须为正。该接口的基础金额口径和日志构成适用于原调用方，详见
+[旧自助接口合同](../20-architecture/账单计费-客户账单与月结架构.md#8-旧自助接口合同)。
 
 ## 5. 数据边界
 

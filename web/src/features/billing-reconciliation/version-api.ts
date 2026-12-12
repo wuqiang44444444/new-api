@@ -65,6 +65,7 @@ export type BillingStatementVersionInfo = {
 
 export type BillingStatementVersionMonthStatus = BillingStatementRetention & {
   maintenance_active?: boolean
+  paused?: boolean
   topology_ok: boolean
   current_version: BillingStatementVersionInfo | null
   active_draft: BillingStatementVersionInfo | null

@@ -25,6 +25,10 @@ func PostRootUpstreamCancellationBindings(c *gin.Context) {
 }
 
 func reviewAdminUpstreamCancellations(c *gin.Context, syncUsage, bindHistorical bool) {
+	if (syncUsage || bindHistorical) && model.BillingStatementsPaused() {
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, model.ErrBillingStatementMaintenanceActive)
+		return
+	}
 	period, ok := parseBillingReconciliationPeriod(c)
 	if !ok {
 		return

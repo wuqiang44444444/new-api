@@ -36,12 +36,10 @@ func GetChannelDefaultAssetGroupStatus(channel *model.Channel) (ChannelDefaultAs
 	if channel == nil || channel.Type != constant.ChannelTypeSeedanceLink {
 		return status, ErrAssetUpstreamUnavailable
 	}
-	// 仅明确的"无素材协议"直接表达不适用。其余协议必须经同一次固定声明与
-	// adapter 判定；声明缺失时明确失败，不伪装为"配置正常但不需要默认组"。
-	if settings := channel.GetOtherSettings(); settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone {
+	adapter, err := seedanceAssetAdapterWithRevision(channel, 0, "", nil, true)
+	if err == ErrAssetLibraryUnsupported {
 		return status, nil
 	}
-	adapter, err := seedanceAssetAdapter(channel, 0, "")
 	if err != nil {
 		return status, err
 	}
@@ -56,7 +54,7 @@ func GetChannelDefaultAssetGroupStatus(channel *model.Channel) (ChannelDefaultAs
 		return status, nil
 	}
 	status.Supported = true
-	record, err := model.GetChannelDefaultAssetGroup(channel.Id)
+	record, err := channel.DefaultAssetGroup(context.Background())
 	if err != nil {
 		return status, err
 	}
@@ -66,7 +64,7 @@ func GetChannelDefaultAssetGroupStatus(channel *model.Channel) (ChannelDefaultAs
 
 func CreateOrReuseChannelDefaultAssetGroup(ctx context.Context, channel *model.Channel) (ChannelDefaultAssetGroupResult, error) {
 	status := ChannelDefaultAssetGroupStatus{Name: DefaultAssetGroupName}
-	adapter, err := seedanceAssetAdapter(channel, 0, "")
+	adapter, err := seedanceAssetAdapterWithRevision(channel, 0, "", nil, true)
 	if err != nil {
 		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, err
 	}
@@ -82,11 +80,13 @@ func CreateOrReuseChannelDefaultAssetGroup(ctx context.Context, channel *model.C
 		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, ErrUnsupportedAssetOperation
 	}
 	status.Supported = true
-	providerGroupID, action, err := createOrReuseDefaultAssetGroup(ctx, channel, groupAdapter)
+	action := DefaultAssetGroupActionReused
+	err = channel.ConfigureDefaultAssetGroup(ctx, func() (string, error) {
+		id, decision, err := createOrReuseDefaultAssetGroup(ctx, channel, groupAdapter)
+		action = decision
+		return id, err
+	})
 	if err != nil {
-		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, err
-	}
-	if err := model.SaveChannelDefaultAssetGroup(channel.Id, providerGroupID); err != nil {
 		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, err
 	}
 	status.Configured = true

@@ -162,6 +162,9 @@ func AcquireBillingStatementCorrectionDraft(ctx context.Context, userId int, per
 // MarkBillingStatementDraftCleaning 把失效/失败/已取消草稿原子标记为清理中（方案 12.3）。
 // 条件更新保证与确认/放弃并发时不会误标可确认草稿；返回是否命中。
 func MarkBillingStatementDraftCleaning(ctx context.Context, draftPublicId string, actorId int) (bool, error) {
+	if BillingStatementsPaused() {
+		return false, ErrBillingStatementMaintenanceActive
+	}
 	var draft BillingStatementVersion
 	if err := DB.WithContext(ctx).Where("draft_public_id = ?", draftPublicId).First(&draft).Error; err != nil {
 		return false, err
@@ -205,6 +208,9 @@ func MarkBillingStatementDraftCleaning(ctx context.Context, draftPublicId string
 // DeleteBillingStatementDraftFactsTx 在事务内删除清理中草稿的明细与产物清单行，
 // 返回产物对象键供事务外删除对象；对象删除失败保留引用，不先删记录（方案 12.4）。
 func DeleteBillingStatementDraftFactsTx(ctx context.Context, tx *gorm.DB, draftPublicId string) ([]string, error) {
+	if BillingStatementsPaused() {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	var v BillingStatementVersion
 	if err := tx.WithContext(ctx).Where("draft_public_id = ?", draftPublicId).First(&v).Error; err != nil {
 		return nil, err

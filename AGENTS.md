@@ -12,7 +12,7 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 
 - **Backend**: Go 1.22+, Gin web framework, GORM v2 ORM
 - **Frontend**: React 19, TypeScript, Rsbuild, Base UI, Tailwind CSS
-- **Databases**: SQLite, MySQL, PostgreSQL (all three must be supported)
+- **Databases**: PostgreSQL 18.4 (primary), SQLite (secondary), MySQL 8.0 (preferred MySQL version)
 - **Cache**: Redis (go-redis) + in-memory cache
 - **Auth**: JWT, WebAuthn/Passkeys, OAuth (GitHub, Discord, OIDC, etc.)
 - **Frontend package manager**: Bun (preferred over npm/yarn/pnpm)
@@ -47,7 +47,8 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 - **Link 类型化合同**：Link 只承载本地明确支持的扩展入口。Seedance 由专用 ChannelType 和代码协议
   注册表达；技术人员线下审核模型兼容性，管理员按明确结论配置。
 - **统一北向协议优先**：Link 视频创建以官方 ModelArk V3 接口为标准，校验职责见[硬约束第 2 节](docs/00-context/硬约束.md#2-原生能力与-link-边界)。南向代码 adapter 必须吸收
-  Provider 的字段、路径和必填性差异，不得要求客户按 Provider 或模型改变请求结构。该规则不允许透传
+  Provider 的字段、路径和必要调用差异。网关只做合同结构、鉴权、资源与资金安全所需校验，
+  不要求客户按供应商改变请求结构，不代上游审核内容、推断标准参数适用性或预查客户的上游引用。该规则不允许透传
   合同外 Provider 私有参数，也不允许静默改变其它北向字段语义。
 - 两类能力可以共享鉴权、渠道、Task、计费、资源和日志底座，但不得互相推断、兼容降级或建立第二套公共状态。
 
@@ -60,11 +61,11 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
   内容 hash 等价证明、Link Access Plan 或候选交集。
 - Seedance 的 Channel 模型清单描述其专用路由；它不写入 NEWAPI 原生 Ability 或通用分发缓存。
   模型发现与价格接口只读取等价投影。Task、create attempt、计费和审计快照描述已经发生的事实；
-  素材控制面是调用方自管的无状态单资源代理，不建立客户 Asset/AssetGroup 事实；每个支持普通 AIGC
+  上游素材库按调用方自管的无状态单资源代理履约，不建立客户 Asset/AssetGroup 事实；每个支持普通 AIGC
   素材组的 Channel 可以保存一个内部默认 Provider group ID，但它只是南向履约配置。
 - 本站托管素材库按 `user_id` 保存并共享素材与组，Seedance 与 MiniMax 的 ModelArk V3 模型默认可用。
   素材 API 要求客户模型并检查访问权限。库接受的图片、MP3、WAV 和 MP4 由全站统一定义，生成遵循目标模型媒体合同。
-  素材和组的管理模式由管理员通过渠道素材协议统一选择。托管引用在 hold 前校验、冻结并签名。
+  托管引用在 hold 前校验、冻结并签名。
   删除只停止新引用。FunCloud V3 adapter 南向仍固定启用真人模式。
 - 客户模型可使用部署方自定义名称。`model_mapping` 解析客户模型到上游模型，允许的上游 ID 以所选
   插件声明为准。MiniMax Link 的 `configured` 协议由管理员独立维护渠道模型与映射，按客户模型查一次映射，
@@ -146,7 +147,10 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 
 Do NOT directly import or call `encoding/json` in business code. `json.RawMessage`, `json.Number`, and other type definitions from `encoding/json` may still be referenced as types, but actual marshal/unmarshal calls must go through `common.*`.
 
-**Database compatibility:** All database code MUST work with SQLite, MySQL >= 5.7.8, and PostgreSQL >= 9.6 simultaneously.
+**Database priority and compatibility:** Prioritize PostgreSQL 18.4 for design, debugging, and verification, followed by SQLite.
+Use MySQL 8.0 by default for MySQL compatibility checks.
+All database code and migrations MUST remain compatible with PostgreSQL >= 9.6, SQLite, and MySQL >= 5.7.8.
+SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
 
 - Prefer GORM methods (`Create`, `Find`, `Where`, `Updates`, etc.) over raw SQL.
 - Let GORM handle primary key generation; do not use `AUTO_INCREMENT` or `SERIAL` directly.
@@ -198,18 +202,26 @@ Do NOT directly import or call `encoding/json` in business code. `json.RawMessag
   素材和计费事实，不因当前配置、凭据或价格变化而重新选渠或重解释。
 - 预扣、结算、差额、退款和补偿必须幂等。客户退款与 Provider exposure 分账；Provider 金额未知时必须保持未知，不得以客户 quota 冒充供应商成本。
 
-**Link stateless asset proxy:**
+**Link 素材库与视频生成：**
+
+- 素材库只有「本站托管素材库」和「上游素材库」两类。所有接入统一素材合同的渠道共用前者；
+  上游支持时管理员可改选后者。素材和组共用一个选择，不按供应商另立类别。
+- 管理选择只决定素材 API 和公开元数据。视频输入由已选渠道的南向适配器处理，不新增客户参数、
+  管理开关或第二套协议。已登记的适配可在当次请求内对图片去重、创建上游素材并查询本次创建结果，边界见
+  [硬约束第 5 节](docs/00-context/硬约束.md#5-link-素材与真人认证代理)。
+
+**上游素材库的无状态代理：**
 
 - `/v1/assets` 只提供带客户 `model` 的单资源创建、查询、已验证更新或删除；`/v1/asset-groups` 只提供
   创建与单项查询，不提供列表、更新或删除。平台不主动删除素材组；确需清理由 Provider 管理员执行。
   平台按客户模型选择唯一 Seedance Channel，并由其 `asset_upstream_protocol` adapter 调用 Provider。
 - 素材和素材组 ID 是 Provider 返回的不透明 ID；平台可返回 `asset://<opaque-id>`，但不得返回 Provider
   名称、Channel ID、账号、Region/Project、协议细节或上游原始模型。调用方保存 `model + id + reference`。
-- 视频请求中的 `asset://<opaque-id>` 不查询本地数据库，也不验证所有权、应用、状态、模型、Channel、
+- 视频请求中客户已有的上游引用 `asset://<opaque-id>` 不查询本地数据库，也不验证所有权、应用、状态、模型、Channel、
   账号或 Provider 作用域；所选视频 adapter 原样接收引用，最终兼容性由 Provider 判定。本站托管素材与
   Synlink/Vidu 不支持 opaque 引用的已登记例外以 `docs/00-context/硬约束.md` 第 5 节为准。
-- 平台不建立客户 Asset/AssetGroup、素材 binding、resolver、列表索引、跨 Provider 探测、fallback、
-  迁移或自动物化。允许每个支持普通 AIGC 素材组的 Channel 保存一个固定名称
+- 平台不建立上游客户素材目录、跨请求映射、resolver 或迁移机制，不探测或回退到其他 Provider。
+  允许每个支持普通 AIGC 素材组的 Channel 保存一个固定名称
   `aigctokenaigeneral` 的内部默认 Provider group ID；它不是客户资源，也不得扩展成通用 AssetGroup
   表、列表、所有权或状态机。错误 Provider ID 只发送给客户模型选定的 Provider；失败按脱敏统一错误
   返回，不换渠道。
@@ -233,7 +245,7 @@ Do NOT directly import or call `encoding/json` in business code. `json.RawMessag
 
 - 不得提交、记录或输出密钥、Token、Cookie、支付凭据、生产配置、完整签名 URL、Task 私有数据或原始 Provider 响应。显式启用的私有加密请求证据与 Admin/Root 单条授权读取按 `docs/00-context/硬约束.md` 第 6 节执行；例外不扩展到普通日志、业务字段或公开接口。
   Link 视频结果授权交付的地址例外及日志脱敏边界见硬约束第 6 节。
-- Task、资金及平台持久化客户资源必须按 `user_id + app_id` 隔离；无状态素材代理不建立平台资源所有权，
+- Task 和资金按 `user_id + app_id` 隔离。本站托管素材与组按 `user_id` 隔离。上游素材库不建立平台所有权，
   由受信应用自行管理其 Provider opaque ID。Channel 默认素材组 ID 是渠道基础设施配置，不是客户资源。
 - 主数据库是合同、Task、资金、资源和授权的持久化事实源；Redis、进程缓存和前端状态必须可重建，不得成为唯一权威。
 

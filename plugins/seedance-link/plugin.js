@@ -562,7 +562,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.8.4",
+  version: "1.11.2",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -587,7 +587,8 @@ export const meta = {
         models: Object.keys(JDCLOUD_MODEL_METADATA),
         modelMetadata: JDCLOUD_MODEL_METADATA,
         defaultModelMetadata: JDCLOUD_DEFAULT_MODEL_METADATA,
-        assetProtocols: ["none", "jdcloud_ry_assets_v1"],
+        assetProtocols: ["none", "jdcloud_assets_v1"],
+        videoImageAssetProtocol: "jdcloud_assets_v1",
         defaultAssetProtocol: "none",
       },
       {
@@ -693,8 +694,14 @@ export const meta = {
     ],
     assets: [
       {
-        protocol: "jdcloud_ry_assets_v1",
-        label: "JD Cloud RY Asset Library",
+        protocol: "jdcloud_assets_v1",
+        label: "JD Cloud Asset Library",
+        verification: {
+          modes: ["h5_redirect", "h5_no_redirect"],
+          excludedProviders: ["hs"],
+          redirectRequiredProviders: ["ry"],
+          media: ["image"],
+        },
         credential: "channel",
         groupPolicy: "default_fallback",
         project: { required: false },
@@ -727,6 +734,7 @@ export const meta = {
       {
         protocol: "cmcc_aicc_assets_v2",
         label: "CMCC AICC Assets V2",
+        verification: { redirect: "unsupported" },
         credential: "asset_key_pair",
         groupPolicy: "default_fallback",
         connectivity: true,
@@ -801,6 +809,7 @@ export const meta = {
       {
         protocol: "byteplus_assets_action_v2024_01_01",
         label: "BytePlus Official Assets",
+        verification: { redirect: "required" },
         groupPolicy: "default_fallback",
         groupSearch: true,
         connectivity: true,
@@ -819,6 +828,7 @@ export const meta = {
       {
         protocol: "volcengine_assets_action_v2024_01_01",
         label: "Volcengine Official Assets",
+        verification: { redirect: "required" },
         groupPolicy: "default_fallback",
         groupSearch: true,
         connectivity: true,
@@ -1139,7 +1149,7 @@ export const seedanceAssets = {
   cmcc_aicc_assets_v2: { buildRequest: buildCMCCAssetRequest, parseResponse: parseCMCCAssetResponse },
   tokensave_assets_v1: { buildRequest: buildTokenSaveAssetRequest, parseResponse: parseTokenSaveAssetResponse },
   moxing_volc_assets_v1: { buildRequest: buildMoxingAssetRequest, parseResponse: parseMoxingAssetResponse },
-  jdcloud_ry_assets_v1: { buildRequest: buildJDCloudRYAssetRequest, parseResponse: parseJDCloudRYAssetResponse },
+  jdcloud_assets_v1: { buildRequest: buildJDCloudAssetRequest, parseResponse: parseJDCloudAssetResponse },
   nexhina_ark_assets_v1: { buildRequest: buildNexhinaAssetRequest, parseResponse: parseNexhinaAssetResponse },
   ark_assets_v1: { buildRequest: buildArkAssetRequest, parseResponse: parseArkAssetResponse },
   byteplus_assets_action_v2024_01_01: { buildRequest: buildOfficialAssetRequest, parseResponse: parseOfficialAssetResponse },
@@ -1195,7 +1205,7 @@ function buildOfficialAssetRequest(input) {
     }
     case "create_verification":
       action = "CreateVisualValidateSession";
-      body.CallbackURL = request.RedirectURL;
+      if (request.RedirectURL) body.CallbackURL = request.RedirectURL;
       break;
     case "get_verification":
     case "get_verification_session":
@@ -1208,19 +1218,89 @@ function buildOfficialAssetRequest(input) {
   return { action, body };
 }
 
-function buildJDCloudRYAssetRequest(input) {
+function buildJDCloudAssetRequest(input) {
   const { action, body } = buildOfficialAssetRequest(input);
-  return { method: "POST", path: "/v1/asset/" + action + "?provider=ry", body };
+  if (!input.queryProvider) throw new Error("missing JD asset provider");
+  return { method: "POST", path: "/v1/asset/" + action + "?provider=" + input.queryProvider, body };
 }
 
-function parseJDCloudRYAssetResponse(input) {
+function parseJDCloudAssetResponse(input) {
   const raw = JSON.parse(input.body);
+  // Internal preparation has no client-visible asset. Preserve the business
+  // error for the host without changing the public asset API response shape.
+  if (input.request.videoImage) {
+    const failure = raw?.ResponseMetadata?.Error ?? raw?.Error ?? raw?.error ?? raw?.Result?.Error;
+    if (failure && typeof failure === "object" && Object.keys(failure).length) {
+      if (raw?.Result?.Status?.trim().toLowerCase() === "active") throw new Error("conflicting asset result");
+      const code = failure.Code || failure.code || failure.CodeN;
+      const message = failure.Message ?? failure.message;
+      if (typeof code === "string" || Number.isSafeInteger(code) || typeof message === "string") {
+        return { videoImageError: {
+          code: typeof code === "string" || Number.isSafeInteger(code) ? String(code) : "",
+          message: typeof message === "string" ? message : "",
+          id: strictOptionalString(raw?.Result, "Id"),
+        } };
+      }
+      throw new Error("invalid asset error");
+    }
+    if (raw?.Result?.Status?.trim().toLowerCase() === "failed") {
+      const result = officialAssetResult(raw.Result);
+      if (input.operation === "get_asset" && result.ResourceID !== input.request.id) throw new Error("asset error ID mismatch");
+      return { videoImageError: { id: result.ResourceID, code: result.ErrorCode, message: result.ErrorMessage } };
+    }
+  }
+  if (input.operation === "get_verification" && input.queryProvider.toLowerCase() === "ry") {
+    // An unscanned session can produce either reply. Neither proves expiry
+    // or an in-progress verification. Match only the observed envelopes.
+    const error = raw?.error;
+    if (
+      input.status === 400 && error?.code === 400 && error.status === "FAILED_RESPONSE" &&
+      raw.result == null && Object.keys(raw).every(key => ["error", "result", "requestId"].includes(key)) &&
+      typeof error.message === "string" &&
+      /\bNotFound\.[A-Za-z0-9]+: The specified [A-Za-z]+ Visual Face token is not found\./.test(error.message)
+    ) {
+      return { httpError: { sessionUnavailable: true } };
+    }
+    if (
+      input.status === 200 && raw?.ResponseMetadata?.Action === "GetVisualValidateResult" &&
+      !raw.ResponseMetadata.Error && Object.keys(raw).length === 2 &&
+      raw.Result?.GroupId === "" && Object.keys(raw.Result).length === 1
+    ) {
+      return { sessionUnavailable: true };
+    }
+  }
   const output = parseOfficialAssetResponse(input, raw);
-  if (!output.result) return output;
+  if (!output.result) {
+    if (
+      input.operation === "get_verification" &&
+      input.status === 400 &&
+      input.queryProvider.toLowerCase() === "nexus" &&
+      output.httpError?.code === "C400999" &&
+      !raw?.Result?.GroupId
+    ) {
+      output.httpError.sessionUnavailable = true;
+    }
+    return output;
+  }
   const item = raw?.Result;
+  if (!item || raw.Error || raw.error) throw new Error("invalid JD asset result");
+  if (input.operation.includes("verification")) return output;
+  if (
+    input.request.videoImage &&
+    (raw.Error || raw.error || item?.Error || (input.operation === "get_asset" && !trimSpace(strictOptionalString(item, "Status"))))
+  ) {
+    throw new Error("invalid video image result");
+  }
   const id = strictOptionalString(item, "Id");
   if (!trimSpace(id)) throw new Error("invalid JD asset result ID");
   if (input.operation === "create_asset" || input.operation === "get_asset") {
+    if (!input.request.videoImage) {
+      const status = output.result.Status;
+      if (input.operation === "get_asset" && (id !== input.request.id || !trimSpace(strictOptionalString(item, "Status")))) throw new Error("invalid JD asset identity or status");
+      if (!["active", "processing", "failed"].includes(status)) throw new Error("unknown JD asset status");
+      if (status !== "failed" && (item.Error || output.result.ErrorCode || output.result.ErrorMessage)) throw new Error("conflicting JD asset result");
+      if (status === "failed" && !output.result.ErrorCode) output.result.ErrorCode = strictOptionalString(item.Error, "Code");
+    }
     output.result.GroupID = strictOptionalString(item, "GroupId");
   }
   return output;
@@ -1295,6 +1375,23 @@ function officialGroupResult(item) {
   };
 }
 
+// Only the creation response describes the lifetime of this H5 entry.
+// A later lookup can succeed after the H5 entry expires.
+function verificationExpiry(input, absolute, seconds) {
+  if (input.operation !== "create_verification") return 0;
+  const max = 253402300799;
+  if (seconds !== undefined && (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > max - input.now)) throw new Error("invalid verification duration");
+  if (absolute !== undefined) {
+    if (!Number.isSafeInteger(absolute) || absolute <= input.now || absolute > max) throw new Error("invalid verification expiry");
+    return absolute;
+  }
+  return seconds === undefined ? 0 : input.now + seconds;
+}
+
+function checkVerificationErrors(item) {
+  if (item?.Error || item?.error || item?.ErrorCode || item?.error_code || item?.ResponseMetadata?.Error) throw new Error("conflicting verification response");
+}
+
 function parseOfficialAssetResponse(input, raw = JSON.parse(input.body)) {
   if (raw != null && (typeof raw !== "object" || Array.isArray(raw))) throw new Error("invalid asset response");
   const metadataError = raw && raw.ResponseMetadata && raw.ResponseMetadata.Error;
@@ -1313,6 +1410,10 @@ function parseOfficialAssetResponse(input, raw = JSON.parse(input.body)) {
   const result = raw && Object.prototype.hasOwnProperty.call(raw, "Result") ? raw.Result : raw;
   if (result != null && (typeof result !== "object" || Array.isArray(result))) throw new Error("invalid asset response");
   const item = result || {};
+  if (input.operation.includes("verification")) {
+    checkVerificationErrors(raw);
+    checkVerificationErrors(item);
+  }
   switch (input.operation) {
     case "delete_asset":
       return { result: {} };
@@ -1342,14 +1443,17 @@ function parseOfficialAssetResponse(input, raw = JSON.parse(input.body)) {
         result: {
           SessionID: strictOptionalString(item, "BytedToken"),
           H5URL: strictOptionalString(item, "H5Link"),
-          Status: "verifying",
-          ExpiresAt: input.now + 1800,
+          Status: strictOptionalString(item, "Status") || "verifying",
+          GroupID: strictOptionalString(item, "GroupId"),
+          ExpiresAt: verificationExpiry(input, item.ExpiresAt, item.ExpiresIn),
         },
       };
     case "get_verification":
     case "get_verification_session": {
       const id = strictOptionalString(item, "GroupId");
-      return { result: { GroupID: id, Status: id ? "active" : "verifying" } };
+      const status = strictOptionalString(item, "Status");
+      if (!status && !trimSpace(id)) throw new Error("missing verification result");
+      return { result: { SessionID: strictOptionalString(item, "BytedToken"), GroupID: id, Status: status || "active" } };
     }
     default:
       throw new Error("unsupported_asset_operation");
@@ -1450,16 +1554,18 @@ function assetMediaType(value) {
 function parseArkAssetResponse(input) {
   if (input.operation === "delete_asset" || input.operation === "list_assets") return { result: {} };
   const item = JSON.parse(input.body);
-  if (input.operation.includes("verification"))
+  if (input.operation.includes("verification")) {
+    checkVerificationErrors(item);
     return {
       result: {
         SessionID: strictOptionalString(item, "session_id"),
         GroupID: strictOptionalString(item, "group_id"),
         H5URL: strictOptionalString(item, "h5_link"),
         Status: strictOptionalString(item, "status"),
-        ExpiresAt: strictOptionalInteger(item, "expires_at"),
+        ExpiresAt: verificationExpiry(input, item.expires_at),
       },
     };
+  }
   let id = strictOptionalString(item, "Id");
   if (!id && input.operation === "update_asset") id = input.request.id;
   let status = strictOptionalString(item, "Status").toLowerCase();
@@ -1824,16 +1930,18 @@ function parseMoxingAssetResponse(input) {
     return { applicationError: { code: Number.isSafeInteger(code) ? code : 500 } };
   }
   if (input.operation === "delete_asset" || input.operation === "list_assets") return { result: {} };
-  if (input.operation.includes("verification"))
+  if (input.operation.includes("verification")) {
+    checkVerificationErrors(item);
     return {
       result: {
         SessionID: strictOptionalString(item, "SessionId"),
         GroupID: strictOptionalString(item, "GroupId"),
         H5URL: strictOptionalString(item, "H5Link"),
         Status: strictOptionalString(item, "Status"),
-        ExpiresAt: strictOptionalInteger(item, "ExpiresAt"),
+        ExpiresAt: verificationExpiry(input, item.ExpiresAt),
       },
     };
+  }
   let id = strictOptionalString(item, "Id");
   if (!id && input.operation === "update_asset") id = input.request.id;
   const status = trimSpace(strictOptionalString(item, "Status")).toLowerCase(),
@@ -1903,7 +2011,6 @@ function buildCMCCAssetRequest(input) {
     case "get_group":
       return { method: "GET", path: "/asset-group/" + id, body: null };
     case "create_verification":
-      if (trimSpace(r.RedirectURL)) return { unsupported: true };
       return { method: "POST", path: "/real-person-auth/sessions", body: null };
     case "get_verification":
     case "get_verification_session":
@@ -1928,6 +2035,7 @@ function parseCMCCAssetResponse(input) {
     return { httpError: { notFound: missing } };
   }
   if (trimSpace(state).toLowerCase() !== "ok") return { stringError: { code, definitive: true, notFound: /NOT_FOUND|NOTFOUND/.test(code.toUpperCase()) } };
+  if (code && input.operation.includes("verification")) throw new Error("conflicting verification response");
   if (root.body == null) return { stringError: { code: "missing_body" } };
   const item = root.body;
   switch (input.operation) {
@@ -1955,21 +2063,20 @@ function parseCMCCAssetResponse(input) {
     case "list_assets":
       return { result: {} };
     case "create_verification": {
-      const expires = strictOptionalInteger(item, "expiresIn");
-      if (expires > 253402300799 - input.now) throw new Error("invalid verification expiry");
+      checkVerificationErrors(item);
       return {
         result: {
           SessionID: strictOptionalString(item, "bytedToken"),
           H5URL: strictOptionalString(item, "h5Link"),
           Status: "verifying",
-          ExpiresAt: expires > 0 ? input.now + expires : 0,
+          ExpiresAt: verificationExpiry(input, undefined, item.expiresIn),
         },
       };
     }
     case "get_verification":
     case "get_verification_session":
-      if (typeof item !== "string") throw new Error("invalid verification result");
-      return { result: { GroupID: item, Status: trimSpace(item) ? "active" : "verifying" } };
+      if (typeof item !== "string" || !trimSpace(item)) throw new Error("invalid verification result");
+      return { result: { GroupID: item, Status: "active" } };
     default:
       return { unsupported: true };
   }

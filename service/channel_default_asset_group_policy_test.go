@@ -57,6 +57,9 @@ meta.channelConfiguration.assets.find(a => a.protocol === "moxing_volc_assets_v1
 				assert.True(t, result.Supported)
 				assert.True(t, result.Configured)
 				assert.Equal(t, DefaultAssetGroupActionCreated, result.Action)
+				again, err := CreateOrReuseChannelDefaultAssetGroup(t.Context(), channel)
+				require.NoError(t, err)
+				assert.Equal(t, DefaultAssetGroupActionReused, again.Action)
 				assert.Equal(t, 1, calls)
 			} else {
 				require.ErrorIs(t, err, ErrUnsupportedAssetOperation)
@@ -64,7 +67,7 @@ meta.channelConfiguration.assets.find(a => a.protocol === "moxing_volc_assets_v1
 				assert.False(t, result.Configured)
 				assert.Zero(t, calls)
 			}
-			record, err := model.GetChannelDefaultAssetGroup(channel.Id)
+			record, err := channel.DefaultAssetGroup(t.Context())
 			require.NoError(t, err)
 			if policy == "default_fallback" {
 				require.NotNil(t, record)

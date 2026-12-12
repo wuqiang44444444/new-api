@@ -142,6 +142,10 @@ func buildClientErrorEvent(c *gin.Context, startedAt time.Time, status int, mark
 		message += " protocol=" + protocol
 	}
 	for _, key := range sortedDetailKeys(detail) {
+		// Free text belongs to the structured, sanitized event only.
+		if key == "provider_message" {
+			continue
+		}
 		message += " detail." + key + "=" + detail[key]
 	}
 	return Event{

@@ -41,7 +41,7 @@ func checkDailyReportPublicationCompleteness(ctx context.Context, db *gorm.DB, s
 					}
 					cleanupCutoff, loadedCleanup = cutoff, true
 				}
-				if !loadedMonth && ShouldTrackBillingStatementRevision() {
+				if !loadedMonth && billingRetentionReadable() {
 					return db.WithContext(readCtx).Model(&BillingStatementRetention{}).
 						Where("period_start = ? AND status = ?", month, BillingStatementRetentionPartial).
 						Select("COUNT(*) AS total, COUNT(CASE WHEN detail = ? THEN 1 END) AS revision_unverified", billingStatementSourceRevisionUnavailable).

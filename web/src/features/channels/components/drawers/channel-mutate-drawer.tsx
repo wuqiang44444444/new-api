@@ -17,6 +17,7 @@ import {ImageRelayProtocolFields} from './image-relay-protocol-fields'
 import {MinimaxAccessFields} from './minimax-access-fields'
 
 
+import { OfficialChannelConnectivityPanel } from './official-channel-connectivity-panel'
 import {SeedanceConfiguredProtocolFields} from './seedance-configured-protocol-fields'
 /*
 Copyright (C) 2023-2026 QuantumNous
@@ -1790,6 +1791,7 @@ const savedAssetTenantBoundary = useMemo(
   )
 const currentVideoUpstreamProtocol = form.watch('video_upstream_protocol')
 const currentAssetUpstreamProtocol = form.watch('asset_upstream_protocol')
+const currentAssetProvider = form.watch('asset_provider')
 const currentAssetProviderProject = form.watch('asset_provider_project')
 const currentAssetRegion = form.watch('asset_region')
 const currentAssetTenantBoundaryChanges = useMemo(() => {
@@ -1800,11 +1802,13 @@ const currentAssetTenantBoundaryChanges = useMemo(() => {
         base_url: currentBaseUrl,
         video_upstream_protocol: currentVideoUpstreamProtocol,
         asset_upstream_protocol: currentAssetUpstreamProtocol,
+        asset_provider: currentAssetProvider,
         asset_provider_project: currentAssetProviderProject,
         asset_region: currentAssetRegion,
       })
     )
   }, [
+    currentAssetProvider,
     currentAssetProviderProject,
     currentAssetRegion,
     currentAssetUpstreamProtocol,
@@ -2007,7 +2011,7 @@ const handleAssetTenantConfirmationAction = useCallback(
       } else if (
         isEditing &&
         data.type === CHANNEL_TYPE_SEEDANCE_LINK &&
-        savedSeedanceProtocols.asset !== 'none' &&
+        (savedSeedanceProtocols.asset !== 'none' || savedAssetTenantBoundary?.asset_provider) &&
         rotatesAssetCredential
       ) {
         const confirmed = await confirmAssetTenantMutation('rotation')
@@ -5175,6 +5179,26 @@ const handleAssetTenantConfirmationAction = useCallback(
             </ChannelAuthSection>
           </fieldset>
         </div>
+
+        {currentType === CHANNEL_TYPE_SEEDANCE_LINK &&
+          canOperateChannel &&
+          channelId !== null &&
+          channelData?.data && (
+            <OfficialChannelConnectivityPanel
+              channelId={channelId}
+              control={form.control}
+              savedAssetProtocol={savedSeedanceProtocols.asset}
+              savedVideoProtocol={savedSeedanceProtocols.video}
+              credentialConfigured={
+                channelData.data.asset_credential_status?.configured === true
+              }
+              sensitiveLocked={sensitiveLocked}
+              pendingBoundary={currentAssetTenantBoundaryChanges.length > 0}
+              onCredentialCleared={() =>
+                form.setValue('asset_credential_configured', false)
+              }
+            />
+          )}
 
         {pluginConfigSchema && currentTaskPluginKey && (
           <div

@@ -6,7 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
-func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelConfiguration, modelName string, protocol dto.VideoUpstreamProtocol, providerModel string, allowServiceTier bool, assetProtocol dto.AssetUpstreamProtocol, ttl int64, reuseScope string) (dto.PublicModelAPI, bool) {
+func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelConfiguration, modelName string, protocol dto.VideoUpstreamProtocol, providerModel string, allowServiceTier bool, settings dto.ChannelOtherSettings, reuseScope string) (dto.PublicModelAPI, bool) {
 	if configuration != nil {
 		for _, video := range configuration.Videos {
 			if video.Protocol != string(protocol) {
@@ -20,6 +20,7 @@ func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelCon
 			if !ok {
 				return dto.PublicModelAPI{}, false
 			}
+			assetProtocol := settings.AssetUpstreamProtocol
 			if assetProtocol == "" || assetProtocol == dto.AssetUpstreamProtocolNone || assetProtocol == dto.AssetUpstreamProtocolFunCloudHosted {
 				hosted := publicHostedAssetAPI(modelName)
 				return dto.PublicModelAPI{Video: api, Assets: &hosted}, true
@@ -28,7 +29,11 @@ func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelCon
 			if assetDeclaration == nil {
 				return dto.PublicModelAPI{}, false
 			}
-			assets := seedancePublicAssetAPIWithDeclaration(modelName, assetProtocol, ttl, reuseScope, assetDeclaration)
+			effective, err := assetDeclaration.EffectiveAsset(settings.AssetProvider, settings.AssetVerificationMode)
+			if err != nil {
+				return dto.PublicModelAPI{}, false
+			}
+			assets := seedancePublicAssetAPIWithDeclaration(modelName, assetProtocol, settings.AssetMinURLTTLSeconds, reuseScope, effective)
 			return dto.PublicModelAPI{Video: api, Assets: &assets}, true
 		}
 	}

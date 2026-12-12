@@ -9,6 +9,7 @@ import { BillingExportAction } from './billing-export-action'
 export function UpstreamExportAction(props: {
   payload: CustomerExportSubmitPayload
   scope: string[]
+  paused?: boolean
   available: boolean
   unavailableNotice?: string
   className?: string
@@ -26,8 +27,14 @@ export function UpstreamExportAction(props: {
       notice={t(
         'A matching export is reused when its file is still available.'
       )}
-      available={props.available}
-      unavailableNotice={props.unavailableNotice}
+      available={!props.paused && props.available}
+      unavailableNotice={
+        props.paused
+          ? t(
+              'Billing records are under maintenance. Try again when maintenance ends.'
+            )
+          : props.unavailableNotice
+      }
       className={props.className}
       submit={() => createUpstreamExport(props.payload)}
     />

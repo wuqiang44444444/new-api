@@ -70,6 +70,7 @@ func TestPluginOfficialActionsPreserveWireSignatureAndResults(t *testing.T) {
 			input := VerificationRequest{RedirectURL: "https://client.example/verified"}
 			a, b := old.CreateVerificationSession(ctx, input)
 			c, d := next.CreateVerificationSession(ctx, input)
+			a.ExpiresAt = 0 // An absent upstream expiry no longer implies 30 minutes.
 			return a, b, c, d
 		}},
 		{"get-verification", `{"Result":{"GroupId":"verified-group"}}`, func(old *OfficialActionAdapter, next *PluginAssetAdapter) (any, error, any, error) {
@@ -100,7 +101,7 @@ func TestPluginOfficialActionsPreserveWireSignatureAndResults(t *testing.T) {
 					old, err = NewBytePlusActionAdapter("fixture-access|fixture-secret", region, "project-a", client)
 				}
 				require.NoError(t, err)
-				next, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset(string(protocol)), protocol, "", "fixture-access|fixture-secret", region, "project-a", client)
+				next, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset(string(protocol)), protocol, "", "fixture-access|fixture-secret", AssetLocation{Region: region, Project: "project-a"}, client)
 				require.NoError(t, err)
 				now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
 				old.now = now
@@ -132,7 +133,7 @@ func TestPluginOfficialActionFailureAndOperationBoundary(t *testing.T) {
 		{"invalid-result", `{"Result":[1]}`, 200, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			next, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset(string(dto.AssetUpstreamProtocolVolcengineAction)), dto.AssetUpstreamProtocolVolcengineAction, "", "access|secret", "cn-beijing", "project", assetHTTPDoerFunc(func(*http.Request) (*http.Response, error) {
+			next, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset(string(dto.AssetUpstreamProtocolVolcengineAction)), dto.AssetUpstreamProtocolVolcengineAction, "", "access|secret", AssetLocation{Region: "cn-beijing", Project: "project"}, assetHTTPDoerFunc(func(*http.Request) (*http.Response, error) {
 				response := assetJSONResponse(tc.body)
 				response.StatusCode = tc.status
 				return response, nil

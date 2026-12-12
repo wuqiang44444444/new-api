@@ -34,6 +34,9 @@ func RequestBillingReportRebuild(ctx context.Context, date string) error {
 // Source discovery promotes an existing narrow request once. Explicit requests
 // and newly saved receipts also invalidate a pending full rebuild's candidates.
 func queueFullDailyReportRebuilds(db *gorm.DB, days []int64, requestedAt int64, refresh bool) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	if len(days) == 0 {
 		return nil
 	}
@@ -119,6 +122,9 @@ func WithBillingReportCleanupBudget(ctx context.Context, limit int, committed fu
 }
 
 func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error) {
+	if BillingStatementsPaused() {
+		return false, ErrBillingStatementMaintenanceActive
+	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	policy, hasBudget := ctx.Value(billingReportCleanupKey{}).(billingReportCleanupBudget)
 	limit := dailyReportWriteBatchSize(ctx, BillingReportCleanupBatchSize)

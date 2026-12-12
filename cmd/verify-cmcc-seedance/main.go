@@ -104,7 +104,7 @@ func verify(databasePath string, channelID int, timeout time.Duration) (verifica
 	if err != nil {
 		return report, errors.New("asset_plugin_invalid")
 	}
-	asset, err := assetadapter.NewPluginAssetAdapter(plugin, definition.Configuration.Asset("cmcc_aicc_assets_v2"), "cmcc_aicc_assets_v2", "", credential.AssetAccessKey+"|"+credential.AssetSecretKey, "", "", client)
+	asset, err := assetadapter.NewPluginAssetAdapter(plugin, definition.Configuration.Asset("cmcc_aicc_assets_v2"), "cmcc_aicc_assets_v2", "", credential.AssetAccessKey+"|"+credential.AssetSecretKey, assetadapter.AssetLocation{}, client)
 	if err != nil {
 		return report, errors.New("asset_credential_invalid")
 	}

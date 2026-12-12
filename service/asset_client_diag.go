@@ -14,7 +14,12 @@ import (
 // original mapping; upstream availability failures get structured 5xx reasons
 // so persisted events no longer settle with empty stage/reason.
 func AssetClientErrorDiagnostic(err error) (stage, reason string) {
+	var limit *VerificationRateLimitError
 	switch {
+	case errors.As(err, &limit):
+		return "upstream_operation", "rate_limit_exceeded"
+	case errors.Is(err, ErrVerificationSessionUnavailable):
+		return "upstream_operation", "verification_session_unavailable"
 	case errors.Is(err, ErrInvalidAssetRequest):
 		return "request_validation", "invalid_request"
 	case errors.Is(err, ErrAssetURLRequired):

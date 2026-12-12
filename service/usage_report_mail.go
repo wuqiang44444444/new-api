@@ -21,7 +21,7 @@ type usageReportMailHandler struct{}
 
 func init() { RegisterSystemTaskHandler(usageReportMailHandler{}) }
 
-func (usageReportMailHandler) Type() string            { return "usage_report_mail" }
+func (usageReportMailHandler) Type() string            { return model.SystemTaskTypeUsageReportMail }
 func (usageReportMailHandler) Enabled() bool           { return model.DailyReportSourceSupported() }
 func (usageReportMailHandler) Interval() time.Duration { return time.Minute }
 func (usageReportMailHandler) NewPayload() any         { return nil }

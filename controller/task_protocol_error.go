@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/task/seedance"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relaykittypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -61,6 +62,17 @@ func taskProtocolErrorFields(taskErr *dto.TaskError, info *relaycommon.RelayInfo
 	status = taskErr.StatusCode
 	code = strings.TrimSpace(taskErr.Code)
 	message = taskErr.Message
+	if _, ok := taskErr.Error.(*seedance.VideoImageRejection); ok {
+		return status, code, "invalid_request_error", message
+	}
+	if taskErr.LocalError && taskErr.NoRetry && code == "upstream_auth_error" && status == http.StatusBadGateway {
+		return status, code, "server_error", "Video service credentials are unavailable"
+	}
+	// Asset preparation is local to the submission (no channel ban or
+	// retry), but remote failures still use the upstream error projection.
+	if taskErr.LocalError && taskErr.NoRetry && code == "upstream_unavailable" && (status == http.StatusBadGateway || status == http.StatusGatewayTimeout) {
+		return status, code, "server_error", "Video service is temporarily unavailable"
+	}
 	if taskErr.LocalError && status == http.StatusServiceUnavailable && code == "reference_audio_unavailable" {
 		return status, code, "server_error", "Reference audio storage is temporarily unavailable"
 	}

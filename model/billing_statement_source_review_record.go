@@ -35,6 +35,9 @@ func ensureBillingSourceReviewLock(tx *gorm.DB, user int) error {
 }
 
 func RecordBillingSourceVerification(ctx context.Context, user int, start, end int64, input BillingSourceVerification, actor int) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	input.BackupEvidence = strings.TrimSpace(input.BackupEvidence)
 	input.RetentionEvidence = strings.TrimSpace(input.RetentionEvidence)
 	if actor <= 0 || input.BackupEvidence == "" || input.RetentionEvidence == "" || len(input.BackupEvidence) > 4000 || len(input.RetentionEvidence) > 4000 {
@@ -103,6 +106,9 @@ func RecordBillingSourceVerification(ctx context.Context, user int, start, end i
 // An old free-text attestation cannot authorize the new reviewed workflow.
 // Already confirmed versions return before this check in the existing path.
 func verifyBillingSourceAttestation(ctx context.Context, tx *gorm.DB, r BillingStatementRetention) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	var a billingSourceAttestation
 	if common.UnmarshalJsonStr(string(r.Detail), &a) != nil || a.Version != BillingSourceDecisionVersion || a.UserID != r.UserId || a.Start != r.PeriodStart || a.Fingerprint == "" {
 		return ErrBillingStatementSourceIncomplete

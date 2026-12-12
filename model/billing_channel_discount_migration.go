@@ -53,7 +53,7 @@ type legacyProviderDiscountEvidence struct {
 // InitProviderChannelBillingDiscounts runs after both databases are ready.
 // Legacy model rows cannot establish channel scope without the historical logs.
 func InitProviderChannelBillingDiscounts() error {
-	if !common.IsMasterNode {
+	if !common.IsMasterNode || BillingStatementsPaused() {
 		return nil
 	}
 	return migrateProviderModelDiscountsToChannel()

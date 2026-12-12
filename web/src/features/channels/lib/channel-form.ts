@@ -53,6 +53,10 @@ import {
 import { readTaskExtendPluginKeys } from './channel-plugin-extensions'
 import { supportsResponsesWebSocket } from './responses-websocket'
 import type { SeedancePluginConfiguration } from './seedance-plugin-configuration'
+import {
+  seedanceAssetSettings,
+  seedanceVerificationMode,
+} from './seedance-protocol-pairing'
 import { refineSeedanceProtocols } from './seedance-protocol-validation'
 
 // ============================================================================
@@ -332,6 +336,10 @@ export const channelFormSchema = z
     aws_key_type: z.enum(['ak_sk', 'api_key']).optional(), // AWS specific
     aws_api_type: z.enum(['invoke_model', 'mantle']).optional(),
     asset_min_url_ttl_seconds: z.number().int().min(0).optional(),
+    asset_verification_mode: z
+      .enum(['none', 'h5_redirect', 'h5_no_redirect'])
+      .optional(),
+    asset_provider: z.string().optional(),
     asset_provider_project: z.string().optional(),
     asset_region: z.string().optional(),
     asset_access_key_id: z.string().optional(),
@@ -374,6 +382,7 @@ export const channelFormSchema = z
         'none',
         'volcengine_assets_action_v2024_01_01',
         'byteplus_assets_action_v2024_01_01',
+        'jdcloud_assets_v1',
         'jdcloud_ry_assets_v1',
         'nexhina_ark_assets_v1',
         'ark_assets_v1',
@@ -629,6 +638,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   aws_key_type: 'ak_sk',
   aws_api_type: 'invoke_model',
   asset_min_url_ttl_seconds: 3600,
+  asset_verification_mode: 'none',
+  asset_provider: '',
   asset_provider_project: '',
   asset_region: 'cn-beijing',
   asset_access_key_id: '',
@@ -736,6 +747,8 @@ export function transformChannelToFormDefaults(
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
   let awsApiType: 'invoke_model' | 'mantle' = 'invoke_model'
   let assetMinURLTTLSeconds = 0
+  let verificationMode: ChannelFormValues['asset_verification_mode'] = 'none'
+  let assetProvider = ''
   let assetProviderProject = ''
   let assetRegion = ''
   let allowServiceTier = false
@@ -772,6 +785,8 @@ export function transformChannelToFormDefaults(
       awsKeyType = parsed.aws_key_type || 'ak_sk'
       awsApiType = parsed.aws_api_type || 'invoke_model'
       assetMinURLTTLSeconds = parsed.asset_min_url_ttl_seconds || 0
+      verificationMode = parsed.asset_verification_mode || 'none'
+      assetProvider = parsed.asset_provider || ''
       assetProviderProject = parsed.asset_provider_project || ''
       assetRegion = parsed.asset_region || ''
       imageUpstreamProtocol =
@@ -853,6 +868,8 @@ export function transformChannelToFormDefaults(
     aws_key_type: awsKeyType,
     aws_api_type: awsApiType,
     asset_min_url_ttl_seconds: assetMinURLTTLSeconds,
+    asset_verification_mode: verificationMode,
+    asset_provider: assetProvider,
     asset_provider_project: assetProviderProject,
     asset_region: assetRegion,
     asset_access_key_id: '',
@@ -948,8 +965,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
  * Build the settings JSON string (for type-specific config like vertex_key_type)
  */
 function buildSettingsJSON(formData: ChannelFormValues): string {
-  const assetDefinition = formData.seedance_plugin_configuration?.assets.find(
-    (asset) => asset.protocol === formData.asset_upstream_protocol
+  const assetDefinition = seedanceAssetSettings(
+    formData.seedance_plugin_configuration,
+    formData.video_upstream_protocol,
+    formData.asset_upstream_protocol
   )
   let settingsObj: Record<string, unknown> = {}
 
@@ -1002,6 +1021,17 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     delete settingsObj.aws_api_type
   }
 
+  if (
+    formData.type === CHANNEL_TYPE_SEEDANCE_LINK &&
+    assetDefinition?.protocol === 'jdcloud_assets_v1'
+  ) {
+    settingsObj.asset_provider = formData.asset_provider?.trim()
+  } else {
+    delete settingsObj.asset_provider
+  }
+
+  delete settingsObj.asset_verification_mode
+
   // MiniMax Link keeps its code-registered upstream protocol in settings.
   if (formData.type === CHANNEL_TYPE_MINIMAX_LINK) {
     settingsObj.video_upstream_protocol = formData.video_upstream_protocol
@@ -1015,6 +1045,7 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
 
   // Seedance Link keeps its code-registered upstream protocols in settings.
   else if (formData.type === CHANNEL_TYPE_SEEDANCE_LINK) {
+    settingsObj.asset_verification_mode = seedanceVerificationMode(formData)
     settingsObj.video_upstream_protocol = formData.video_upstream_protocol
     settingsObj.asset_upstream_protocol =
       formData.asset_upstream_protocol || 'none'

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-12
 ---
 
 # Seedance 模型接入设计索引
@@ -20,14 +20,16 @@ ModelArk V3 北向；各 Provider 可以使用不同代码化上游协议、路�
 [Seedance 国内火山与海外 BytePlus 官方价格基准](Seedance国内火山与海外BytePlus官方价格基准.md)。
 Provider 专题只记录自身客户价格、第三方报价和履约边界，不复制官方主价格表。
 
+统一术语见[视频输入与素材库管理的职责](../Link视频生成素材处理架构.md#1-统一术语与范围)。下表的上游素材协议描述可选接入，素材库管理方式与视频生成素材处理方式分别判断。
+
 | Provider | 设计入口 | 当前状态 |
 | --- | --- | --- |
 | 火山官方 | [模型与素材库对接设计](火山官方/火山官方模型与素材库对接设计.md) | `modelark_v3_volcengine` + `volcengine_assets_action_v2024_01_01`；官方模型、价格与 Action 素材合同已代码化，账号开通和生产账单需逐模型验收 |
 | BytePlus 官方 | [模型与素材库对接设计](BytePlus官方/BytePlus官方模型与素材库对接设计.md) | `modelark_v3_byteplus` + `byteplus_assets_action_v2024_01_01`；海外 `dreamina-*` 身份与国内 `doubao-*` 隔离，目标账号验收未完成 |
 | 移动云 | [模型与素材库对接设计](移动云/移动云模型与素材库对接设计.md) | `modelark_v3_cmcc` + `cmcc_aicc_assets_v2` 已登记；Standard 的 raw REST 已探测文本、480p/720p/1080p 与 `reference_video`，素材与真实账单仍需验收；Fast、Mini、条件 2.5 仍为无 Provider 证据候选 |
-| FunCloud | [模型与素材库对接设计](FunCloud/FunCloud模型与素材库对接设计.md) | 新配置使用 `funcloud_modelark_v3`。四模型可配对远端素材、本站托管图片或 `none`。旧 V2 只服务冻结任务，V3 真实素材和账单需逐线验收 |
+| FunCloud | [模型与素材库对接设计](FunCloud/FunCloud模型与素材库对接设计.md) | 新配置使用 `funcloud_modelark_v3`。四模型可选择上游素材库或本站托管素材库（`funcloud_material_hosted`、`none`）。旧 V2 只服务冻结任务，V3 真实素材和账单需逐线验收 |
 | 墨行（含 TokenSave 海外转售） | [模型与素材库对接设计](墨行/墨行模型与素材库对接设计.md) | 五个客户模型、三个视频协议和三种素材协议；Fast 有真实终态 usage 与账单一致证据，Mini/2.5 未发布 |
-| 飞彩 | [模型与素材库对接设计](飞彩/飞彩模型与素材库对接设计.md) | 专用 `feicai_videos_v1`；十个代码登记模型，`asset_upstream_protocol=none`，不提供素材 CRUD |
+| 飞彩 | [模型与素材库对接设计](飞彩/飞彩模型与素材库对接设计.md) | 专用 `feicai_videos_v1`；十个代码登记模型，`asset_upstream_protocol=none` 使用本站托管素材库，未接入飞彩上游素材库 |
 
 Synlink、Vidu、Nexhina 与 Ark 反代的协议、媒体和删除边界见
 [Seedance 专用渠道与 Link 架构](../Seedance专用渠道与Link架构.md#5-代码化南向协议)。
@@ -44,4 +46,4 @@ Channel、`model_mapping`、价格和代码协议；是否兼容与是否上线�
 
 - [Seedance 专用渠道与 Link 架构](../Seedance专用渠道与Link架构.md)
 - [异步任务与计费事实架构](../账单计费-异步任务与计费事实架构.md)
-- [API Key 用量账单架构](../账单计费-APIKEY用量账单架构.md)
+- [客户账单与月结架构](../账单计费-客户账单与月结架构.md)

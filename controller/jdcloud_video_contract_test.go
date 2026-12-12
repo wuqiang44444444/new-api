@@ -27,7 +27,13 @@ import (
 const jdVideoTasks = "/api/v3/contents/generations/tasks"
 
 func jdVideoRequest(fx *seedanceFundsFixture, method, path, body string) *httptest.ResponseRecorder {
+	return jdVideoRequestWithKey(fx, method, path, body, "")
+}
+func jdVideoRequestWithKey(fx *seedanceFundsFixture, method, path, body, key string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	req.Header.Set("Authorization", "Bearer sk-"+strings.Repeat("f", 32))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Trace-Id", "client-test-trace")

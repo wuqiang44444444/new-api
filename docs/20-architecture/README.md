@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-12
 ---
 
 # 20-architecture — 架构索引
@@ -45,7 +45,8 @@ Context、Decision、Consequences 和 Alternatives；实施步骤、验证流水
 
 1. 从[架构概览](架构概览.md)了解请求路径、管理面和事实源。
 2. 涉及调用，从下表选择对应的分发、模型合同或履约方式。
-3. 涉及结算，从异步资金或表达式进入，再查账单投影与报表。
+3. 排查扣款先查合同、表达式和资金结算。排查历史金额先查客户账单或上游对账，再按版本查日报。
+   评审写入改造先读[解耦目标](账单计费-日志与事后账单解耦架构.md)，索引和历史数据查[存储治理](数据库-存储与索引治理架构.md)。
 4. 涉及部署或排障，查看证据、错误日志与通知专题，并按[运维索引](../40-operations/README.md)执行。
 5. 需要追溯取舍时查阅[架构决策索引](decisions/README.md)。
 
@@ -57,20 +58,20 @@ Context、Decision、Consequences 和 Alternatives；实施步骤、验证流水
 | 渠道分发 | [渠道亲和架构](渠道亲和架构.md) | 显式会话规则与默认 API Key 亲和、绑定键、成功写入语义与缓存边界 | `service/channel_affinity*`、`service/default_channel_affinity*` |
 | 合同定价 | [账单计费-用户模型合同定价架构](账单计费-用户模型合同定价架构.md) | 模型授权、渠道组、缓存围栏和冻结计费事实 | `customer_contract` model/service/middleware |
 | 公开元数据 | [公开模型元数据投影架构](公开模型元数据投影架构.md) | 模型目录 `api` 投影的入口、一致性与脱敏规则 | `channel_seedance_public_catalog.go`、`public_image_model_api.go`、`pkg/publicmodel/` |
-| Seedance Link | [Seedance专用渠道与Link架构](Seedance专用渠道与Link架构.md) | 专用渠道、ModelArk V3、代码协议、视频任务和素材代理 | `ChannelTypeSeedanceLink`、ModelArk V3 Router、协议注册表、Task |
+| Link 视频总览 | [Seedance 专用渠道与 Link 架构](Seedance专用渠道与Link架构.md) | 如何选渠、映射、提交视频并冻结任务 | `ChannelTypeSeedanceLink`、ModelArk V3 Router、Task |
+| Link 素材库管理 | [素材库管理架构](Link素材库管理架构.md) | 素材和组的公开操作矩阵、存储、默认组与租户隔离 | `PublicAssetAPI`、素材服务与组策略 |
+| Link 视频输入 | [视频生成素材处理架构](Link视频生成素材处理架构.md) | URL、本站与上游引用、参考音频、网关代为入库的时序与失败边界 | `task_hosted_media`、`task_reference_audio`、视频适配器 |
+| Link 视频输出 | [视频结果 OSS 托管交付架构](Link视频结果OSS托管交付架构.md) | 主视频与尾帧如何转存、授权、选址和恢复 | `task_video_result_objects`、`video_result_transfer`、统一交付入口 |
 | Provider 接入 | [Seedance模型接入设计](Seedance模型接入设计/README.md) | 已收录 Provider 的原始文档、对接、价格和能力元数据 | Provider adapter、模型映射、真实验证 |
-| Seedance 素材 | [Seedance模型素材库支持矩阵](Seedance模型素材库支持矩阵.md) | 客户模型的素材操作、素材组要求、引用和错误合同 | `PublicAssetAPI`、`seedancePublicAssetAPI`、素材 Controller |
-| Seedance 代理 | [Seedance无状态素材代理架构](Seedance无状态素材代理架构.md) | opaque ID、无状态路由、Provider 边界和安全不变量 | 素材 Service、`asset_upstream_protocol` adapter |
-| 参考音频 | [Seedance 参考音频传输架构](Seedance参考音频传输架构.md) | multipart 附件、私有存储与发送边界 | `relay`、参考音频存储 |
-| Link 视频结果交付 | [Link视频结果OSS托管交付架构](Link视频结果OSS托管交付架构.md) | 结果对象登记、转存 worker、24 小时预签名交付 | `task_video_result_objects`、`video_result_transfer`、内容入口重定向 |
 | 图片数据面 | [图片服务与异步Provider适配架构](图片服务与异步Provider适配架构.md) | 原生图片入口、显式上游协议、异步 Provider 内联轮询、同步 Provider 适配和计费边界 | `ChannelTypeAsyncImage`、`image_upstream_protocol`、图片 dispatch 与专用 adaptor |
 | Azure Batch | [AzureBatch渠道与批处理作业架构](AzureBatch渠道与批处理作业架构.md) | Batch 渠道身份、`/v1/files`/`/v1/batches` 北向、行级计费与客户文件交付 | `ChannelTypeAzureBatch`、`router/batch_relay_router.go`、`service/batch_*.go` |
-| 异步与计费 | [账单计费-异步任务与计费事实架构](账单计费-异步任务与计费事实架构.md) | create attempt、Task、资金、结算和 Provider exposure | `model/task*.go`、Task billing、exposure |
+| 异步与资金 | [异步任务与资金结算架构](账单计费-异步任务与计费事实架构.md) | create attempt、Task、资金、结算和 Provider exposure | `model/task*.go`、Task billing、exposure |
 | 计费表达式 | [账单计费-计费表达式与协议探针架构](账单计费-计费表达式与协议探针架构.md) | 表达式校验、协议探针、价格快照和终态结算 | `pkg/billingexpr/`、`setting/billing_setting/` |
-| 账单投影 | [账单计费-APIKEY用量账单架构](账单计费-APIKEY用量账单架构.md) | 结算日志到用户账单的只读投影 | billing statement controller/model |
-| 对账投影 | [账单计费-客户与上游对账架构](账单计费-客户与上游对账架构.md) | 客户/上游对账、折扣审计和计费快照聚合 | reconciliation router/controller/model |
+| 客户账单 | [客户账单与月结架构](账单计费-客户账单与月结架构.md) | 自助与管理员、API Key 口径、退款、来源核验、月确认与更正 | `model/billing_statement_*`、`controller/billing_reconciliation.go` |
+| 上游对账 | [上游用量与渠道对账架构](账单计费-上游用量与渠道对账架构.md) | URL 与渠道、计量凭证、参考金额、系数与审计 | reconciliation router/controller/model |
 | 报表日汇总 | [账单计费-报表日汇总架构](账单计费-报表日汇总架构.md) | 日汇总、历史发布、同批次下钻和共库资源控制 | `model/daily_report_*`、`model/billing_report_*`、`model/usage_report_*` |
-| 主库索引 | [主库索引读写平衡架构](主库索引读写平衡架构.md) | logs/tasks/error_events/casbin_rule 物理索引集合、迁移安全校验与部署约束 | `model/read_write_index_migration.go`、`model/billing_statement_task_index.go` |
+| 日志与事后账单 | [日志与事后账单解耦架构](账单计费-日志与事后账单解耦架构.md) | 已接受的目标设计，同进程统计、客户定稿、月分区与历史归档 | 尚待完整实施与验收 |
+| 数据库存储 | [数据库存储与索引治理架构](数据库-存储与索引治理架构.md) | 现行索引、读写依赖及迁移安全，月分区与单文件归档为目标设计 | `model/read_write_index_migration.go`、`model/billing_statement_task_index.go` |
 | 错误日志 | [运维-API错误日志架构](运维-API错误日志架构.md) | 已鉴权请求的 4xx 统一诊断、error_events 持久化与扩展采集、查询边界 | `clienterrlog/`、`model/error_event*`、`controller/error_log*` |
 | 音视频证据 | [音视频请求证据架构](音视频请求证据架构.md) | 业务请求证据的独立窗口、流式加密、文件排除、两天与磁盘高水位清理 | `task_request_evidences`、证据事件与访问审计、`TaskRequestEvidenceObjectStore` |
 | 用户通知 | [运维-用户生命周期邮件通知架构](运维-用户生命周期邮件通知架构.md) | SMTP／Graph 单通道、账户通知和一次性找回密码 | `notification_setting`、通知 service |
@@ -86,7 +87,7 @@ Context、Decision、Consequences 和 Alternatives；实施步骤、验证流水
   `status: superseded` 与 `superseded-by` 保持决策链，当前事实以专题架构和代码为准。
 - `docs/70-research/` 只作为供应商原始资料的参考来源，本目录不回写或改造研究资料。
 - `docs/99-archive/` 永久只读；补充和修正写入当前事实文档，不回写归档。
-- 供应商新增或能力变化时，先更新对应 Provider 四份文档、素材支持矩阵和代码验证，再更新索引；不创建
+- 供应商新增或能力变化时，先更新对应 Provider 四份文档与代码验证。公开素材合同变化时同步更新素材库管理篇的操作矩阵，再更新索引；不创建
   旧文件名兼容别名。
 
 ## 编写要求

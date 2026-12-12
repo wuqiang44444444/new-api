@@ -34,14 +34,20 @@ func TestOpenFunCloudAssetSourceEnforcesMIMEAndSize(t *testing.T) {
 	assert.Equal(t, "upload.png", source.Filename)
 	assert.Equal(t, int64(8), source.Size)
 
-	oversized := &http.Client{Transport: funCloudSourceRoundTripper(func(*http.Request) (*http.Response, error) {
+	length := int64(100 << 20)
+	boundary := &http.Client{Transport: funCloudSourceRoundTripper(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": []string{"video/mp4"}},
-			Body:       io.NopCloser(strings.NewReader("ignored")), ContentLength: funCloudMaterialMaxBytes + 1,
+			Body:       io.NopCloser(strings.NewReader("ignored")), ContentLength: length,
 		}, nil
 	})}
-	_, err = openFunCloudAssetSourceWithClient(context.Background(), "https://source.example/video", "video", oversized)
+	video, err := openFunCloudAssetSourceWithClient(t.Context(), "https://source.example/video", "video", boundary)
+	require.NoError(t, err)
+	require.NoError(t, video.Body.Close())
+	assert.Equal(t, length, video.Size)
+	length++
+	_, err = openFunCloudAssetSourceWithClient(t.Context(), "https://source.example/video", "video", boundary)
 	require.ErrorContains(t, err, "exceeds configured upload limit")
 
 	mismatched := &http.Client{Transport: funCloudSourceRoundTripper(func(*http.Request) (*http.Response, error) {

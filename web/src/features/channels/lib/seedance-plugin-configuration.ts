@@ -12,7 +12,14 @@ export type SeedanceConfigurationText = {
   format?: 'region_id'
 }
 
-export type SeedancePluginConfiguration = {
+type PendingImageConfiguration = {
+  pendingVersion?: string
+  pendingImageAssets?: Record<
+    string,
+    SeedancePluginConfiguration['assets'][number]
+  >
+}
+export type SeedancePluginConfiguration = PendingImageConfiguration & {
   videos: {
     protocol: SeedanceVideoProtocol
     label: string
@@ -20,12 +27,19 @@ export type SeedancePluginConfiguration = {
     modelPolicy?: 'listed' | 'configured'
     assetProtocols: SeedanceAssetProtocol[]
     defaultAssetProtocol: SeedanceAssetProtocol
+    videoImageAssetProtocol?: SeedanceAssetProtocol
   }[]
   assets: {
     protocol: SeedanceAssetProtocol
     label: string
     groupPolicy: 'none' | 'default_fallback' | 'hosted'
     credential: 'none' | 'channel' | 'asset_key_pair'
+    verification?: {
+      modes?: ('h5_redirect' | 'h5_no_redirect')[]
+      excludedProviders?: string[]
+      redirectRequiredProviders?: string[]
+      redirect?: 'required' | 'unsupported'
+    }
     connectivity?: boolean
     project?: SeedanceConfigurationText
     region?: SeedanceConfigurationText
@@ -33,7 +47,7 @@ export type SeedancePluginConfiguration = {
   }[]
 }
 
-export type SeedanceConfigurationSnapshot = {
+export type SeedanceConfigurationSnapshot = PendingImageConfiguration & {
   version: string
   configuration: SeedancePluginConfiguration | null
 }
@@ -46,5 +60,13 @@ export async function getSeedancePluginConfiguration(): Promise<SeedanceConfigur
   if (!response.data.success) {
     throw new Error('Seedance plugin configuration is unavailable')
   }
-  return response.data.data
+  const snapshot = response.data.data
+  if (snapshot.configuration && snapshot.pendingImageAssets) {
+    snapshot.configuration = {
+      ...snapshot.configuration,
+      pendingVersion: snapshot.pendingVersion,
+      pendingImageAssets: snapshot.pendingImageAssets,
+    }
+  }
+  return snapshot
 }

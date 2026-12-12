@@ -591,3 +591,40 @@ it('keeps administrative source review available during maintenance', async () =
   ).toBeDisabled()
   close()
 })
+
+it('freezes a queued draft and source checks during a gateway pause', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  api.status.mockReset().mockResolvedValue({
+    success: true,
+    data: {
+      paused: true,
+      maintenance_active: true,
+      topology_ok: true,
+      retention_status: 'intact',
+      active_draft: {
+        id: 2,
+        draft_public_id: 'paused',
+        status: 'queued',
+        data_quality: { status: 'complete' },
+      },
+      has_active_draft: true,
+      current_version: null,
+      versions: [],
+    },
+  })
+  vi.useFakeTimers()
+  const dispose = await renderVersionPanel()
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000)
+    })
+    expect(api.status).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByRole('button', { name: 'Check statement records' })
+    ).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Abandon draft' })).toBeNull()
+  } finally {
+    dispose()
+    vi.useRealTimers()
+  }
+})

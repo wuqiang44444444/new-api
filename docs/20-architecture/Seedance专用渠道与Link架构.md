@@ -1,22 +1,24 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-08
+last-reviewed: 2026-12-12
 ---
 
 # Seedance 专用渠道与 Link 架构
 
 ## 1. 范围与状态
 
-本文是 Seedance、ModelArk V3、代码化上游协议、异步视频任务和无状态素材代理的总体权威架构。
-Provider opaque 素材 ID 与视频引用的数据流专题细节由
-[Seedance 无状态素材代理架构](Seedance无状态素材代理架构.md)负责。对外能力和操作矩阵由
-[Seedance 模型素材库支持矩阵](Seedance模型素材库支持矩阵.md)负责。迁移步骤、实施
-清单和评审过程不进入架构正文。
+本文负责 Seedance 客户模型、专用渠道与代码协议的关系，以及 ModelArk V3 视频从授权到 Task 的主链。
+MiniMax 标准视频复用部分入口、输入和交付能力，独立选择其类型化渠道及协议。
 
-代码采集成功终态中已验证的用量，并按冻结计价方式决定是否参与客户结算。默认素材组的代码、公开元数据
-与本地回归已完成，真实 Provider 验收与生产灰度未完成，不得写成生产已发布。具体 Provider 是否可进入生产分组，
-仍取决于该线路的真实视频、素材、计费和灰度验收。
+| 要确认的问题 | 详细规则的唯一入口 |
+| --- | --- |
+| 客户能管理哪些素材和组，ID 与租户如何隔离 | [Link 素材库管理架构](Link素材库管理架构.md) |
+| 视频如何使用 URL、已有引用和参考音频，何时准备图片 | [Link 视频生成素材处理架构](Link视频生成素材处理架构.md) |
+| 已生成的主视频和尾帧何时可下载，从哪里交付 | [Link 视频结果 OSS 托管交付架构](Link视频结果OSS托管交付架构.md) |
+| 何时预扣、创建结果未知时如何恢复和结算 | [异步任务与计费事实架构](账单计费-异步任务与计费事实架构.md) |
+
+网关代为入库按视频协议声明执行。实际生效范围取决于已激活的插件版本，生产可用性还须逐线验收。
 
 NEWAPI 原生 `/v1/videos`、`/v1/video/generations`、Router、DTO、Provider adapter 和计费语义不属于
 Seedance Link 合同，继续以上游代码为权威。
@@ -43,13 +45,16 @@ adapter 静默钳制、降级或改写其它北向字段语义。
 
 ```mermaid
 flowchart LR
-    C["客户 ModelArk V3 请求"] --> A["Token / Group / 计费校验"]
-    A --> M["客户模型"]
-    M --> CH["唯一 Seedance Channel"]
-    CH --> MM["model_mapping"]
-    MM --> P["代码化 upstream_protocol"]
-    P --> U["官方或第三方 Provider"]
-    U --> T["Task / 素材 / 计费事实"]
+    C[客户模型与访问权限] --> CH[唯一 Seedance 渠道]
+    CH -->|素材及组 API| AS{素材库管理方式}
+    AS --> H[本站按账号管理]
+    AS --> U[上游单资源代理]
+    CH -->|视频创建| V[模型映射与视频协议]
+    V --> M[按输入来源准备素材]
+    M --> A[视频预扣与发送登记]
+    A --> P[提交视频创建]
+    P -->|可信任务号| T[Task]
+    T -->|生成成功| O[结果转存与授权交付]
 ```
 
 ## 3. 身份、配置与职责
@@ -108,7 +113,7 @@ active、停用、编译失败），引用数为 Task 引用与 attempt 引用�
 制品自带的 usage 字段一律剥离；官方协议（火山/BytePlus/CMCC）在原始上游字节上由宿主先行归一，
 插件 hook 只校验身份与状态、不转换官方响应形状，插件返回的用量不作为最终权威。`u()` 必须直接
 调用精确静态键，别名、动态键在 hold 前拒绝；TokenSave 等南向 `input_mode`/`control_mode` 与宿主
-按北向内容得到的计费模式不一致时，在 attempt/hold 与 Provider POST 前拒绝，不进入结算。
+按北向内容得到的计费模式不一致时，在 attempt/hold 与视频创建 POST 前拒绝，不进入结算。
 
 ### 3.2 人与系统分工
 
@@ -166,43 +171,15 @@ Seedance Channel 只允许一个视频渠道凭据，不使用 Multi-Key 轮换�
 
 ### 5.1 注册表是唯一事实源
 
-管理员只能选择代码已经注册的协议。当前视频协议为：
+管理员只能选择已登记协议。[Seedance 插件声明](../../plugins/seedance-link/plugin.js)列出视频协议、
+可选素材协议、默认值及模型范围，宿主按[协议类型](../../relaykit/dto/upstream_protocol.go)和已固定的插件版本履约。
+内部传输配置只供适配器复用与任务快照使用。具体配对及管理字段见[渠道配置清单](../40-operations/07-Seedance渠道配置清单.md)。
 
-```text
-modelark_v3_volcengine
-modelark_v3_byteplus
-modelark_v3_cmcc
-tokensave_media_task_v1
-moxing_modelark_media_v1
-ark_media_v1
-nexhina_modelark_v3
-feicai_videos_v1
-funcloud_modelark_v3
-synlink_video_v1
-vidu_modelark_v3
-```
-
-当前素材协议为：
-
-```text
-none
-volcengine_assets_action_v2024_01_01
-byteplus_assets_action_v2024_01_01
-ark_assets_v1
-nexhina_ark_assets_v1
-tokensave_assets_v1
-moxing_volc_assets_v1
-funcloud_material
-funcloud_material_hosted
-cmcc_aicc_assets_v2
-```
-
-精确枚举、路径和 transport profile 以 `relaykit/dto/upstream_protocol.go` 为代码权威。内部 transport
-profile 只服务 adapter 复用和任务快照，不是第二套管理员配置协议。
+以下差异影响视频任务状态和资金判断。
 
 `nexhina_modelark_v3` 与 `nexhina_ark_assets_v1` 可在同一 Seedance Channel 配对。视频适配复用
-ModelArk V3 传输，路径使用 `/seedance` 前缀。Mini 公开文本和单张参考图，HTTPS 图片地址和普通图片
-`asset://` 直接发送给 Nexhina。只有显式素材创建调用才注册素材，成片沿用本站私有 OSS 交付。
+ModelArk V3 传输，路径使用 `/seedance` 前缀。Mini 公开文本和单张参考图，HTTPS 图片地址和已有的上游图片
+引用直接发送给 Nexhina，本站引用先校验和签名。只有显式素材创建调用才注册素材，成片沿用本站私有 OSS 交付。
 Nexhina 视频任务按冻结协议关闭排队取消与终态删除。轮询收到 HTTP 404 或 410 时进入既有对账路径，
 保留预扣和可继续轮询的任务；后续可信结果仍由同一任务处理和结算。该规则不影响素材查询的 404 语义。
 
@@ -228,11 +205,11 @@ Vidu 查询由宿主在执行冻结插件前归一化：任务数字字段兼容
 ### 5.2 管理字段
 
 所有线路复用 NEWAPI 普通 Channel 字段：Name、Base URL、Key、Models、Group、`model_mapping`、
-`param_override` 和 `header_override`。管理端只根据所选协议显示真正需要的素材 Region、Project、
+`param_override` 和 `header_override`。管理端只根据所选协议显示真正需要的素材 Provider、Region、Project、
 AK/SK 和 URL TTL 等字段；第三方已经代管这些事实时不重复要求客户或管理员填写。
 
-视频协议与素材协议必须按代码注册关系配对。火山、BytePlus、移动云、第三方素材和无素材库是互斥的
-渠道形态；系统不在运行时从一个素材协议切换到另一个。
+视频协议与素材协议按代码注册关系配对。素材库管理方式由管理员选择，视频生成素材处理方式由视频协议决定。
+同一视频协议下切换客户可管理的库，不切换视频请求的处理方式。
 
 一个 Seedance Channel 可以配置多个客户模型，客户模型数量没有代码上限。保存时对每个 Channel Model
 执行原生 `ResolveModelMapping`（映射链有环即失败；未配置 mapping 时客户模型名本身必须是已登记
@@ -242,18 +219,9 @@ Provider 模型），最终 Provider 模型必须属于所选视频协议的登�
 
 ### 5.3 凭据轮换与 Provider 可见性
 
-一个启用素材协议的 Seedance Channel 是一个管理员声明、后端冻结的素材租户边界。首次启用素材协议时
-创建随机唯一 identity；同一 Channel 的所有客户模型由
-`SHA-256("seedance_channel_asset_scope:v1" + "\n" + identity)` 发布相同匿名 `reuse_scope`。不同
-Channel 即使 Base URL、协议和 Project 完全相同也使用不同 identity，平台不声明跨 Channel 复用。
-
-identity 建立后，Channel Type 不可修改。Base URL、视频协议、素材协议、Region 或 Project 不能由普通
-保存静默改写；管理员在当前渠道编辑界面修改任一字段时，前端列出精确的新旧值并要求确认“替换素材
-租户”。确认后的同一事务更新 Channel/凭据并生成新的 identity；改为 `none` 时删除 identity。Channel ID、
-客户模型和既有 Task 不变，既有 Task 继续使用创建时快照。新请求发布新的匿名 `reuse_scope`，旧 opaque ID
-和引用可能不可用，平台不迁移、探测或删除旧租户素材。未确认请求返回冲突且不产生任何配置或 identity
-变化。仅轮换 Key/AK/SK 时仍须显式确认“素材租户未变化”；后端记录两类确认及具体边界字段，但不记录
-凭据内容，也不声称能独立证明 Provider 租户归属。
+视频和素材凭据分别按渠道配置使用，不能从模型名、地址或密钥推断素材租户。
+上游素材租户变更必须确认，同租户轮换凭据和替换租户对默认组、复用域的影响见
+[租户身份与复用域](Link素材库管理架构.md#42-租户身份与复用域)。已受理任务不随当前凭据变化。
 
 ### 5.4 Synlink 视频协议
 
@@ -281,21 +249,11 @@ OpenAI `/v1/videos` 的返回合同；不自动尝试 `root/task/data` 多种包
 `task_not_found` 字样推导生成失败；其它非 2xx 继续保留 HTTP 状态诊断。
 既有明确本地超时与人工核查规则不变。创建只有
 可信 `task.id + pending` 才建立 Task，其它不明确结果进入现有 unknown 流程。
-`processing` 映射由插件 `1.3.3` 引入，字符串失败由 `1.3.4` 承载，对象型失败由 `1.3.5` 补齐；新版发布、制品激活与多节点加载核对，
-以及真实 Provider 完整成功／失败生命周期验收未完成，由[路线图](../50-planning/路线图.md)跟踪。
-存量 Task 保留精确冻结版本，不自动迁移或回退 active；人工核实处置见
+存量 Task 使用精确冻结的插件版本，不迁移或回退到当前版本。查询故障的核实与处置见
 [Synlink 失败任务处置手册](../40-operations/Synlink失败任务处置手册.md)。
 
-视频结果默认采用本站私有 OSS 托管与固定 24 小时预签名下载（含 Synlink、FunCloud、墨行、Vidu、
-官方及其他已登记线路，以及 MiniMax 标准视频扩展）。新 Seedance 任务命中已核验的方舟或 BytePlus 官方成片主机时按部件直传原地址。完整数据流、对象登记事实与公共交付合同见
-[Link 视频结果 OSS 托管交付架构](Link视频结果OSS托管交付架构.md)。托管范围内的内容入口在授权后
-重定向本站预签名地址，不再向上游回源传输字节；范围外原生线路（Gemini、Vertex、OpenAI/Sora 等）
-继续沿用冻结连接回源，`expires_at` 到期检查与 `410 video_content_expired` 仅适用于范围外线路。
-交付过程不改变成功 Task、计费或冻结连接事实，不重新生成、不换渠道、不自动退款。
-
-Provider 四模型由 `relaykit/dto/synlink_video.go` 登记，保存／启用时校验最终映射；不根据模型名
-推断协议。允许配对 `funcloud_material_hosted` 或 `none`，共享图片合同见素材架构第 7 节。
-保留配置标识、既有素材表及对象 ID；管理员可另建同类型 Channel，不更改已有 FunCloud Channel。
+Provider 模型由 `relaykit/dto/synlink_video.go` 登记，保存和启用时校验最终映射。
+允许配对 `funcloud_material_hosted` 或 `none`，均使用[本站托管素材库](Link素材库管理架构.md#3-本站托管素材库)。
 
 本地请求校验沿用统一北向正时长安全上限和媒体结构；模型专属时长、分辨率及内容数量上限
 尚未取得完整供应商证据，不借用其它供应商限制。目录中的通用参数形状不构成所有模型规格均已验收。
@@ -303,18 +261,15 @@ Provider 四模型由 `relaykit/dto/synlink_video.go` 登记，保存／启用�
 未确认的交付／南向字段也未发布，显式请求明确拒绝，不静默删除。默认发送 5 秒、720p、
 `generate_audio=false`，与冻结计费探针一致；显式布尔值保持原值。
 
-`return_last_frame` 按请求事实冻结；上游响应实际携带 `content.last_frame_url` 时登记独立尾帧对象，
-转存后成功查询在 `content.last_frame_url` 返回本站尾帧预签名地址。尾帧读取由转存 worker 按冻结连接
-与 task ID 构造 `/v1/video/files/{task_id}/last-frame` 并附加冻结凭据，保留 SSRF 检查并禁止重定向；
-供应商地址和凭据不进入客户响应。南向尾帧真实交付仍待验证。
+`return_last_frame` 按请求事实冻结。实际返回尾帧时独立登记，回源与交付遵循[结果交付合同](Link视频结果OSS托管交付架构.md)。
+Synlink 南向尾帧真实交付仍待验证。
 列表继续查询本站 Task；未登记取消与终态删除能力，沿用既有 HTTP 409 状态语义。
 
 终态 `task.usage` 进入通用可信用量归一。客户必须配置冻结的表达式计费；纯参数表达式
 不要求 Token 预扣上限，依赖用量的表达式必须配置上限，成功缺用量沿用 awaiting_usage。
-供应商价格与账单未验证，不自动复制 FunCloud 价格。代码接入不代表生产发布；
-Mini 四图 URL 与纯托管引用已实测通过，其余模型、状态/尾帧/账单等剩余验收由
-[路线图](../50-planning/路线图.md)跟踪（原始分阶段计划见
-[归档文档](../99-archive/2026/09/2026-09-08-Synlink海外火山中转分阶段实施计划.md)）。
+供应商价格与账单须单独验证，不复制 FunCloud 价格。Mini 四图 URL 与纯托管引用已有实测，
+其他模型及状态、尾帧和账单验证见[路线图](../50-planning/路线图.md)。
+
 
 ## 6. ModelArk V3 北向合同
 
@@ -351,7 +306,7 @@ ModelArk 视频，过期、停用、IP 限制和用户及应用归属继续校�
 `bitrate_mode` 为已发布的条件扩展，仅 `jdcloud_modelark_v3` 在客户传入时转发原 JSON 值，包括显式 `null`。
 其它视频协议忽略该扩展。生成请求可同时提供两个字段。样片转成片的字段范围见第 6.2 节。
 
-京东云视频创建与客户 DELETE 转发当次 `Trace-Id`。查询按网关任务号授权，`ark_task_id` 来自已核实的创建线路，`upstream_task_id` 来自查询观察。删除前以冻结连接刷新活动任务；上游操作回执与任务终态分别落库。回查缺失和超时不能凭空产生退款，可信终态沿用原资金事务。
+京东云视频创建与客户 DELETE 转发当次 `Trace-Id`。查询按网关任务号授权，所有 JD Seedance 线路的 `ark_task_id` 取冻结的 JD 创建号原值，仅在其以 `cgt-` 开头时返回，`upstream_task_id` 来自查询观察。删除前以冻结连接刷新活动任务；上游操作回执与任务终态分别落库。回查缺失和超时不能凭空产生退款，可信终态沿用原资金事务。
 
 模型目录的 `api.video.creation.parameters` 与 `content_types` 描述已确认的客户模型参数和媒体约束。
 调用方可据此生成表单或请求，字段范围、生效条件和组合以统一北向合同为准。通用模型列表、单模型详情、ModelArk 专用模型列表和
@@ -362,8 +317,8 @@ ModelArk 视频，过期、停用、IP 限制和用户及应用归属继续校�
 [墨行模型与素材能力元数据](Seedance模型接入设计/墨行/墨行模型与素材能力元数据.md)。
 平面参数枚举不能完整表示素材组合与任务场景限制，调用方还需遵守公开 API 的场景说明。
 
-客户端只看到平台 Task ID、客户模型和 ModelArk V3 投影；Provider task ID、Provider 模型、渠道
-凭据、连接快照和原始 Provider 响应不得进入普通响应。
+客户按平台 Task ID 操作任务。除已发布的 ModelArk V3 响应字段外，不额外披露上游任务标识。
+Provider 模型、渠道凭据、连接快照和原始响应不得进入普通响应。
 ModelArk V3 的消费和退款日志将南向模型放在管理员可见字段。客户用量日志及账单明细按历史记录中的
 北向入口或冻结插件标识隐藏南向模型映射。
 
@@ -429,29 +384,37 @@ Token 计算。样片的任务身份、终态、结果地址及 `draft: true` �
 ```mermaid
 sequenceDiagram
     participant C as 客户端
-    participant R as ModelArk V3 Router
-    participant S as Seedance Channel
-    participant A as TaskCreateAttempt
-    participant P as Provider Adapter
-    participant T as Task
-
-    C->>R: 标准请求 + customer_model
-    R->>R: 结构、权限、计费上界校验
-    R->>S: 定位唯一 Channel
-    S->>A: 冻结执行事实并持有资金
-    A->>P: 唯一一次 Provider POST
-    P-->>A: task ID / 明确拒绝 / unknown
-    A->>T: 有可信 task ID 时原子创建
-    T-->>C: 平台 Task 投影
+    participant G as 网关
+    participant A as 创建尝试与资金
+    participant P as 上游视频接口
+    C->>G: ModelArk V3 请求与客户模型
+    G->>G: 授权、选渠、映射、媒体校验与按需准备参考音频
+    G->>G: 估价并确认客户合同价格
+    opt 协议声明网关代为入库且有普通图片需要转换
+        G->>G: 创建并查询当次图片
+    end
+    alt 准备失败
+        G-->>C: 返回错误，不预扣
+    else 准备通过
+        G->>A: 原子提交预扣、必要预留与 sending
+        opt 预扣及登记成功
+            G->>P: 至多一次视频创建 POST
+            P-->>G: 可信任务号、明确拒绝或结果未知
+            G->>A: 按回执处理，仅可信任务号允许原子建 Task 并转移预扣
+        end
+        G-->>C: 返回任务投影或相应错误
+    end
 ```
 
-发送 Provider 请求字节前必须建立 durable `TaskCreateAttempt`。资金 hold、必要额度 reservation 与
-`sending` 在同一事务提交；未取得可信 Provider task ID 时不得创建伪 Task。取得可信 ID 后，Task
-创建、hold 转移和 attempt 完成原子提交。
+[现有提交链](../../relay/relay_task.go)中，请求级音频在映射后校验阶段按需上传。本站引用在预扣前校验并冻结。
+[图片入库](../../relay/channel/task/seedance/video_image.go)位于估价完成之后、`PrepareTaskCreateAttempt` 之前。准备失败不预扣、不创建视频 attempt 或 Task。
+
+发送**视频创建**请求字节前必须持久化 `TaskCreateAttempt`。资金 hold、必要额度 reservation 与
+`sending` 同一事务提交。取得可信视频任务号后，Task 创建、hold 转移和 attempt 完成原子提交。
 
 ### 7.2 只发送一次
 
-每个 Seedance 创建意图只允许一次 Provider POST。系统禁止网络错误重发、换渠道重建、官方与第三方
+每个创建意图最多发送一次上游视频创建 POST。素材创建和查询单独计数。禁止网络错误重发、换渠道重建、官方与第三方
 互切，以及把结果不明当成明确失败。ModelArk V3 不增加平台自定义 `Idempotency-Key` 或
 `ClientToken`；两个 POST 是两个独立创建意图。
 
@@ -474,7 +437,7 @@ Task 和 create attempt 保存已经发生的事实，包括：
 - 客户模型、Token、app 和北向合同；
 - Channel、Provider 模型、上游协议和 adapter 版本；
 - Base URL、查询路径、代理和受保护凭据；
-- 请求中的 opaque 素材引用（不附加平台所有权或 Provider 作用域结论）；
+- 客户提供的上游引用、托管对象与请求级参考音频的必要快照，不把临时签名或当次入库映射写入任务；
 - 预扣、价格、计费表达式和结算上下文。
 
 DELETE、内容回源、后台轮询和结算均使用冻结事实，客户 GET 读取本地 Task 投影。当前 Channel 停用、模型映射变化、凭据轮换、
@@ -487,26 +450,15 @@ Seedance 成功 Task 中已保存的视频结果可投影为 `video` 制品；�
 结果事实确定，不依赖执行快照中的插件标记或 JavaScript 插件制品钩子。未成功、已删除、结果缺失或
 仅保存了指回本站内容入口的占位地址时，不虚构制品。
 
-控制台与通用任务制品接口只发布本站内容地址，复用既有按任务和制品绑定的签名访问能力。普通 API
-Key 读取仍按 `user_id + app_id` 隔离；控制台会话和签名访问保持各自既有授权边界。托管范围内的内容
-交付在授权后按部件登记重定向本站 OSS 预签名地址或核验过的官方直链（与 ModelArk 视频入口共用交付规则），
-网关不逐次回源传输字节，也不读取当前渠道重新选择来源；`video` 的签名不授权其它内容分部。
+控制台与通用制品列表只发布本站内容入口。API Key 按 `user_id + app_id` 隔离，控制台会话和制品签名
+沿用各自授权边界。MiniMax 依据成功、未删除的 Task 和冻结的真实上游任务号投影一个 `video` 制品。
+列表不访问上游，不把本站占位地址当作真实来源。两类任务均在内容入口完成授权后交给
+[结果交付服务](Link视频结果OSS托管交付架构.md#5-公共交付状态合同)，主视频签名不授权尾帧。
 
-该接线在共享 `controller/task.go` 中仅保留 Seedance 授权、列表与内容分派的窄调用；实现与回归测试
-位于独立 Seedance 文件；内容授权与分派由 `controller/video_proxy_link.go` 负责，托管交付由
-`controller/video_result_delivery.go` 履约，范围外线路保留原回源代理。未来同步上游时
-只需保留这些制品入口接线，不修改原生适配器或插件合同。
+共享 `controller/task.go` 仅保留授权、列表及内容分派的窄调用。Seedance、MiniMax 分别通过
+`controller/video_proxy_link.go` 与 `controller/task_minimax_artifacts.go` 接线，不依赖原生插件制品钩子。
 
-MiniMax 标准视频沿相同的通用制品入口使用独立类型化接线。以 `ChannelTypeMiniMaxLink`（69）的成功 Task、未删除状态和
-已冻结的真实 Provider task ID 投影一个 `video` 制品。京东云和官方 V2 临时视频地址不持久化，因此列表不以
-`ResultURL` 的本站占位地址作为媒体来源，也不因缺少持久 CDN 地址而返回空制品。列表不访问 Provider；
-结果转存 worker 使用冻结的 MiniMax adapter 解析临时地址并安全回源，托管就绪后内容请求授权并
-302 重定向本站 OSS 预签名地址；客户端内容请求不再直接向上游回源。
-转存所需连接或精确插件版本不可用时按交付合同处理，不查询当前渠道补齐、不切换适配器。
-用户及应用隔离、签名制品范围和禁止媒体凭据泄露边界保持一致；HEAD 使用独立 HEAD 签名，
-Range 与媒体下载由对象存储履约；上游文件不可用不重写成功状态或资金。
-MiniMax 的授权、投影和内容分派位于 `controller/task_minimax_artifacts.go`，共享入口仅保留窄调用，
-不改变 Seedance 的结果事实判定或 NEWAPI 原生插件制品接口。
+### 8.2 MiniMax 标准视频的协议边界
 
 MiniMax 官方 V2 由 `minimax-link` 自 1.3.0 登记，当前声明基础 H3。发送固定
 `POST /v2/video_generation`，后台用冻结协议和凭据查询 `GET /v2/query/video_generation/{task_id}`。
@@ -534,40 +486,18 @@ Nexhina 401 鉴权拒绝信封按明确拒绝释放占款，不落 `unknown`；�
 在其已编译版本与数据库准入版本一致时受理新请求。所有节点升级后由管理员显式激活相应版本，
 已有任务继续解析其冻结插件版本。
 
-## 9. 无状态素材代理与 Channel 默认素材组
+## 9. 素材库管理
 
-素材控制面只代理带客户 `model` 的单资源操作，不提供列表，也不建立客户 Asset/AssetGroup、所有权、
-状态、Channel 或 Provider 作用域映射。Provider 返回的 opaque ID 直接交给调用方保存；真人认证属于
-素材组的上游流程，不形成平台独立授权域。
+公开素材和组操作按同一渠道的管理选择分派。客户显式创建可复用资源时，遵循
+[素材库操作矩阵](Link素材库管理架构.md#21-单资源接口)。本站资源按账号共享，上游资源由调用方保存 ID。
+客户素材创建不进入视频任务或视频资金状态机。
 
-已接受的目标合同允许每个支持普通 AIGC 素材组的 Channel 保存一个内部默认 Provider group ID，固定
-Provider 组名为 `aigctokenaigeneral`。该记录是 Channel 基础设施配置，不是客户 AssetGroup 资源；不
-提供客户列表、所有权、状态、迁移或本地素材映射。默认组只由管理员在已保存 Channel 的管理页面手工
-创建或按完全同名查询复用，业务素材请求不得自动创建。
+## 10. 视频输入与结果的交界
 
-普通 AIGC 素材创建遵守统一北向行为：调用方提供裁剪后非空的 `asset_group_id` 时保持原值并优先使用；
-仅未传、空或空白时使用 Channel 默认组；北向结构错误返回 `invalid_request`，不得改用默认组；默认组未
-配置时返回 `default_asset_group_not_configured`。Provider 拒绝显式 ID 后不得回退默认组。策略为 `none`
-时北向字段仍然合法，adapter 不发送组字段并继续履约；直接创建素材组操作无法履约时继续返回既有
-`unsupported_asset_operation`。
-
-普通素材组行为只能由代码注册的 `GeneralAssetGroupPolicy`（`none` / `default_fallback`）决定，并同时
-驱动运行时与公开元数据。`GroupAdapter` 只作为管理端创建能力门槛，不能用于运行时判断。
-
-`aigctokenaigeneral` 是系统保留名称，普通北向素材组创建不得占用。Channel 停用保留默认组 ID，复制
-Channel 不复制，删除 Channel 只删除本地配置而不删除 Provider 组。真人素材继续使用 Provider 认证流程
-产生的专用组，不落入普通 AIGC 默认组。
-
-平台不保存 source URL 或媒体二进制，不浏览 Provider 账号资源，不建立云导入、容量分配、自动物化、
-跨线路迁移、source fallback、跨 Provider 探测或素材 unknown 状态机。完整定义见
-[Seedance 无状态素材代理架构](Seedance无状态素材代理架构.md)。
-
-## 10. 素材参与视频创建
-
-ModelArk V3 可以同时携带 HTTP/HTTPS URL、Data URL 和 `asset://<opaque-id>`。平台只验证引用非空，
-不查询素材或复检所有权、应用、状态、模型、Channel、账号或 Region/Project；引用直接进入当前模型
-adapter，存在性、权限、审核与兼容性由 Provider 判定。详细合同见
-[Seedance 模型素材库支持矩阵](Seedance模型素材库支持矩阵.md)和[Seedance 无状态素材代理架构](Seedance无状态素材代理架构.md)。
+[视频生成素材处理](Link视频生成素材处理架构.md)只改变实际出站媒体值。本站引用始终按账号校验，
+已有上游素材引用按视频合同原样提交或拒绝。公开管理方式不决定视频适配。
+视频输入的尾帧是生成条件，输出尾帧由上游实际返回。后者与主视频进入[独立交付流程](Link视频结果OSS托管交付架构.md)，
+不创建客户素材，不重做输入准备，不改变生成或计费终态。
 
 ## 11. 计费与风险
 
@@ -621,8 +551,8 @@ Provider 响应归一负责“如实取得实际用量”，冻结计费上下�
 | Provider 模型 | `model_mapping` | 创建时冻结 |
 | 南向协议 | 代码注册表 + Channel 协议选择 | 创建时冻结 |
 | 视频创建与资金 | `TaskCreateAttempt` / `Task` | 后续按冻结事实执行 |
-| 素材 opaque ID 与复用域 | 调用方保存 `model + id + reference`；主库保存 Channel 随机 identity，公开元数据只给匿名 `reuse_scope` | 同 Channel 模型共享 scope、不同 Channel 隔离；平台不建立客户 Asset/AssetGroup 事实，存在性与兼容性由 Provider 裁决 |
-| Channel 默认素材组 | 主库中每个 Channel 最多一个内部 Provider group ID；名称由代码固定为 `aigctokenaigeneral` | 只作为普通 AIGC 素材创建的默认南向参数；不是客户资源，业务请求不自动创建 |
+| 素材与组 | [素材库管理](Link素材库管理架构.md) | 主库保存本站资源和渠道配置，上游资源由调用方管理 ID |
+| 结果交付 | Task 与 `task_video_result_objects` | 生成状态和副本可用性独立 |
 | 历史费用 | 冻结计费上下文与结算日志 | 不按当前价格回算 |
 
 主数据库是 Channel、Task、资金、素材和审计的持久化事实源。Redis、进程缓存、模型发现投影和前端
@@ -649,21 +579,15 @@ Provider 响应归一负责“如实取得实际用量”，冻结计费上下�
 2. 所有 Seedance 线路使用 `ChannelTypeSeedanceLink`，南向差异由代码协议表达。
 3. 一个已启用客户模型只对应一个 Seedance Channel。
 4. Seedance 不进入原生分发池，不使用 Priority/Weight/重试/切换。
-5. 每个视频创建只发送一次 Provider POST；创建占款满 24 小时客户资金保障期限后
-   自动释放（ADR-0021），不自动重发或换渠道。
-6. Task 按创建时冻结的 Channel、协议、连接、素材和计费事实执行。
-7. 素材 API 不提供列表或本地资源身份；opaque ID 由调用方保存，视频调用不做本地素材可用性校验。
+5. 视频创建 POST 最多一次。未转移的占款遵循 [ADR-0021](decisions/0021-视频创建占款24小时资金保障退款.md)。
+6. Task 按创建时冻结的渠道、协议、连接、素材和计费事实执行。
+7. 素材 API 不发布列表。本站引用按账号校验，已有上游素材引用不预查。
 8. 真人认证直接使用 Provider 页面，平台不保存生物识别材料。
 9. 合同外字段和无法履约的操作明确失败，不静默兼容或伪造成功；统一北向条件字段由 adapter 履约。
 10. 主数据库持有耐久事实，缓存和投影不能成为唯一权威。
 11. Provider 实际用量的采集与客户计价单位分离；成功终态中的任何明确 usage/Token 数值均为合法
     用量，不得被配置、白名单或共享布尔开关静默丢弃。
-12. 一个启用素材协议的 Channel 当前只拥有一个随机 identity；同 Channel 模型 scope 相同，不同 Channel
-    scope 不同。Channel Type 不可修改；其它边界字段替换必须显式确认并原子重建 identity，凭据轮换必须
-    显式确认租户未变化。
-13. 统一北向协议优先于南向字段差异；adapter 负责转换和条件忽略，客户不按 Provider 改变请求结构。
-14. 每个支持普通 AIGC 素材组的 Channel 最多保存一个当前默认组 ID；只由管理员创建或复用，业务请求
-    不自动创建，删除 Channel 不删除 Provider 组。
+12. 素材租户变更须确认，默认上游素材组由管理员配置，业务请求不自动建组。
 
 ## 15. 变更性质：Link 新增与 NEWAPI 原生边界
 
@@ -671,7 +595,7 @@ Provider 响应归一负责“如实取得实际用量”，冻结计费上下�
 | --- | --- | --- |
 | ModelArk V3 Router、Seedance ChannelType、视频/素材协议注册 | Link 专属新增 | 独立于 NEWAPI 原生视频入口，不修改原生模型识别或拒绝逻辑 |
 | TaskCreateAttempt、Seedance Task 快照和 Provider usage 归一 | 共享异步底座的本地扩展 | 复用耐久 Task/计费事实；只在显式接入的 Link 任务启用 |
-| `/v1/assets` 单资源代理与 `asset://<opaque-id>` | Link 专属合同优化 | 不建立客户 Asset/AssetGroup、resolver、列表或所有权事实；Channel 默认组只是一对一基础设施配置 |
+| 上游素材库 `/v1/assets` 单资源代理与 `asset://<opaque-id>` | Link 专属合同优化 | 不建立客户 Asset/AssetGroup、resolver、列表或所有权事实；Channel 默认组只是一对一基础设施配置 |
 | 原生鉴权、计费和日志底座 | NEWAPI 原生能力复用 + 必要窄接线 | 仅传递合同/任务事实或调用共享服务；原生入口保持原语义 |
 
 未来接取上游时，新增类型、协议、校验和测试应优先放在 `relay/channel/task/seedance/`、协议注册表或
@@ -680,8 +604,10 @@ Provider 响应归一负责“如实取得实际用量”，冻结计费上下�
 ## 16. 相关文档
 
 - [架构概览](架构概览.md)
-- [Seedance 模型素材库支持矩阵](Seedance模型素材库支持矩阵.md)
-- [Seedance 无状态素材代理架构](Seedance无状态素材代理架构.md)
+- [素材库管理](Link素材库管理架构.md)
+- [视频生成素材处理](Link视频生成素材处理架构.md)
+- [结果交付](Link视频结果OSS托管交付架构.md)
+- [ADR-0025：素材库管理与视频生成适配分离](decisions/0025-素材库管理与视频生成适配分离.md)
 - [异步任务与计费事实架构](账单计费-异步任务与计费事实架构.md)
 - [公开模型元数据投影架构](公开模型元数据投影架构.md)
 - [图片服务与异步 Provider 适配架构](图片服务与异步Provider适配架构.md)

@@ -227,6 +227,7 @@ export function CustomerStatementsListView(props: CustomerStatementsListProps) {
               {t('Fund movements')}
             </Button>
             <CustomerStatementsExportAction
+              paused={query.data.billing_report?.paused}
               period={props.period}
               monthReportVersion={
                 query.isPlaceholderData ? undefined : reportVersion

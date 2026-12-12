@@ -783,6 +783,9 @@ func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
 }
 
 func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
+	if BillingStatementsPaused() {
+		return 0, ErrBillingStatementMaintenanceActive
+	}
 	if limit <= 0 {
 		limit = 100
 	}

@@ -1318,3 +1318,89 @@ it('shows the billing date only for statement details', async () => {
     )
   ).toBeVisible()
 })
+
+it.each([0, 2, 30])(
+  'keeps the balance and distinguishes missing reports from zero usage (%s published days)',
+  async (published) => {
+    const envelope = statementEnvelope()
+    envelope.billing_report = {
+      version: published ? 'published' : '-',
+      paused: true,
+      published_days: published,
+      expected_days: 30,
+      as_of: period.end_timestamp,
+      last_published_day: published
+        ? `2026-09-${String(published).padStart(2, '0')}`
+        : undefined,
+    }
+    envelope.result.groups = []
+    envelope.result.summary = {
+      ...usage,
+      requests: 0,
+      gross_quota: 0,
+      refund_quota: 0,
+      net_quota: 0,
+      input_tokens: 0,
+      cache_read_tokens: 0,
+      output_tokens: 0,
+    }
+    envelope.result.original_quota = 0
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: { items: [], versions: [] } },
+    })
+    await mount({ envelope, isAdmin: true, userId: 7 })
+    expect(screen.getByText('Current balance')).toBeVisible()
+    if (published) {
+      expect(screen.getByText('List price')).toBeVisible()
+      expect(
+        screen.getByText(
+          published === 30 ? /Data as of 2026-09-30/ : /Data as of 2026-09-02/
+        )
+      ).toBeVisible()
+    } else {
+      expect(
+        screen.getByText('Some usage data is still being prepared')
+      ).toBeVisible()
+      expect(screen.queryByText('List price')).toBeNull()
+      expect(screen.queryByText('Requests')).toBeNull()
+      expect(screen.queryByRole('table')).toBeNull()
+    }
+    if (published) return
+    const drawer = await openExportDrawer('Statement summary')
+    expect(
+      within(drawer).getByRole('button', { name: 'Export CSV' })
+    ).toBeDisabled()
+    await selectExportContent(drawer, 'Usage records')
+    expect(
+      within(drawer).getByRole('button', { name: 'Export CSV' })
+    ).toBeEnabled()
+  }
+)
+
+it('keeps confirmed summaries downloadable while new detail exports are paused', async () => {
+  const envelope = {
+    ...statementEnvelope(),
+    billing_paused: true,
+    billing_version: {
+      draft_public_id: 'confirmed',
+      version_number: 1,
+      status: 'confirmed',
+      quota_per_unit: 500000,
+      currency: 'USD',
+      currency_rate: 1,
+    },
+  }
+  vi.mocked(api.get).mockResolvedValue({
+    data: { success: true, data: { items: [], versions: [] } },
+  })
+  await mount({ envelope })
+  expect(screen.getByText('Current balance')).toBeVisible()
+  const drawer = await openExportDrawer()
+  expect(
+    within(drawer).getByRole('button', { name: 'Export CSV' })
+  ).toBeDisabled()
+  await selectExportContent(drawer, 'Statement summary')
+  expect(
+    within(drawer).getByRole('button', { name: 'Download CSV' })
+  ).toBeEnabled()
+})

@@ -14,9 +14,12 @@ import (
 
 const billingStatementSourceRevisionUnavailable = "source revision unavailable; verification required"
 
-// InitBillingStatementSourceTracking installs runtime callbacks on every writer,
-// independently of schema migration and the feature switch. Call after both DBs initialize.
+// InitBillingStatementSourceTracking is called after both databases initialize.
+// Gateway emergency mode skips all source callbacks, including update/delete.
 func InitBillingStatementSourceTracking() error {
+	if BillingStatementsPaused() {
+		return nil
+	}
 	if DB == nil || !BillingStatementVersionTopologyOK() {
 		return nil
 	}
@@ -63,7 +66,7 @@ type billingStatementSourceRow struct {
 }
 
 func billingStatementTrackedTable(tx *gorm.DB) bool {
-	return tx.Error == nil && BillingStatementVersionTopologyOK() &&
+	return tx.Error == nil && !BillingStatementsPaused() && BillingStatementVersionTopologyOK() &&
 		(tx.Statement.Table == "logs" || tx.Statement.Table == "tasks")
 }
 

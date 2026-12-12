@@ -109,7 +109,7 @@ func modelArkWireCounters(profile dto.VideoUpstreamProfile, raw json.RawMessage)
 	}
 	prompt := modelarkusage.RawCounter(usage["prompt_tokens"])
 	if profile == dto.VideoUpstreamProfileThirdPartyViduModelArkV3 {
-		if value, ok := viduInteger(usage["prompt_tokens"], 0, math.MaxInt32); ok {
+		if value, ok := decimalTaskInteger(usage["prompt_tokens"], 0, math.MaxInt32); ok {
 			prompt = common.GetPointer(int(value))
 		}
 	}

@@ -28,14 +28,15 @@ type SeedanceChannelConfiguration struct {
 }
 
 type SeedanceVideoConfiguration struct {
-	ModelMetadata        map[string]SeedanceVideoModelMetadata `json:"modelMetadata,omitempty"`
-	DefaultModelMetadata *SeedanceVideoModelMetadata           `json:"defaultModelMetadata,omitempty"`
-	Protocol             string                                `json:"protocol"`
-	Label                string                                `json:"label"`
-	ModelPolicy          string                                `json:"modelPolicy,omitempty"`
-	Models               []string                              `json:"models"`
-	AssetProtocols       []string                              `json:"assetProtocols"`
-	DefaultAssetProtocol string                                `json:"defaultAssetProtocol"`
+	ModelMetadata           map[string]SeedanceVideoModelMetadata `json:"modelMetadata,omitempty"`
+	DefaultModelMetadata    *SeedanceVideoModelMetadata           `json:"defaultModelMetadata,omitempty"`
+	Protocol                string                                `json:"protocol"`
+	Label                   string                                `json:"label"`
+	ModelPolicy             string                                `json:"modelPolicy,omitempty"`
+	Models                  []string                              `json:"models"`
+	AssetProtocols          []string                              `json:"assetProtocols"`
+	VideoImageAssetProtocol string                                `json:"videoImageAssetProtocol,omitempty"`
+	DefaultAssetProtocol    string                                `json:"defaultAssetProtocol"`
 }
 
 // MetadataForModel resolves explicit metadata or the protocol defaults for a
@@ -54,6 +55,7 @@ type SeedanceAssetMedia struct {
 }
 
 type SeedanceAssetConfiguration struct {
+	Verification            *SeedanceAssetVerification `json:"verification,omitempty"`
 	DeleteNotFoundIsSuccess bool                       `json:"deleteNotFoundIsSuccess,omitempty"`
 	Connectivity            bool                       `json:"connectivity,omitempty"`
 	GroupSearch             bool                       `json:"groupSearch,omitempty"`
@@ -104,6 +106,9 @@ func (configuration *SeedanceChannelConfiguration) ValidateChannel(videoProtocol
 		if strings.TrimSpace(model) == "" || (video.ModelPolicy != "configured" && !slices.Contains(video.Models, model)) {
 			return fmt.Errorf("mapped Provider model is absent from the selected plugin version")
 		}
+	}
+	if video.VideoImageAssetProtocol != "" {
+		assetProtocol = video.VideoImageAssetProtocol
 	}
 	for _, asset := range configuration.Assets {
 		if asset.Protocol != assetProtocol {
@@ -158,11 +163,14 @@ func decodeSeedanceChannelConfiguration(value any, apiVersion int, protocols, ho
 		return nil, fmt.Errorf("channelConfiguration assets must be a non-empty array")
 	}
 	for _, rawVideo := range videos {
-		if _, err = seedanceConfigurationObject(rawVideo, "video configuration", "protocol", "label", "models", "modelPolicy", "modelMetadata", "defaultModelMetadata", "assetProtocols", "defaultAssetProtocol"); err != nil {
+		if _, err = seedanceConfigurationObject(rawVideo, "video configuration", "protocol", "label", "models", "modelPolicy", "modelMetadata", "defaultModelMetadata", "assetProtocols", "defaultAssetProtocol", "videoImageAssetProtocol"); err != nil {
 			return nil, err
 		}
 
 		video := rawVideo.(map[string]any)
+		if value, exists := video["videoImageAssetProtocol"]; exists && value == "" {
+			return nil, fmt.Errorf("videoImageAssetProtocol cannot be empty")
+		}
 		specs := []any{}
 		if value, exists := video["defaultModelMetadata"]; exists {
 			specs = append(specs, value)
@@ -183,9 +191,14 @@ func decodeSeedanceChannelConfiguration(value any, apiVersion int, protocols, ho
 		}
 	}
 	for _, rawAsset := range assets {
-		asset, err := seedanceConfigurationObject(rawAsset, "asset configuration", "protocol", "label", "groupPolicy", "credential", "project", "region", "defaultURLTTLSeconds", "operations", "media", "groupSearch", "connectivity", "deleteNotFoundIsSuccess")
+		asset, err := seedanceConfigurationObject(rawAsset, "asset configuration", "protocol", "label", "groupPolicy", "credential", "project", "region", "defaultURLTTLSeconds", "operations", "media", "groupSearch", "connectivity", "deleteNotFoundIsSuccess", "verification")
 		if err != nil {
 			return nil, err
+		}
+		if v, exists := asset["verification"]; exists {
+			if _, err := seedanceConfigurationObject(v, "asset verification", "modes", "excludedProviders", "redirectRequiredProviders", "redirect", "media"); err != nil {
+				return nil, err
+			}
 		}
 		if rawMedia, exists := asset["media"]; exists {
 			media, ok := rawMedia.([]any)
@@ -259,6 +272,9 @@ func (configuration *SeedanceChannelConfiguration) validate(protocols, hostAsset
 			media[key] = true
 		}
 
+		if err := asset.validateVerification(operations); err != nil {
+			return err
+		}
 		if strings.TrimSpace(asset.Label) == "" {
 			return fmt.Errorf("asset configuration label is required")
 		}
@@ -352,6 +368,16 @@ func (configuration *SeedanceChannelConfiguration) validate(protocols, hostAsset
 			pairs[asset] = true
 			usedAssets[asset] = true
 		}
+		if protocol := video.VideoImageAssetProtocol; protocol != "" {
+			asset := configuration.Asset(protocol)
+			if !pairs[protocol] || !supportsVideoImageAssets(video.Protocol, protocol) ||
+				asset.Credential != "channel" || asset.GroupPolicy != "default_fallback" ||
+				!slices.Contains(asset.Operations, "create_asset") || !slices.Contains(asset.Operations, "get_asset") ||
+				!slices.Contains(asset.Operations, "create_asset_group") ||
+				!slices.Contains(asset.Media, SeedanceAssetMedia{Kind: "general", MediaType: "image"}) {
+				return fmt.Errorf("unsupported video image asset protocol or operations")
+			}
+		}
 		if !pairs[video.DefaultAssetProtocol] {
 			return fmt.Errorf("default asset protocol must be a declared pairing")
 		}
@@ -376,4 +402,17 @@ func (configuration *SeedanceChannelConfiguration) Asset(protocol string) *Seeda
 		}
 	}
 	return nil
+}
+
+// VideoImageAssetProtocol resolves the optional internal dependency from the
+// same compiled artifact as the video hook. It never selects a public library.
+func (configuration *SeedanceChannelConfiguration) VideoImageAssetProtocol(video string) string {
+	if configuration != nil {
+		for _, declaration := range configuration.Videos {
+			if declaration.Protocol == video {
+				return declaration.VideoImageAssetProtocol
+			}
+		}
+	}
+	return ""
 }

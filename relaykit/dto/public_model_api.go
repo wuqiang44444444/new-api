@@ -83,15 +83,16 @@ type PublicVideoContentType struct {
 }
 
 type PublicAssetAPI struct {
-	Supported         bool                 `json:"supported"`
-	DocumentationPath string               `json:"documentation_path"`
-	ManagementMode    string               `json:"management_mode"`
-	RequiresModel     bool                 `json:"requires_model"`
-	ReferenceFormat   string               `json:"reference_format"`
-	ReuseScope        string               `json:"reuse_scope,omitempty"`
-	Media             []PublicAssetMedia   `json:"media"`
-	Operations        []PublicAPIOperation `json:"operations"`
-	Creation          *PublicAssetCreation `json:"creation,omitempty"`
+	Verification      *PublicAssetVerification `json:"verification,omitempty"`
+	Supported         bool                     `json:"supported"`
+	DocumentationPath string                   `json:"documentation_path"`
+	ManagementMode    string                   `json:"management_mode"`
+	RequiresModel     bool                     `json:"requires_model"`
+	ReferenceFormat   string                   `json:"reference_format"`
+	ReuseScope        string                   `json:"reuse_scope,omitempty"`
+	Media             []PublicAssetMedia       `json:"media"`
+	Operations        []PublicAPIOperation     `json:"operations"`
+	Creation          *PublicAssetCreation     `json:"creation,omitempty"`
 }
 
 type PublicAssetMedia struct {

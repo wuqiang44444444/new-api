@@ -133,6 +133,7 @@ type CustomerStatementProps = {
 
 // 版本绑定的汇总响应（方案 13）：data_source=billing_statement_version 时携带。
 type VersionBoundEnvelope = {
+  billing_paused?: boolean
   billing_version?: BillingStatementVersionInfo
   pending_refund_count?: number
 }
@@ -237,6 +238,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   })
 
   const report = statementQuery.data?.billing_report
+  const billingPaused = statementQuery.data?.billing_paused || report?.paused
   const statement = useMemo(
     () => statementWithRecordedAmounts(statementQuery.data?.result),
     [statementQuery.data?.result]
@@ -264,6 +266,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
     ],
     enabled:
       exportDrawerOpen &&
+      !billingPaused &&
       dailyDetails &&
       !!detailVersion &&
       (!props.isAdmin || selectedUserId != null),
@@ -317,7 +320,10 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   const statementUnavailable = statementQuery.isError || !statement
   const exportContentDisabled =
     statementQuery.isFetching || statementUnavailable || exportBusy
+  const submissionPaused =
+    billingPaused && !downloadBoundVersion && exportType !== 'usage_logs'
   const exportDisabled =
+    submissionPaused ||
     exportContentDisabled ||
     monthlyDetailsUnavailable ||
     (dailyDetails &&
@@ -395,6 +401,10 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   let exportNotice: string | undefined
   if (statementQuery.isFetching) {
     exportNotice = t('Loading statement...')
+  } else if (submissionPaused) {
+    exportNotice = t(
+      'Billing records are under maintenance. Try again when maintenance ends.'
+    )
   } else if (statementUnavailable || monthlyDetailsUnavailable) {
     exportNotice = t('The current statement is unavailable.')
   } else if (!downloadBoundVersion && exportType === 'statement_summary') {
@@ -448,6 +458,21 @@ function CustomerStatementBody(props: CustomerStatementProps) {
         {t('Export and download')}
       </Button>
     </>
+  )
+  const statementReady =
+    !statementQuery.isError && !statementQuery.isPending && !!statement
+  const awaitingReport = !versionBound && report?.published_days === 0
+  const balanceCard = statement && (
+    <SummaryCard
+      icon={Wallet01Icon}
+      title={t('Current balance')}
+      value={formatCurrentBalance(statement.current_balance)}
+      description={
+        statement.current_balance === null
+          ? t('Customer record unavailable; current balance cannot be read.')
+          : undefined
+      }
+    />
   )
   const reportStatus = (
     <BillingReportStatus report={report} snapshot={reportSnapshot} />
@@ -571,21 +596,21 @@ function CustomerStatementBody(props: CustomerStatementProps) {
         )}
         {!statementQuery.isError &&
           (statementQuery.isPending || !statement) && <StatementSkeleton />}
-        {!statementQuery.isError && !statementQuery.isPending && statement && (
+        {statementReady && awaitingReport && (
+          <div className={summaryGridClassName}>
+            {balanceCard}
+            <p
+              className='text-muted-foreground self-center text-sm'
+              role='status'
+            >
+              {t('Some usage data is still being prepared')}
+            </p>
+          </div>
+        )}
+        {statementReady && !awaitingReport && (
           <>
             <div className={summaryGridClassName}>
-              <SummaryCard
-                icon={Wallet01Icon}
-                title={t('Current balance')}
-                value={formatCurrentBalance(statement.current_balance)}
-                description={
-                  statement.current_balance === null
-                    ? t(
-                        'Customer record unavailable; current balance cannot be read.'
-                      )
-                    : undefined
-                }
-              />
+              {balanceCard}
               <SummaryCard
                 icon={Activity01Icon}
                 title={t('Requests')}

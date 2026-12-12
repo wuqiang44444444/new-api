@@ -9,6 +9,7 @@ export function UsageReportStatus(props: {
   report?: Pick<
     UsageAnalyticsEnvelope<unknown>,
     | 'period'
+    | 'paused'
     | 'generated_at'
     | 'published_days'
     | 'incomplete_days'
@@ -35,7 +36,7 @@ export function UsageReportStatus(props: {
   const missing = unpublished?.some(
     (day) => !rebuilding?.includes(day.date) && !unavailable?.includes(day.date)
   )
-  const time =
+  const snapshotTime =
     period && generatedAt
       ? new Intl.DateTimeFormat(toIntlLocale(i18n?.language), {
           dateStyle: 'short',
@@ -44,12 +45,22 @@ export function UsageReportStatus(props: {
         }).format(new Date(generatedAt * 1000))
       : undefined
 
+  const time = props.report?.paused ? publishedDays?.at(-1) : snapshotTime
+
   return (
     <p
       className='text-muted-foreground text-[13px] leading-5'
       lang={toIntlLocale(reportLanguage)}
       role='status'
     >
+      {props.report?.paused && (
+        <span className='me-3'>
+          {t(
+            'Billing records are under maintenance. Try again when maintenance ends.',
+            { lng: reportLanguage }
+          )}
+        </span>
+      )}
       {showCoverage && (
         <span className='me-3'>
           {t('Usage coverage notice', { lng: reportLanguage })}
@@ -65,7 +76,7 @@ export function UsageReportStatus(props: {
       )}
       {time && (
         <span className='me-3 inline-block'>
-          {props.showReportPeriod
+          {props.showReportPeriod && !props.report?.paused
             ? t('Report snapshot: {{time}}', { lng: reportLanguage, time })
             : t('Data as of {{time}}', { lng: reportLanguage, time })}
         </span>

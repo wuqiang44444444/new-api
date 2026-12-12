@@ -217,11 +217,11 @@ func CreateAssetGroup(ctx context.Context, group string, userID int, req dto.Cre
 		})
 		if err != nil {
 			observeAssetChannelAlert(ctx, "asset_verification_create", req.Model, channel, err)
-			return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "asset_group", req.Model, channel, time.Since(startedAt), err)
+			return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "verification_create", req.Model, channel, time.Since(startedAt), err)
 		}
-		result.SessionID = strings.TrimSpace(result.SessionID)
+		result.SessionID = assetProtocolID(channel.GetOtherSettings().AssetUpstreamProtocol, result.SessionID)
 		result.H5URL = strings.TrimSpace(result.H5URL)
-		if result.SessionID == "" || result.H5URL == "" {
+		if !validVerificationEntry(result, time.Now().Unix()) {
 			return dto.AssetGroupResponse{}, ErrAssetUpstreamError
 		}
 		if _, err := validProviderURL(result.H5URL); err != nil {
@@ -232,8 +232,7 @@ func CreateAssetGroup(ctx context.Context, group string, userID int, req dto.Cre
 			Object:          "asset_group_verification",
 			ID:              result.SessionID,
 			Model:           req.Model,
-			GroupID:         strings.TrimSpace(result.GroupID),
-			Status:          normalizeAssetStatus(result.Status),
+			Status:          "processing",
 			VerificationURL: result.H5URL,
 			ExpiresAt:       result.ExpiresAt,
 		}, nil
@@ -279,15 +278,19 @@ func GetRemoteAssetGroup(ctx context.Context, group string, userID int, modelNam
 		result, err := verification.GetVerificationResult(ctx, resourceID)
 		if err != nil {
 			observeAssetChannelAlert(ctx, "asset_verification_get", modelName, channel, err)
-			return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "asset_group", modelName, channel, time.Since(startedAt), err)
+			return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "verification_get", modelName, channel, time.Since(startedAt), err)
+		}
+		status, err := verificationStatus(result, resourceID)
+		if err != nil {
+			return dto.AssetGroupResponse{}, err
 		}
 		observeAssetChannelAlert(ctx, "asset_verification_get", modelName, channel, nil)
 		return dto.AssetGroupResponse{
 			Object:  "asset_group_verification",
 			ID:      resourceID,
 			Model:   modelName,
-			GroupID: strings.TrimSpace(result.GroupID),
-			Status:  normalizeAssetStatus(result.Status),
+			GroupID: assetProtocolID(protocol, result.GroupID),
+			Status:  status,
 		}, nil
 	}
 	groupAdapter, ok := adapter.(assetadapter.GroupAdapter)
@@ -376,15 +379,15 @@ func assetAdapterForModel(ctx context.Context, group, modelName string, userID i
 }
 
 func seedanceAssetAdapter(channel *model.Channel, userID int, modelName string) (assetadapter.Adapter, error) {
-	return seedanceAssetAdapterWithRevision(channel, userID, modelName, nil)
+	return seedanceAssetAdapterWithRevision(channel, userID, modelName, nil, false)
 }
 
-func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelName string, revision *string) (assetadapter.Adapter, error) {
+func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelName string, revision *string, defaultGroup bool) (assetadapter.Adapter, error) {
 	if channel == nil || channel.Type != constant.ChannelTypeSeedanceLink {
 		return nil, ErrAssetUpstreamUnavailable
 	}
 	settings := channel.GetOtherSettings()
-	if settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone {
+	if settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone && (!defaultGroup || settings.VideoUpstreamProtocol == "") {
 		return nil, ErrAssetLibraryUnsupported
 	}
 	if !settings.AssetUpstreamProtocol.IsValid() {
@@ -393,6 +396,14 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 	entry, err := seedanceplugin.Default.ActiveEntryFor(settings.VideoUpstreamProtocol)
 	if err != nil || entry.Info.Configuration == nil {
 		return nil, ErrAssetUpstreamUnavailable
+	}
+	if defaultGroup {
+		if protocol := entry.Info.Configuration.VideoImageAssetProtocol(string(settings.VideoUpstreamProtocol)); protocol != "" {
+			settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocol(protocol)
+		}
+		if settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone {
+			return nil, ErrAssetLibraryUnsupported
+		}
 	}
 	declaration := entry.Info.Configuration.Asset(string(settings.AssetUpstreamProtocol))
 	if declaration == nil {
@@ -426,7 +437,9 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 	if err != nil {
 		return nil, err
 	}
-	adapter, err := assetadapter.NewPluginAssetAdapter(entry.Plugin, declaration, settings.AssetUpstreamProtocol, channel.GetBaseURL(), key, settings.AssetRegion, settings.AssetProviderProject, httpClient)
+	adapter, err := assetadapter.NewPluginAssetAdapter(entry.Plugin, declaration, settings.AssetUpstreamProtocol, channel.GetBaseURL(), key, assetadapter.AssetLocation{
+		Region: settings.AssetRegion, Project: settings.AssetProviderProject, Provider: settings.AssetProvider, VerificationMode: settings.AssetVerificationMode,
+	}, httpClient)
 	if err != nil {
 		return nil, ErrAssetUpstreamUnavailable
 	}
@@ -446,9 +459,9 @@ func validateAssetLookup(modelName, resourceID string) (string, string, error) {
 	return modelName, resourceID, nil
 }
 
-// JD RY uses the entire ID as an opaque value, including surrounding whitespace.
+// JD uses the entire ID as an opaque value, including surrounding whitespace.
 func assetProtocolID(protocol dto.AssetUpstreamProtocol, id string) string {
-	if protocol == dto.AssetUpstreamProtocolJDCloudRY {
+	if protocol == dto.AssetUpstreamProtocolJDCloud || protocol == dto.AssetUpstreamProtocolJDCloudRY {
 		return id
 	}
 	return strings.TrimSpace(id)
@@ -468,7 +481,7 @@ func assetResponse(protocol dto.AssetUpstreamProtocol, modelName, fallbackID str
 		ErrorCode:    publicAssetErrorCode(result.ErrorCode),
 	}
 	if value := assetProtocolID(protocol, result.ReferenceValue); value != "" {
-		if protocol != dto.AssetUpstreamProtocolJDCloudRY {
+		if protocol != dto.AssetUpstreamProtocolJDCloud && protocol != dto.AssetUpstreamProtocolJDCloudRY {
 			value = strings.TrimPrefix(value, "asset://")
 		}
 		response.Reference = "asset://" + value
@@ -500,7 +513,14 @@ func normalizeAssetAdapterError(ctx context.Context, operation, modelName string
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, ErrInvalidAssetRequest) {
+	var limit *VerificationRateLimitError
+	if errors.As(err, &limit) {
+		return limit
+	}
+	if errors.Is(err, assetadapter.ErrVerificationSessionUnavailable) {
+		return ErrVerificationSessionUnavailable
+	}
+	if errors.Is(err, ErrInvalidAssetRequest) || errors.Is(err, assetadapter.ErrVerificationRedirectRequired) {
 		clienterrlog.Attach(ctx, clienterrlog.Report{Stage: "content_validation"})
 		return ErrInvalidAssetRequest
 	}
@@ -512,7 +532,8 @@ func normalizeAssetAdapterError(ctx context.Context, operation, modelName string
 		clienterrlog.Attach(ctx, clienterrlog.Report{Stage: "capability_check", Reason: "unsupported_asset_operation"})
 		return ErrUnsupportedAssetOperation
 	}
-	if assetadapter.IsUpstreamNotFound(err) {
+	// A failed H5 lookup is not evidence that a customer asset is missing.
+	if assetadapter.IsUpstreamNotFound(err) && operation != "verification_create" && operation != "verification_get" {
 		clienterrlog.Attach(ctx, clienterrlog.Report{Stage: "upstream_operation", Reason: "resource_not_found"})
 		return ErrAssetNotFound
 	}
@@ -565,7 +586,7 @@ func publicAssetErrorCode(providerCode string) string {
 
 func validProviderURL(value string) (*url.URL, error) {
 	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
 		return nil, errors.New("provider verification URL is invalid")
 	}
 	return parsed, nil

@@ -73,6 +73,9 @@ func activeDailyReportExports(db *gorm.DB) *gorm.DB {
 // Job records have their own retention. Release orphan references in bounded
 // writes even when the corresponding published generation stays current.
 func PruneDailyReportExportReferences(ctx context.Context) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	var refs []dailyReportExportReference
 	err := db.Where("NOT EXISTS (SELECT 1 FROM customer_export_jobs job WHERE job.job_id = daily_report_export_references.job_id AND job.status IN ?)", []CustomerExportJobStatus{CustomerExportJobStatusQueued, CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait}).Limit(dailyReportWriteBatchSize(ctx, 100)).Find(&refs).Error

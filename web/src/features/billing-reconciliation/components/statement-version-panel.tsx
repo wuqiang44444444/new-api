@@ -110,6 +110,7 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
     enabled: isAdmin ? userId != null : true,
     retry: false,
     refetchInterval: (query) => {
+      if (query.state.data?.paused) return false
       const draftStatus = query.state.data?.active_draft?.status
       return isAdmin &&
         (draftStatus === 'queued' || draftStatus === 'generating')
@@ -226,7 +227,7 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
           period={period}
           retentionStatus={status}
           statementDataCutoff={props.statementDataCutoff}
-          disabled={!status.topology_ok}
+          disabled={status.paused || !status.topology_ok}
           onVerified={refresh}
         />
       )}
@@ -242,7 +243,7 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
           onDone={refresh}
         />
       )}
-      {isAdmin && draft && isCleanableDraft(draft.status) && (
+      {isAdmin && !status.paused && draft && isCleanableDraft(draft.status) && (
         <CleanupButton
           draftPublicId={draft.draft_public_id}
           onDone={() => handleDraftCleaned(draft.draft_public_id)}
@@ -275,10 +276,12 @@ export function StatementVersionPanel(props: StatementVersionPanelProps) {
               {t('Confirm statement')}
             </Button>
           )}
-          <AbandonButton
-            draftPublicId={draft.draft_public_id}
-            onDone={refresh}
-          />
+          {!status.paused && (
+            <AbandonButton
+              draftPublicId={draft.draft_public_id}
+              onDone={refresh}
+            />
+          )}
         </>
       )}
       {isAdmin && current && monthEnded && !draft && (

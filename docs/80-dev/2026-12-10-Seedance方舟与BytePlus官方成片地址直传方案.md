@@ -1,10 +1,13 @@
 ---
-status: implemented-pending-acceptance
+status: superseded
+superseded-by: 2026-12-12-Link视频结果全量OSS转存与官方地址优先交付方案.md
 owner: Dev Team
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-12
 ---
 
 # Seedance 方舟与 BytePlus 官方成片地址直传方案
+
+> 本文保留此前直传策略和当时的实测结果。跳过转存的设计已由[全量 OSS 转存方案](2026-12-12-Link视频结果全量OSS转存与官方地址优先交付方案.md)取代。
 
 ## 问题与目标
 

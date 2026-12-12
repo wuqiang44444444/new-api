@@ -2,9 +2,11 @@ package controller
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path"
 	"strconv"
 	"testing"
 	"time"
@@ -35,6 +37,14 @@ func setupVideoResultDeliveryTest(t *testing.T) string {
 
 	// 通过数据库配置路径激活真实 S3 存储实例：预签名是本地计算，不产生网络请求。
 	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.Equal(t, "payload-"+path.Base(r.URL.Path), string(body))
+			assert.Contains(t, r.Header.Get("Authorization"), "AWS4-HMAC-SHA256")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		query := r.URL.Query()
 		signature := query.Get("X-Amz-Signature")
 		issuedAt, parseErr := time.Parse("20060102T150405Z", query.Get("X-Amz-Date"))
@@ -124,6 +134,49 @@ func newVideoResultDeliveryContext(method, target string) (*gin.Context, *httpte
 	c.Set("token_id", 11)
 	c.Request = httptest.NewRequest(method, target, nil)
 	return c, recorder
+}
+
+func TestVideoResultDeliveryRejectsMismatchedRowOwner(t *testing.T) {
+	endpoint := setupVideoResultDeliveryTest(t)
+	for _, field := range []string{"user_id", "app_id"} {
+		t.Run(field, func(t *testing.T) {
+			task := newVideoResultDeliveryTask(t, "task_wrong_"+field, common.GetTimestamp())
+			task.PrivateData.AllowOfficialVideoResult = true
+			task.PrivateData.ResultURL = "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/video.mp4"
+			task.Data = []byte(`{"content":{"last_frame_url":"https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/frame.jpg"}}`)
+			for _, part := range model.VideoTaskResultParts(task) {
+				insertVideoResultReadyRow(t, endpoint, task.TaskID, part, "videos/"+part)
+			}
+			rows := model.DB.Model(&model.TaskVideoResultObject{}).Where("task_id = ?", task.TaskID).Update(field, 99)
+			require.NoError(t, rows.Error)
+			require.EqualValues(t, 2, rows.RowsAffected)
+			now := task.FinishTime
+			for _, tc := range []struct {
+				age    int64
+				status string
+				code   int
+			}{
+				{0, "preparing", http.StatusConflict},
+				{86401, "unavailable", http.StatusGone},
+			} {
+				task.FinishTime = now - tc.age
+				c, _ := newVideoResultDeliveryContext(http.MethodGet, "/tasks")
+				c.Set(videoResultDeliveryTimeKey, now)
+				content := projectModelArkVideoTask(c, task).Content
+				require.NotNil(t, content)
+				assert.Empty(t, content.VideoURL)
+				assert.Empty(t, content.LastFrameURL)
+				assert.Equal(t, tc.status, content.DeliveryStatus)
+				for _, target := range []string{"/content", "/content?part=last_frame"} {
+					c, w := newVideoResultDeliveryContext(http.MethodGet, target)
+					c.Set(videoResultDeliveryTimeKey, now)
+					require.True(t, serveVideoResultDelivery(c, task))
+					assert.Equal(t, tc.code, w.Code)
+					assert.Empty(t, w.Header().Get("Location"))
+				}
+			}
+		})
+	}
 }
 
 func TestApplyVideoResultDeliveryProjectionContract(t *testing.T) {

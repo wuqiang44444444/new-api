@@ -31,7 +31,7 @@ func TestArkPluginPreservesAssetOperations(t *testing.T) {
 			return a.(GroupAdapter).CreateGroup(context.Background(), GroupRequest{Name: "group", Description: "description", GroupType: "AIGC"})
 		}},
 		{"get-group", `{"Id":"g","Status":"Processing"}`, func(a Adapter) (any, error) { return a.(GroupAdapter).GetGroup(context.Background(), "g") }},
-		{"create-verification", `{"session_id":"session","h5_link":"https://verify.example","expires_at":1700000000}`, func(a Adapter) (any, error) {
+		{"create-verification", `{"session_id":"session","h5_link":"https://verify.example","expires_at":4102444800}`, func(a Adapter) (any, error) {
 			return a.(VerificationAdapter).CreateVerificationSession(context.Background(), VerificationRequest{RedirectURL: "https://callback.example", ProjectName: "project"})
 		}},
 		{"get-verification-session", `{"session_id":"s","status":"verifying"}`, func(a Adapter) (any, error) {
@@ -60,7 +60,7 @@ func TestArkPluginPreservesAssetOperations(t *testing.T) {
 				return assetJSONResponse(tc.body), nil
 			})
 			old := NewArkAdapter("https://provider.example", "fixture-key", client)
-			next, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset("ark_assets_v1"), dto.AssetUpstreamProtocolArkAssetsV1, "https://provider.example", "fixture-key", "", "", client)
+			next, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset("ark_assets_v1"), dto.AssetUpstreamProtocolArkAssetsV1, "https://provider.example", "fixture-key", AssetLocation{}, client)
 			require.NoError(t, err)
 			expected, err := tc.invoke(old)
 			require.NoError(t, err)

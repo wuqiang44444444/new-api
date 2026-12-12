@@ -97,7 +97,7 @@ func TestCreateRemoteAssetUsesConfiguredDefaultGroupForMissingOrBlankID(t *testi
 		return assetPolicyHTTPResponse("asset-1"), nil
 	})
 	channel := createMoxingAssetPolicyChannel(t, db, "https://upstream.example")
-	require.NoError(t, model.SaveChannelDefaultAssetGroup(channel.Id, "system-default-group"))
+	require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "system-default-group"}).Error)
 
 	for _, groupID := range []string{"", " \t\n "} {
 		response, err := CreateRemoteAsset(context.Background(), "default", 1, generalAssetPolicyRequest(groupID))

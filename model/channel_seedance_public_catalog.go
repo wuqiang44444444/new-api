@@ -105,8 +105,7 @@ func GetConfiguredSeedancePublicModels() ([]SeedancePublicModel, error) {
 				settings.VideoUpstreamProtocol,
 				providerModel,
 				settings.AllowServiceTier,
-				settings.AssetUpstreamProtocol,
-				settings.AssetMinURLTTLSeconds,
+				settings,
 				reuseScope,
 			)
 			if !ok {
@@ -237,6 +236,9 @@ func seedancePublicAssetAPIWithDeclaration(modelName string, protocol dto.AssetU
 			publicAPIOperation("get_asset_group", http.MethodGet, "/v1/asset-groups/{group_id}?model={model}", groupRead),
 			publicAPIOperation("get_asset_group_verification", http.MethodGet, "/v1/asset-groups/{session_id}?model={model}&verification_session=true", realPerson),
 		},
+	}
+	if realPerson && declaration.Verification != nil && declaration.Verification.Redirect != "" {
+		api.Verification = &dto.PublicAssetVerification{Redirect: declaration.Verification.Redirect}
 	}
 	if assetCreate {
 		config := asset_setting.Current()

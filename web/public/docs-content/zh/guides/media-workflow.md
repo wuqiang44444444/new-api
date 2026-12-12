@@ -282,7 +282,7 @@ Seedance 与 H3 标准视频：确认 `status=succeeded` 且 `content.delivery_s
 curl --fail "$VIDEO_URL" --output result.mp4
 ```
 
-请及时保存官方直传的成片。方舟和 BytePlus 直链沿用上游剩余有效期，本站没有可续签的文件副本。本站托管部件的下载地址自签发起有效 24 小时。对象仍保留且调用方仍有权限时，可重新查询任务获取新地址。详见[视频下载合同](api-reference/videos/modelark#下载视频或末帧)。
+本站在后台转存 Seedance 和 MiniMax 标准视频结果。符合直传资格的 Seedance 文件在生成完成后前 24 小时返回官方地址，满 24 小时后只通过本站交付。请重新查询任务获取已就绪的本站副本。其他文件始终通过本站交付。本站下载地址自签发起有效 24 小时，文件仍保留且授权有效时可重新查询续签。详见[视频下载合同](api-reference/videos/modelark#下载视频或末帧)。
 
 也可使用以下鉴权内容入口，就绪后以 `302` 跳转至该部件的下载地址：
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 
 	"github.com/QuantumNous/new-api/dto"
@@ -32,7 +33,7 @@ func resolveAssetGroupID(channel *model.Channel, assetKind, providedGroupID stri
 		if strings.TrimSpace(providedGroupID) != "" {
 			return providedGroupID, nil
 		}
-		record, err := model.GetChannelDefaultAssetGroup(channel.Id)
+		record, err := channel.DefaultAssetGroup(context.Background())
 		if err != nil {
 			return "", err
 		}

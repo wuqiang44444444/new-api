@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -131,7 +130,7 @@ func resolveVideoResultSource(ctx context.Context, task *model.Task, part string
 		// data: 编码不属于托管范围，如实报告交付不可用。
 		return nil, errVideoResultUnavailable
 	}
-	if videoResultSelfLoop(videoURL, task.TaskID) {
+	if task.IsVideoResultSelfLoop(videoURL) {
 		return nil, errVideoResultUnavailable
 	}
 	if err := validateVideoResultFetchURL(videoURL, channel.GetSetting().Proxy); err != nil {
@@ -235,20 +234,6 @@ func videoResultSynlinkLastFrameSource(task *model.Task) (string, http.Header, b
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer "+key)
 	return contentURL, headers, true, nil
-}
-
-// videoResultSelfLoop 检查结果 URL 是否指向本站内容代理路径（防代理循环）。
-func videoResultSelfLoop(rawURL, taskID string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed == nil {
-		return false
-	}
-	path, err := url.PathUnescape(parsed.EscapedPath())
-	if err != nil {
-		path = parsed.Path
-	}
-	return path == "/v1/videos/"+taskID+"/content" ||
-		(strings.HasPrefix(path, "/v1/tasks/"+taskID+"/artifacts/") && strings.HasSuffix(path, "/content"))
 }
 
 // errVideoResultUnavailable 表示上游结果已失效或无法托管，如实记录交付

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,18 +12,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Link 视频结果托管登记（本地扩展）。每个结果部件（主视频/尾帧）一行，
-// 持久记录待转存、对象位置、MIME、大小与交付进度/重试事实；它是唯一交付
-// 事实源，不冒用 ImageTask 登记，也不建立第二套 Provider 结果事实——上游
-// 结果 URL 仍只保存在 Task.PrivateData.ResultURL。
-
+// 主视频与尾帧各自登记 OSS 副本进度。直传资格和原地址只读 Task。
 const (
 	TaskVideoResultPartVideo     = "video"
 	TaskVideoResultPartLastFrame = "last_frame"
 
 	// TaskVideoResultStatusPending 已登记待转存；Transferring 已被 worker
 	// 领取（ClaimExpiresAt 内有效）；Ready 对象已登记可签发；Unavailable
-	// 上游结果失效或转存永久失败，如实表达交付不可用。
+	// 上游结果失效或转存永久失败，本站副本不可用。
 	TaskVideoResultStatusPending      = "pending"
 	TaskVideoResultStatusTransferring = "transferring"
 	TaskVideoResultStatusReady        = "ready"
@@ -68,10 +65,10 @@ type TaskVideoResultObject struct {
 func (TaskVideoResultObject) TableName() string { return "task_video_result_objects" }
 
 // VideoTaskResultParts 返回该任务需要托管的结果部件。主视频固定登记；
-// 尾帧只有上游响应实际携带 content.last_frame_url 时才登记。
+// 仅 Seedance 实际携带 content.last_frame_url 时登记尾帧，MiniMax 仅支持主视频。
 func VideoTaskResultParts(t *Task) []string {
 	parts := []string{TaskVideoResultPartVideo}
-	if strings.TrimSpace(t.VideoLastFrameURL()) != "" {
+	if t != nil && string(t.Platform) == strconv.Itoa(constant.ChannelTypeSeedanceLink) && strings.TrimSpace(t.VideoLastFrameURL()) != "" {
 		parts = append(parts, TaskVideoResultPartLastFrame)
 	}
 	return parts
@@ -100,13 +97,9 @@ func RegisterVideoResultObjects(task *Task, parts []string) error {
 			continue
 		}
 		known[part] = true
-		status := TaskVideoResultStatusPending
-		if raw, _ := task.OfficialVideoResult(part); raw != "" {
-			status = TaskVideoResultStatusOfficial
-		}
 		rows = append(rows, TaskVideoResultObject{
 			TaskID: task.TaskID, Part: part, UserID: task.UserId, AppID: task.AppID,
-			Status: status, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
+			Status: TaskVideoResultStatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
 		})
 	}
 	// 全部部件原子提交；冲突只保留既有登记，不在失败事务中再查询。
@@ -246,18 +239,7 @@ func CountVideoResultTransferWork(now int64) (int64, error) {
 
 // FindVideoResultRegistrationGaps 返回完成窗口内成功且缺少任一实际结果部件的
 // 范围内 Link 视频任务，用于补登记（进程崩溃或登记提交失败后的持久恢复）。
-// 窗口之外的存量任务不自动迁移，其范围由部署方上线前盘点决定。
 func FindVideoResultRegistrationGaps(ctx context.Context, platforms []constant.TaskPlatform, windowStart int64, limit int) ([]Task, error) {
-	return findVideoResultRegistrationGaps(ctx, platforms, windowStart, limit, false)
-}
-
-// HasHostedVideoResultGap excludes missing direct parts from OSS storage alerts.
-func HasHostedVideoResultGap(ctx context.Context, platforms []constant.TaskPlatform, windowStart int64) (bool, error) {
-	gaps, err := findVideoResultRegistrationGaps(ctx, platforms, windowStart, 1, true)
-	return len(gaps) != 0, err
-}
-
-func findVideoResultRegistrationGaps(ctx context.Context, platforms []constant.TaskPlatform, windowStart int64, limit int, hostedOnly bool) ([]Task, error) {
 	if len(platforms) == 0 || limit <= 0 {
 		return nil, nil
 	}
@@ -298,11 +280,6 @@ func findVideoResultRegistrationGaps(ctx context.Context, platforms []constant.T
 			for _, part := range VideoTaskResultParts(task) {
 				if parts[task.TaskID][part] {
 					continue
-				}
-				if hostedOnly {
-					if raw, _ := task.OfficialVideoResult(part); raw != "" {
-						continue
-					}
 				}
 				gaps = append(gaps, *task)
 				break

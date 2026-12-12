@@ -20,6 +20,9 @@ const (
 // repair under the existing lease. True means a repair is runnable and this
 // worker pass should leave report and export-reference cleanup for later.
 func ResumeDailyReportCoverageRepairs(ctx context.Context, now time.Time, taskID, runnerID string) (bool, error) {
+	if BillingStatementsPaused() {
+		return false, nil
+	}
 	if usageReportMeterVersion != legacyUsageCoverageRepairMeterVersion {
 		return false, nil
 	}
@@ -64,6 +67,9 @@ func ResumeDailyReportCoverageRepairs(ctx context.Context, now time.Time, taskID
 // A pre-fix rejection without a decrease in candidate rows can have come from the
 // monthly revision flag. Waking it does not bypass any publication check.
 func resumeMonthlySourceCoverageFailures(tx *gorm.DB, before, now int64) (int64, error) {
+	if BillingStatementsPaused() {
+		return 0, nil
+	}
 	if billingReportReleaseVersion != monthlySourceBillingRepairVersion || !ShouldTrackBillingStatementRevision() {
 		return 0, nil
 	}

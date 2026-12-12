@@ -24,6 +24,9 @@ func init() {
 }
 
 func (handler usageReportHandler) Run(parent context.Context, task *model.SystemTask, runnerID string) {
+	if model.BillingStatementsPaused() {
+		return
+	}
 	if !handler.Enabled() {
 		_ = model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, "")
 		return

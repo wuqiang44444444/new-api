@@ -3,6 +3,10 @@ import { z } from 'zod'
 
 import { CHANNEL_TYPE_SEEDANCE_LINK } from '../constants'
 import type { ChannelFormValues } from './channel-form'
+import {
+  seedanceAssetSettings,
+  seedanceVerificationOptions,
+} from './seedance-protocol-pairing'
 
 const officialAssetRegionPattern = /^[a-z]{2}(?:-[a-z]+)+-\d+$/
 
@@ -37,8 +41,10 @@ export function refineSeedanceProtocols(
     (candidate) => candidate.protocol === data.video_upstream_protocol
   )
   if (video) {
-    const asset = declaration?.assets.find(
-      (candidate) => candidate.protocol === assetProtocol
+    const asset = seedanceAssetSettings(
+      declaration,
+      video.protocol,
+      assetProtocol
     )
     if (!video.assetProtocols.includes(assetProtocol) || !asset) {
       addIssue(
@@ -46,6 +52,31 @@ export function refineSeedanceProtocols(
         i18next.t('Asset upstream configuration is invalid.')
       )
       return
+    }
+    if (asset.protocol === 'jdcloud_assets_v1') {
+      if (!data.asset_provider?.trim()) {
+        addIssue(
+          'asset_provider',
+          i18next.t('Enter the JD Cloud asset provider.')
+        )
+      }
+      // Hosted and excluded libraries never submit the retained draft.
+      const mode = data.asset_verification_mode
+      if (assetProtocol === asset.protocol && mode && mode !== 'none') {
+        const { modes, excluded } = seedanceVerificationOptions(
+          declaration,
+          assetProtocol,
+          data.asset_provider
+        )
+        if (!excluded && !modes.includes(mode)) {
+          addIssue(
+            'asset_verification_mode',
+            i18next.t(
+              'This verification mode is unavailable for the selected asset library.'
+            )
+          )
+        }
+      }
     }
     if (asset.defaultURLTTLSeconds && !data.asset_min_url_ttl_seconds) {
       addIssue(

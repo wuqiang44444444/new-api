@@ -36,6 +36,7 @@ interface OfficialChannelConnectivityPanelProps {
   credentialConfigured: boolean
   savedAssetProtocol?: string
   savedVideoProtocol?: string
+  pendingBoundary?: boolean
   sensitiveLocked: boolean
   onCredentialCleared: () => void
 }
@@ -179,7 +180,11 @@ export function OfficialChannelConnectivityPanel(
 
   const credentialConfigured =
     props.credentialConfigured && clearedChannelId !== props.channelId
+  const videoAssetProtocol = configuration?.videos.find(
+    (video) => video.protocol === props.savedVideoProtocol
+  )?.videoImageAssetProtocol
   const isRelevant =
+    Boolean(videoAssetProtocol) ||
     (assetProtocol !== undefined && assetProtocol !== 'none') ||
     (props.savedAssetProtocol !== undefined &&
       props.savedAssetProtocol !== 'none') ||
@@ -196,6 +201,7 @@ export function OfficialChannelConnectivityPanel(
       return response.data
     },
     enabled: isRelevant && props.channelId > 0,
+    refetchOnMount: 'always',
   })
   const showDefaultGroupManagement =
     defaultGroupQuery.isLoading ||
@@ -218,6 +224,8 @@ export function OfficialChannelConnectivityPanel(
     hasPendingAssetCredential,
     sensitiveLocked: props.sensitiveLocked,
   })
+  const pendingGroupChanges =
+    props.pendingBoundary || availability.hasUnsavedTestChanges
   const showVideoTest =
     videoProtocol === 'modelark_v3_volcengine' ||
     videoProtocol === 'modelark_v3_byteplus' ||
@@ -455,15 +463,14 @@ export function OfficialChannelConnectivityPanel(
                   }
                 )}
               </p>
-              {availability.hasUnsavedTestChanges ? (
+              {pendingGroupChanges ? (
                 <p className='text-warning mt-1 text-xs'>
                   {t(
                     'Save the pending channel changes before configuring the default asset group.'
                   )}
                 </p>
               ) : null}
-              {!availability.hasUnsavedTestChanges &&
-              defaultGroupQuery.isError ? (
+              {!pendingGroupChanges && defaultGroupQuery.isError ? (
                 <p className='text-destructive mt-1 text-xs'>
                   {t('Unable to load default asset group status.')}
                 </p>
@@ -477,9 +484,10 @@ export function OfficialChannelConnectivityPanel(
               aria-busy={isConfiguringDefaultGroup}
               disabled={
                 isConfiguringDefaultGroup ||
-                defaultGroupQuery.isLoading ||
+                defaultGroupQuery.isFetching ||
                 defaultGroupQuery.isError ||
-                availability.hasUnsavedTestChanges ||
+                pendingGroupChanges ||
+                defaultGroupQuery.data?.configured === true ||
                 defaultGroupQuery.data?.supported !== true
               }
               onClick={configureDefaultGroup}

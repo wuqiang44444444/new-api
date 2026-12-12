@@ -28,6 +28,12 @@ func SeedanceHostContract() SeedanceExtensionContract {
 			{Name: "modelark_v3_volcengine", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 			{Name: "feicai_videos_v1", Hooks: []string{"buildCreate", "parseCreateResponse", "parseTaskObservation"}},
 		},
-		AssetProtocols: []string{"jdcloud_ry_assets_v1", "nexhina_ark_assets_v1", "funcloud_material", "funcloud_material_hosted", "cmcc_aicc_assets_v2", "tokensave_assets_v1", "moxing_volc_assets_v1", "ark_assets_v1", "volcengine_assets_action_v2024_01_01", "byteplus_assets_action_v2024_01_01"},
+		AssetProtocols: []string{"jdcloud_assets_v1", "jdcloud_ry_assets_v1", "nexhina_ark_assets_v1", "funcloud_material", "funcloud_material_hosted", "cmcc_aicc_assets_v2", "tokensave_assets_v1", "moxing_volc_assets_v1", "ark_assets_v1", "volcengine_assets_action_v2024_01_01", "byteplus_assets_action_v2024_01_01"},
 	}
+}
+
+// Only pairs with host-side request verification and reference substitution
+// may opt in. The artifact still decides whether to use this capability.
+func supportsVideoImageAssets(video, asset string) bool {
+	return video == "jdcloud_modelark_v3" && asset == "jdcloud_assets_v1"
 }

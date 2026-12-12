@@ -22,7 +22,9 @@ import { BillingExportSection } from './billing-export-section'
 export function CustomerStatementsExportAction({
   period,
   monthReportVersion,
+  paused,
 }: {
+  paused?: boolean
   period: { start_timestamp: number; end_timestamp: number }
   monthReportVersion?: string
 }) {
@@ -36,7 +38,7 @@ export function CustomerStatementsExportAction({
   const calendar = useQuery({
     queryKey: ['billing-customer-statement-export-days', period],
     queryFn: ({ signal }) => getCustomerStatementExportDays(period, signal),
-    enabled: open && daily,
+    enabled: open && daily && !paused,
     retry: false,
   })
   const pickedDate =
@@ -81,8 +83,15 @@ export function CustomerStatementsExportAction({
     throw new Error(t('The current statement is unavailable.'))
   })
 
+  const pauseNotice = paused
+    ? t(
+        'Billing records are under maintenance. Try again when maintenance ends.'
+      )
+    : undefined
   let status
-  if (calendar.isError) {
+  if (pauseNotice) {
+    status = pauseNotice
+  } else if (calendar.isError) {
     status = (
       <>
         {t('Unable to load billing dates.')}
@@ -131,10 +140,10 @@ export function CustomerStatementsExportAction({
       <BillingExportSection
         title={t('Customer statements')}
         actionLabel={job.isPending ? t('Loading...') : t('Export CSV')}
-        disabled={!ready || job.isPending}
+        disabled={paused || !ready || job.isPending}
         notice={
-          !daily && !ready
-            ? t('The current statement is unavailable.')
+          !daily && (paused || !ready)
+            ? (pauseNotice ?? t('The current statement is unavailable.'))
             : undefined
         }
         onSubmit={() => job.mutate()}
@@ -160,7 +169,9 @@ export function CustomerStatementsExportAction({
               id={dateId}
               className='w-full'
               value={day?.date ?? ''}
-              disabled={!calendar.data?.days.length || calendar.isError}
+              disabled={
+                paused || !calendar.data?.days.length || calendar.isError
+              }
               aria-describedby={statusId}
               onChange={(event) =>
                 setSelection({

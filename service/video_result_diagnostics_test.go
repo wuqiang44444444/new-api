@@ -140,7 +140,9 @@ func TestVideoResultStorageHealthCoversUndeclaredResultsAndBackoff(t *testing.T)
 	}
 	assert.Zero(t, countIncidents(db))
 
-	task := newVideoResultTaskForTest(t, "task_video_storage_health", "https://example.invalid")
+	task := newVideoResultTaskForTest(t, "task_video_storage_health", "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com")
+	task.PrivateData.AllowOfficialVideoResult = true
+	require.NoError(t, db.Save(task).Error)
 	backlog, err := model.CountVideoResultTransferBacklog(healthy)
 	require.NoError(t, err)
 	require.Zero(t, backlog, "only a registration gap exists")

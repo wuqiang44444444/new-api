@@ -84,7 +84,18 @@ func TestJDCloudOpaqueBitrateModeAndFailedTask(t *testing.T) {
 	for _, value := range []string{`"high"`, `null`, `{"n":900719925474099312345,"list":[false,null]}`, `"unknown"`} {
 		t.Run(value, func(t *testing.T) {
 			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
-			req := `{"model":"customer-video","content":[{"type":"text","text":"A landscape"},{"type":"image_url","role":"reference_image","image_url":{"url":"https://fixture.example/ref.png"}}],"duration":4,"omni_reference_task_type":"reference","bitrate_mode":` + value + `}`
+			ch := jdImageChannel(t, fx, dto.AssetUpstreamProtocolNone, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/asset/CreateAsset":
+					fmt.Fprint(w, `{"Result":{"Id":"sample"}}`)
+				case "/v1/asset/GetAsset":
+					fmt.Fprint(w, `{"Result":{"Id":"sample","Status":"Active"}}`)
+				default:
+					fx.server.Config.Handler.ServeHTTP(w, r)
+				}
+			})
+			require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: ch.Id, ProviderGroupID: "group"}).Error)
+			req := `{"model":"customer-video","content":[{"type":"text","text":"A landscape"},{"type":"image_url","role":"reference_image","image_url":{"url":"https://1.1.1.1/ref.png"}}],"duration":4,"omni_reference_task_type":"reference","bitrate_mode":` + value + `}`
 			id := decodeSeedanceFundsCreateID(t, fx.submitCreateBody(req))
 			var wire map[string]common.RawMessage
 			require.NoError(t, common.Unmarshal(fx.createRequestBody(), &wire))
@@ -192,13 +203,13 @@ func TestFeicaiUnsupportedOperationBeforePricingAndHold(t *testing.T) {
 	}
 }
 
-func TestJDCloudRYCustomerAliasReturnsArkTaskID(t *testing.T) {
+func TestJDCloudFlashCustomerAliasReturnsArkTaskID(t *testing.T) {
 	const base = "/api/v3/contents/generations/tasks"
-	const upstreamID = "cgt-ry-alias"
-	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+	const upstreamID = "cgt-flash-alias"
+	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-flash-tdapi")
 	fx.engine.GET(base+"/:task_id", middleware.TaskClientProtocol(model.TaskClientProtocolModelArkV3), middleware.VideoTaskReadTokenAuth(), ModelArkVideoGet)
 	fx.engine.GET(base, middleware.TaskClientProtocol(model.TaskClientProtocolModelArkV3), middleware.VideoTaskReadTokenAuth(), ModelArkVideoList)
-	fx.createBodyRes.Store(`{"id":"cgt-ry-alias"}`)
+	fx.createBodyRes.Store(`{"id":"cgt-flash-alias"}`)
 	var created dto.ModelArkVideoCreated
 	require.NoError(t, common.UnmarshalJsonStr(fx.submitCreateBody(`{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"duration":4}`), &created))
 	require.NotEmpty(t, created.ID)
@@ -206,7 +217,7 @@ func TestJDCloudRYCustomerAliasReturnsArkTaskID(t *testing.T) {
 	require.Equal(t, upstreamID, created.ArkTaskID)
 	var sent struct{ Model string }
 	require.NoError(t, common.Unmarshal(fx.createRequestBody(), &sent))
-	require.Equal(t, "sdan-2.5-ry", sent.Model)
+	require.Equal(t, "sdan-2.5-flash-tdapi", sent.Model)
 
 	read := func(path string, target any) {
 		t.Helper()
@@ -224,7 +235,7 @@ func TestJDCloudRYCustomerAliasReturnsArkTaskID(t *testing.T) {
 	assert.Nil(t, single.ExecutionExpiresAfter)
 	assert.Nil(t, single.OutputFormat)
 	assert.Nil(t, single.Usage.ToolUsage)
-	fx.queryBodyRes.Store(`{"id":"cgt-ry-alias","status":"succeeded","upstream_task_id":"observation-id","execution_expires_after":0,"output_format":"mov","content":{"video_url":"https://fixture.example/video.mp4"},"usage":{"completion_tokens":20,"tool_usage":{"web_search":0}}}`)
+	fx.queryBodyRes.Store(`{"id":"cgt-flash-alias","status":"succeeded","upstream_task_id":"observation-id","execution_expires_after":0,"output_format":"mov","content":{"video_url":"https://fixture.example/video.mp4"},"usage":{"completion_tokens":20,"tool_usage":{"web_search":0}}}`)
 	fx.pollOnce(created.ID)
 	read(base+"/"+created.ID, &single)
 	read(base, &list)

@@ -69,7 +69,7 @@ func TestVideoContentWaitingKeepsResponseAndSkipsOnlyErrorEvents(t *testing.T) {
 
 	row := model.DB.Model(&model.TaskVideoResultObject{}).Where("task_id = ?", task.TaskID)
 	require.NoError(t, row.Update("status", "unknown-state").Error)
-	assert.Equal(t, http.StatusConflict, query(http.MethodGet, "").Code)
+	assert.Equal(t, http.StatusGone, query(http.MethodGet, "").Code)
 	assert.Equal(t, "video_delivery_invalid_object_state", observed.Reason)
 	assert.EqualValues(t, 2, sink.Health().Accepted)
 

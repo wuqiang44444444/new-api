@@ -189,6 +189,10 @@ func HoldTaskCreateAttempt(params TaskAttemptHoldParams) (*TaskAttemptHoldResult
 	return result, nil
 }
 
+func (sub UserSubscription) coversTaskQuota(amount int64) bool {
+	return sub.AmountTotal <= 0 || sub.AmountTotal-sub.AmountUsed >= amount
+}
+
 func preConsumeTaskAttemptSubscriptionTx(
 	tx *gorm.DB,
 	requestID string,
@@ -215,7 +219,7 @@ func preConsumeTaskAttemptSubscriptionTx(
 			return nil, nil, err
 		}
 		usedBefore := subscription.AmountUsed
-		if subscription.AmountTotal > 0 && subscription.AmountTotal-usedBefore < amount {
+		if !subscription.coversTaskQuota(amount) {
 			continue
 		}
 		record := &SubscriptionPreConsumeRecord{

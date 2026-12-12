@@ -25,7 +25,7 @@ func TestOfficialPluginConfigurationCommitsSeparateCredentialAndPreservesTenant(
 	require.NoError(t, InsertChannelWithAssetCredential(channel, &dto.ChannelAssetCredentialInput{AccessKeyID: "fixture-access", SecretAccessKey: "fixture-secret"}))
 	originalScope, err := ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
-	require.NoError(t, SaveChannelDefaultAssetGroup(channel.Id, "provider-group"))
+	require.NoError(t, DB.Create(&ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "provider-group"}).Error)
 	originalSettings := channel.OtherSettings
 	require.NoError(t, db.AutoMigrate(&Task{}, &TaskCreateAttempt{}))
 	source := strings.Replace(plugins.SeedanceSource(), `version: "`+published.Version+`"`, `version: "8.0.0"`, 1)
@@ -38,7 +38,7 @@ func TestOfficialPluginConfigurationCommitsSeparateCredentialAndPreservesTenant(
 	afterScope, err := ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
 	assert.Equal(t, originalScope, afterScope)
-	group, err := GetChannelDefaultAssetGroup(channel.Id)
+	group, err := getChannelDefaultAssetGroup(DB, channel.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "provider-group", group.ProviderGroupID)
 	require.ErrorContains(t, PinSeedanceChannelConfigurationInput(channel), "reload the channel form")

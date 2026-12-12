@@ -23,6 +23,7 @@ export type AssetTenantBoundaryField =
   | 'base_url'
   | 'video_upstream_protocol'
   | 'asset_upstream_protocol'
+  | 'asset_provider'
   | 'asset_provider_project'
   | 'asset_region'
 
@@ -44,6 +45,7 @@ export const ASSET_TENANT_BOUNDARY_FIELD_LABELS: Record<
   base_url: 'Base URL',
   video_upstream_protocol: 'Seedance Video Protocol',
   asset_upstream_protocol: 'Seedance Asset Protocol',
+  asset_provider: 'Asset Provider',
   asset_provider_project: 'Provider Project',
   asset_region: 'Provider Region',
 }
@@ -52,6 +54,7 @@ const BOUNDARY_FIELDS: AssetTenantBoundaryField[] = [
   'base_url',
   'video_upstream_protocol',
   'asset_upstream_protocol',
+  'asset_provider',
   'asset_provider_project',
   'asset_region',
 ]
@@ -91,6 +94,10 @@ export function assetTenantBoundarySnapshotFromChannel(
       'asset_upstream_protocol',
       settings.asset_upstream_protocol || 'none'
     ),
+    asset_provider: normalizeBoundaryValue(
+      'asset_provider',
+      settings.asset_provider
+    ),
     asset_provider_project: normalizeBoundaryValue(
       'asset_provider_project',
       settings.asset_provider_project
@@ -105,6 +112,7 @@ export function assetTenantBoundarySnapshotFromForm(
     | 'base_url'
     | 'video_upstream_protocol'
     | 'asset_upstream_protocol'
+    | 'asset_provider'
     | 'asset_provider_project'
     | 'asset_region'
   >
@@ -119,6 +127,10 @@ export function assetTenantBoundarySnapshotFromForm(
       'asset_upstream_protocol',
       formData.asset_upstream_protocol || 'none'
     ),
+    asset_provider: normalizeBoundaryValue(
+      'asset_provider',
+      formData.asset_provider
+    ),
     asset_provider_project: normalizeBoundaryValue(
       'asset_provider_project',
       formData.asset_provider_project
@@ -131,7 +143,12 @@ export function collectAssetTenantBoundaryChanges(
   previous: AssetTenantBoundarySnapshot | null,
   next: AssetTenantBoundarySnapshot
 ): AssetTenantBoundaryChange[] {
-  if (!previous || previous.asset_upstream_protocol === 'none') return []
+  if (
+    !previous ||
+    (previous.asset_upstream_protocol === 'none' && !previous.asset_provider)
+  ) {
+    return []
+  }
   return BOUNDARY_FIELDS.flatMap((field) =>
     previous[field] === next[field]
       ? []

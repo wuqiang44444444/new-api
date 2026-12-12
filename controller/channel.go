@@ -2028,6 +2028,10 @@ func CopyChannel(c *gin.Context) {
 		// disabled until an administrator finishes the one-model/one-channel
 		// handover explicitly.
 		clone.Status = common.ChannelStatusManuallyDisabled
+		if cloneSettings.AssetVerificationMode.Enabled() {
+			cloneSettings.AssetVerificationMode = ""
+			clone.SetOtherSettings(cloneSettings)
+		}
 		if channelUsesOfficialAssetCredential(&clone) {
 			cloneSettings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolNone
 			cloneSettings.AssetMinURLTTLSeconds = 0

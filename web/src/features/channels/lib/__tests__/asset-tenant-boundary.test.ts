@@ -59,6 +59,29 @@ describe('asset tenant boundary changes', () => {
     ])
   })
 
+  test.each(['none', 'jdcloud_assets_v1'] as const)(
+    'changing the JD provider replaces the tenant in %s',
+    (protocol) => {
+      const settings = {
+        video_upstream_protocol: 'jdcloud_modelark_v3',
+        asset_upstream_protocol: protocol,
+        asset_provider: 'ry',
+      } as const
+      const previous = assetTenantBoundarySnapshotFromChannel({
+        ...channel,
+        settings: JSON.stringify(settings),
+      })
+      const next = assetTenantBoundarySnapshotFromForm({
+        ...settings,
+        base_url: channel.base_url ?? undefined,
+        asset_provider: ' tdapi ',
+      })
+      expect(collectAssetTenantBoundaryChanges(previous, next)).toEqual([
+        { field: 'asset_provider', previous: 'ry', next: 'tdapi' },
+      ])
+    }
+  )
+
   test('does not require replacement before an asset boundary exists', () => {
     const previous = assetTenantBoundarySnapshotFromChannel({
       ...channel,

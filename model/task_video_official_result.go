@@ -4,21 +4,18 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 )
 
-const TaskVideoResultStatusOfficial = "official_direct"
-
-// OfficialVideoResult returns the original object URL and its signed expiry (zero if unknown).
-// Only provider-owned Seedance result buckets documented by Ark / BytePlus qualify.
-func (t *Task) OfficialVideoResult(part string) (string, int64) {
+// OfficialVideoResult validates the frozen task and exact output host.
+// The delivery window is independent of the upstream signature.
+func (t *Task) OfficialVideoResult(part string) string {
 	if t == nil || !t.PrivateData.AllowOfficialVideoResult || t.Status != TaskStatusSuccess ||
 		t.ClientDeletedAt != 0 || t.ClientProtocol != TaskClientProtocolModelArkV3 ||
 		string(t.Platform) != strconv.Itoa(constant.ChannelTypeSeedanceLink) {
-		return "", 0
+		return ""
 	}
 	var raw string
 	switch part {
@@ -27,12 +24,12 @@ func (t *Task) OfficialVideoResult(part string) (string, int64) {
 	case TaskVideoResultPartLastFrame:
 		raw = t.VideoLastFrameURL()
 	default:
-		return "", 0
+		return ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Path == "" || u.Path == "/" ||
 		strings.ContainsAny(raw, "\\# \t\r\n") {
-		return "", 0
+		return ""
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Host, ":443"))
 	switch host {
@@ -40,23 +37,12 @@ func (t *Task) OfficialVideoResult(part string) (string, int64) {
 		"ark-content-generation-cn-beijing.tos-cn-beijing.volces.com",
 		"ark-content-generation-ap-southeast-1.tos-ap-southeast-1.volces.com":
 	default:
-		return "", 0
+		return ""
 	}
-	// Use the upstream signing clock when present. Never renew on task reads.
-	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		return "", 0
+	if _, err := url.ParseQuery(u.RawQuery); err != nil {
+		return ""
 	}
-	var expiry int64
-	if query.Has("X-Tos-Date") || query.Has("X-Tos-Expires") {
-		issued, err := time.Parse("20060102T150405Z", query.Get("X-Tos-Date"))
-		ttl, ttlErr := strconv.ParseInt(query.Get("X-Tos-Expires"), 10, 32)
-		if err != nil || ttlErr != nil || ttl <= 0 || len(query["X-Tos-Date"]) != 1 || len(query["X-Tos-Expires"]) != 1 {
-			return "", 0
-		}
-		expiry = issued.Unix() + ttl
-	}
-	return raw, expiry
+	return raw
 }
 
 // VideoLastFrameURL reads the provider result already persisted with the task.

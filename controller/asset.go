@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -133,7 +134,15 @@ func assetServiceErrorReport(err error) clienterrlog.Report {
 
 func writeAssetServiceError(c *gin.Context, err error) {
 	attachAssetDiag(c, assetServiceErrorReport(err))
+	var limit *service.VerificationRateLimitError
 	switch {
+	case errors.As(err, &limit):
+		if limit.RetryAfter != "" {
+			c.Header("Retry-After", limit.RetryAfter)
+		}
+		assetAPIError(c, http.StatusTooManyRequests, "rate_limit_exceeded", i18n.T(c, i18n.MsgAssetVerificationLimited))
+	case errors.Is(err, service.ErrVerificationSessionUnavailable):
+		assetAPIError(c, http.StatusBadRequest, "verification_session_unavailable", i18n.T(c, i18n.MsgAssetVerificationUnavailable))
 	case errors.Is(err, service.ErrInvalidAssetRequest), errors.Is(err, service.ErrAssetURLRequired),
 		errors.Is(err, service.ErrUnsafeAssetURL), errors.Is(err, service.ErrAssetURLTTLInsufficient):
 		assetAPIError(c, http.StatusBadRequest, "invalid_request", "asset request is invalid")

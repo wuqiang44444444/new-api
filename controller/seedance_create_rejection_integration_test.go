@@ -5,10 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/QuantumNous/new-api/clienterrlog"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -122,6 +124,22 @@ func TestSeedanceCreateRejectionReleasesHoldWithoutRetry(t *testing.T) {
 			channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: tc.protocol})
 			require.NoError(t, db.Create(&channel).Error)
 			engine := gin.New()
+			engine.Use(func(c *gin.Context) {
+				clienterrlog.Recorder()(c)
+				report, ok := clienterrlog.PeekReport(c.Request.Context())
+				require.True(t, ok)
+				if !tc.rejected {
+					assert.Equal(t, "create_outcome_unknown", report.Reason)
+					assert.Empty(t, report.Detail["provider_code"])
+					return
+				}
+				assert.Equal(t, "video_submission", report.Stage)
+				assert.Equal(t, "upstream_http", report.Reason)
+				assert.Equal(t, strconv.Itoa(tc.status), report.Detail["upstream_status"])
+				if tc.status == http.StatusUnauthorized {
+					assert.Equal(t, "upstream_auth_error", report.PublicCode)
+				}
+			})
 			engine.POST("/api/v3/contents/generations/tasks", middleware.TokenAuth(), middleware.TaskClientProtocol("modelark_v3"), middleware.TaskCreateResponseContract(), middleware.ModelArkVideoCreateConvert(), middleware.ResolveSeedanceChannel(), RelayTask)
 			recorder := httptest.NewRecorder()
 			input := `{"model":"customer-video","content":[{"type":"text","text":"A landscape"}],"duration":4,"resolution":"480p"}`

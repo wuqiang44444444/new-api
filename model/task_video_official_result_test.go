@@ -2,7 +2,6 @@ package model
 
 import (
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/stretchr/testify/assert"
@@ -19,27 +18,23 @@ func TestOfficialVideoResultAcceptsOnlyExactOutputHosts(t *testing.T) {
 		"https://" + host + ":443/a%2Fb?X-Tos-Expires=60&X-Tos-Date=20261210T000000Z",
 	} {
 		task.PrivateData.ResultURL = raw
-		got, _ := task.OfficialVideoResult(TaskVideoResultPartVideo)
+		got := task.OfficialVideoResult(TaskVideoResultPartVideo)
 		require.Equal(t, raw, got)
 	}
-	_, expiry := task.OfficialVideoResult(TaskVideoResultPartVideo)
-	assert.Equal(t, time.Date(2026, 12, 10, 0, 1, 0, 0, time.UTC).Unix(), expiry)
 	for _, raw := range []string{
 		"http://" + host + "/v", "https://" + host + ":444/v",
 		"https://other.tos-cn-beijing.volces.com/v", "https://" + host + ".example.org/v",
 		"https://name@" + host + "/v", "https://" + host + "@example.org/v",
 		"https://example.org/" + host, "https://" + host + "/v#fragment",
-		"https://" + host + "/v?X-Tos-Expires=not-a-number",
+		"https://" + host + "/v?bad=%zz",
 		"https://" + host + "/", "https://" + host + "\\@example.org/v",
 	} {
 		task.PrivateData.ResultURL = raw
-		got, _ := task.OfficialVideoResult(TaskVideoResultPartVideo)
+		got := task.OfficialVideoResult(TaskVideoResultPartVideo)
 		assert.Empty(t, got, "%s", raw)
 	}
 	task.PrivateData.ResultURL = "https://" + host + "/v"
-	_, expiry = task.OfficialVideoResult(TaskVideoResultPartVideo)
-	assert.Zero(t, expiry, "a task polling timestamp cannot date an upstream signature")
 	task.PrivateData.AllowOfficialVideoResult = false
-	old, _ := task.OfficialVideoResult(TaskVideoResultPartVideo)
+	old := task.OfficialVideoResult(TaskVideoResultPartVideo)
 	assert.Empty(t, old)
 }

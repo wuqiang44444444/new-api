@@ -59,12 +59,26 @@ func finishBillingStatementGenerationTx(tx *gorm.DB, jobID string, status Custom
 	if job.JobType != CustomerExportJobTypeStatementVersion {
 		return nil
 	}
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
+	var maintenance *BillingStatementMaintenance
+	if status == CustomerExportJobStatusSucceeded {
+		var err error
+		maintenance, err = lockBillingStatementMaintenanceTx(tx.Statement.Context, tx)
+		if err != nil {
+			return err
+		}
+		if maintenance.Enabled {
+			return ErrBillingStatementMaintenanceActive
+		}
+	}
 	var v BillingStatementVersion
 	if err := lockForUpdate(tx).Where("source_job_id = ?", jobID).First(&v).Error; err != nil {
 		return err
 	}
 	if status == CustomerExportJobStatusSucceeded {
-		if v.Status != BillingStatementVersionGenerating || v.ParserVersion != BillingStatementParserVersion {
+		if v.Status != BillingStatementVersionGenerating || v.ParserVersion != BillingStatementParserVersion || v.RevMaintenance != maintenance.Generation {
 			return ErrBillingStatementVersionConflict
 		}
 		if err := verifyBillingStatementRetentionTx(tx.Statement.Context, tx, v.UserId, v.PeriodStart); err != nil {
@@ -89,6 +103,9 @@ func finishBillingStatementGenerationTx(tx *gorm.DB, jobID string, status Custom
 }
 
 func CheckBillingStatementGeneration(ctx context.Context, v *BillingStatementVersion, job *CustomerExportJob) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	if err := CheckCustomerExportExecution(ctx, job.JobID, job.Executor, nowSeconds()); err != nil {
 		return err
 	}
@@ -111,6 +128,9 @@ func CheckBillingStatementGeneration(ctx context.Context, v *BillingStatementVer
 
 // 每批短事务同时检查执行权与草稿状态，失败不保留半批明细。
 func AppendBillingStatementLines(ctx context.Context, v *BillingStatementVersion, job *CustomerExportJob, lines []BillingStatementVersionLine) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current CustomerExportJob
 		if err := lockForUpdate(tx).Where("job_id = ?", job.JobID).First(&current).Error; err != nil {

@@ -24,6 +24,9 @@ type CustomerExportReuse struct {
 // cannot prove that historical rows were not corrected. Without this tracking
 // (notably split main/log databases), completed exports cannot be auto-reused.
 func CustomerStatementExportSourceVersion(ctx context.Context, userID int, jobType string, filters CustomerExportFilters) (string, error) {
+	if StatementExportPaused(jobType) {
+		return "", nil
+	}
 	if jobType != CustomerExportJobTypeStatementSummary && jobType != CustomerExportJobTypeStatementDetails {
 		return "", nil
 	}
@@ -111,6 +114,9 @@ func findReusableCustomerExport(tx *gorm.DB, userID, targetID int, jobType strin
 // CompletedStatementExportCandidates returns the actor's matching snapshots.
 // The service verifies the referenced files outside a DB transaction.
 func CompletedStatementExportCandidates(ctx context.Context, actorID, targetID int, scopes []CustomerExportFilters, reuse CustomerExportReuse) ([]*CustomerExportJob, error) {
+	if BillingStatementsPaused() {
+		return nil, nil
+	}
 	if reuse.SourceVersion == "" || reuse.StoreIdentity == "" {
 		return nil, nil
 	}

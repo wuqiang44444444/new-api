@@ -437,6 +437,8 @@ export type UpstreamDetails = {
 }
 
 export type BillingReportManifest = {
+  paused?: boolean
+  last_published_day?: string
   missing_days?: string[]
   rebuilding_days?: string[]
   source_unavailable_days?: string[]

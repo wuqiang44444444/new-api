@@ -15,7 +15,7 @@ func assetAdapterWithAlert(channel *model.Channel, userID int, modelName string)
 		return channel, adapter, err
 	}
 	snapshot := *channel
-	adapter, err := seedanceAssetAdapterWithRevision(&snapshot, userID, modelName, &snapshot.AlertAssetRevision)
+	adapter, err := seedanceAssetAdapterWithRevision(&snapshot, userID, modelName, &snapshot.AlertAssetRevision, false)
 	return &snapshot, adapter, err
 }
 

@@ -273,4 +273,8 @@ func testReferenceAudioCreation(t *testing.T, protocol dto.VideoUpstreamProtocol
 	}
 	require.Len(t, tasks, 1)
 	assert.Equal(t, sendingFacts, tasks[0].PrivateData.ReferenceAudio)
+	var transferred model.TaskCreateAttempt
+	require.NoError(t, db.First(&transferred, attempts[0].ID).Error)
+	assert.Equal(t, model.TaskCreateAttemptBillingTransferred, transferred.BillingHoldState)
+	assert.Empty(t, transferred.RecoverySnapshot)
 }

@@ -48,7 +48,7 @@ func TestSynlinkMiniHostedAudioWithDirectVideo(t *testing.T) {
 }
 
 func TestJDCloudSeedanceHostedAndDirectMedia(t *testing.T) {
-	for _, outcome := range []string{"accepted", "mixed_audio", "mixed_wrong_slot", "other_user"} {
+	for _, outcome := range []string{"accepted", "upstream_library", "mixed_audio", "mixed_wrong_slot", "other_user", "short_ttl"} {
 		t.Run(outcome, func(t *testing.T) {
 			testHostedVideoCreation(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, outcome, "sdan-2.5-hz")
 		})
@@ -59,7 +59,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 	t.Helper()
 	directURL := outcome == "direct_url" || outcome == "direct_url_without_library"
 	mixed := outcome == "mixed_audio" || outcome == "mixed_wrong_slot" || outcome == "mixed_invalid_role"
-	withOpaqueReference := protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && outcome == "accepted"
+	withOpaqueReference := protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && (outcome == "accepted" || outcome == "upstream_library")
 	objectKey := "assets/hosted.png"
 	if mixed {
 		objectKey = "assets/hosted.mp3"
@@ -147,6 +147,11 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		require.NoError(t, db.Create(&asset).Error)
 	}
 	var sendingFacts []model.TaskHostedMediaFact
+	var imageCreates, imageQueries atomic.Int32
+	directImage := "https://source.example/direct.png?one=1&two=2"
+	if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		directImage = "https://1.1.1.1/direct.png?one=1&two=2"
+	}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			assert.Equal(t, "/v1/video/tasks/hosted-provider-task", r.URL.Path)
@@ -166,6 +171,38 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 				_, _ = io.WriteString(w, `{"task":{"id":"hosted-provider-task","status":"completed","outputs":["https://cdn.example/video.mp4"]}}`)
 			default:
 				_, _ = io.WriteString(w, `{"task":{"id":"hosted-provider-task","status":"completed","outputs":["https://cdn.example/video.mp4"],"usage":{"completion_tokens":100,"total_tokens":100}}}`)
+			}
+			return
+		}
+		if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && strings.HasPrefix(r.URL.Path, "/v1/asset/") {
+			var body map[string]string
+			if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+				return
+			}
+			assert.Equal(t, "test", r.URL.Query().Get("provider"))
+			switch r.URL.Path {
+			case "/v1/asset/CreateAsset":
+				imageCreates.Add(1)
+				assert.Equal(t, "default", body["GroupId"])
+				if body["URL"] == directImage {
+					io.WriteString(w, `{"Result":{"Id":"external-image"}}`)
+					return
+				}
+				signed, err := url.Parse(body["URL"])
+				if !assert.NoError(t, err) {
+					return
+				}
+				assert.Equal(t, "/images/prod/"+objectKey, signed.Path)
+				assert.Equal(t, "86400", signed.Query().Get("X-Amz-Expires"))
+				io.WriteString(w, `{"Result":{"Id":"hosted-image"}}`)
+			case "/v1/asset/GetAsset":
+				imageQueries.Add(1)
+				assert.Contains(t, []string{"hosted-image", "external-image"}, body["Id"])
+				reply, err := common.Marshal(map[string]any{"Result": map[string]string{"Id": body["Id"], "Status": "Active"}})
+				assert.NoError(t, err)
+				w.Write(reply)
+			default:
+				t.Error("unexpected asset operation")
 			}
 			return
 		}
@@ -236,7 +273,16 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 			} else {
 				assert.NotContains(t, string(body), "asset://")
 			}
-			assert.Equal(t, "https://source.example/direct.png?one=1&two=2", payload.Content[2].ImageURL.URL)
+			if withOpaqueReference {
+				assert.Equal(t, "asset://hosted-image", payload.Content[1].ImageURL.URL)
+				assert.Equal(t, "asset://external-image", payload.Content[2].ImageURL.URL)
+				assert.False(t, bytes.Contains(body, []byte("X-Amz-")))
+				for _, field := range []string{"hosted-image", "external-image", "X-Amz-", "video-image.invalid", directImage} {
+					assert.False(t, bytes.Contains(attempt.RecoverySnapshot, []byte(field)))
+				}
+			} else {
+				assert.Equal(t, directImage, payload.Content[2].ImageURL.URL)
+			}
 			assert.Equal(t, "image_url", payload.Content[2].Type)
 			expectedRole := "reference_image"
 			if outcome == "keyframes" {
@@ -265,17 +311,19 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 				assert.Equal(t, asset.StorageLocation, sendingFacts[0].StorageLocation)
 				assert.Equal(t, asset.ObjectKey, sendingFacts[0].ObjectKey)
 			}
-			signedURL := ""
-			if mixed {
-				signedURL = payload.Content[1].AudioURL.URL
-				assert.Equal(t, "audio", sendingFacts[0].MediaType)
-			} else {
-				signedURL = payload.Content[1].ImageURL.URL
+			if !withOpaqueReference {
+				signedURL := ""
+				if mixed {
+					signedURL = payload.Content[1].AudioURL.URL
+					assert.Equal(t, "audio", sendingFacts[0].MediaType)
+				} else {
+					signedURL = payload.Content[1].ImageURL.URL
+				}
+				signed, err := url.Parse(signedURL)
+				assert.NoError(t, err)
+				assert.Equal(t, "/images/prod/"+objectKey, signed.Path)
+				assert.Equal(t, "86400", signed.Query().Get("X-Amz-Expires"))
 			}
-			signed, err := url.Parse(signedURL)
-			assert.NoError(t, err)
-			assert.Equal(t, "/images/prod/"+objectKey, signed.Path)
-			assert.Equal(t, "86400", signed.Query().Get("X-Amz-Expires"))
 		}
 		if outcome == "delete_after_accept" {
 			_, err := model.MarkFunCloudHostedAssetDeleted(user.Id, asset.ID)
@@ -305,6 +353,18 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 	settings := dto.ChannelOtherSettings{VideoUpstreamProtocol: protocol, AssetUpstreamProtocol: dto.AssetUpstreamProtocolFunCloudHosted}
 	if outcome == "non_hosted" || outcome == "direct_url_without_library" || protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 		settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolNone
+	}
+	if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		settings.AssetProvider = "test"
+		settings.AssetMinURLTTLSeconds = 3600
+		if outcome == "short_ttl" {
+			settings.AssetMinURLTTLSeconds = 86401
+		}
+		if outcome == "upstream_library" {
+			settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolJDCloud
+		}
+		require.NoError(t, db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
+		require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "default"}).Error)
 	}
 	channel.SetOtherSettings(settings)
 	require.NoError(t, db.Create(&channel).Error)
@@ -343,7 +403,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 				payload["content"] = append(payload["content"].([]any), map[string]any{"type": "image_url", "role": "first_frame", "image_url": map[string]any{"url": "https://source.example/frame.png"}})
 			}
 		} else {
-			payload["content"] = append(payload["content"].([]any), map[string]any{"type": "image_url", "role": directRole, "image_url": map[string]any{"url": "https://source.example/direct.png?one=1&two=2"}})
+			payload["content"] = append(payload["content"].([]any), map[string]any{"type": "image_url", "role": directRole, "image_url": map[string]any{"url": directImage}})
 		}
 	}
 	if withOpaqueReference {
@@ -362,7 +422,14 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 	require.NoError(t, db.Find(&attempts).Error)
 	var finalUser model.User
 	require.NoError(t, db.First(&finalUser, user.Id).Error)
-	if outcome == "accepted" || outcome == "delete_after_accept" || directURL || outcome == "polling_lifecycle" || outcome == "keyframes" || outcome == "mixed_audio" || outcome == "non_hosted" {
+	if withOpaqueReference {
+		assert.EqualValues(t, 2, imageCreates.Load())
+		assert.EqualValues(t, 2, imageQueries.Load())
+	} else {
+		assert.Zero(t, imageCreates.Load())
+		assert.Zero(t, imageQueries.Load())
+	}
+	if outcome == "upstream_library" || outcome == "accepted" || outcome == "delete_after_accept" || directURL || outcome == "polling_lifecycle" || outcome == "keyframes" || outcome == "mixed_audio" || outcome == "non_hosted" {
 		require.Equal(t, 200, response.Code, response.Body.String())
 		require.Equal(t, int32(1), providerCalls.Load())
 		require.Len(t, tasks, 1)
@@ -371,6 +438,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		require.Len(t, attempts, 1)
 		assert.Equal(t, model.TaskCreateAttemptBillingTransferred, attempts[0].BillingHoldState)
 		assert.Equal(t, model.TaskCreateAttemptComplete, attempts[0].Status)
+		assert.Empty(t, attempts[0].RecoverySnapshot)
 		if protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 {
 			assert.Equal(t, common.GetPointer(true), tasks[0].PrivateData.ClientRequest.ReturnLastFrame)
 		}
@@ -398,7 +466,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 			assert.Empty(t, attempts[0].RecoverySnapshot)
 		}
 	} else {
-		if outcome == "object_missing" || outcome == "store_unavailable" || outcome == "location_changed" {
+		if outcome == "short_ttl" || outcome == "object_missing" || outcome == "store_unavailable" || outcome == "location_changed" {
 			assert.Equal(t, 503, response.Code, response.Body.String())
 			assert.Contains(t, response.Body.String(), `"code":"internal_error"`)
 		} else {

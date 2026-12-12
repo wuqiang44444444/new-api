@@ -91,10 +91,10 @@ func ListModelArkVideoTasks(userID, appID int, filter ModelArkTaskListFilter) ([
 	return filtered[start:end], total, nil
 }
 
-// ArkTaskID exposes the creation ID only for the verified JD RY route.
+// ArkTaskID exposes the creation ID for JD ModelArk routes that return a ByteDance task ID.
 func (t *Task) ArkTaskID() string {
 	if t.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 &&
-		t.Properties.UpstreamModelName == "sdan-2.5-ry" && strings.HasPrefix(t.PrivateData.UpstreamTaskID, "cgt-") {
+		strings.HasPrefix(t.PrivateData.UpstreamTaskID, "cgt-") {
 		return t.PrivateData.UpstreamTaskID
 	}
 	return ""

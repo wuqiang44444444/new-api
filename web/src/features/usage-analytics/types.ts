@@ -188,6 +188,7 @@ export interface UsageCustomersOverview {
 export type UsageReportDayReference = { start: number; generation: string }
 
 export interface UsageAnalyticsEnvelope<T> {
+  paused?: boolean
   period: UsageAnalyticsPeriod
   filters: Record<string, unknown>
   result: T

@@ -1,7 +1,7 @@
 ---
 page-id: assets-lifecycle
 kind: api-reference
-last-verified: 2026-11-13
+last-verified: 2026-12-12
 operations:
   - createAsset
   - getAsset
@@ -24,7 +24,7 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 
 切换到上游库后，使用原模型查旧托管素材或组，请求会发往所选上游。管理旧资源请使用同账号获授权的托管模式模型；若这是账号唯一的托管模型，切换前应先安排另一个管理入口。已有托管引用仍可按目标视频模型的媒体规则用于生成。
 
-代理模式可能在素材详情的 `asset_group_id` 中返回与建组时不同的组号。请保存建组返回的 `id`，用于查组和向组中继续上传。生成视频使用素材返回的 `reference`。
+代理模式可能在素材详情的 `asset_group_id` 中返回与建组时不同的组号。普通组请保存创建返回的 `id`，真人组请保存认证查询成功后的 `group_id`。生成视频使用素材返回的 `reference`。
 
 所有操作使用 Bearer 鉴权。路径中的素材 ID 和素材组 ID 都是服务端返回的不透明字符串，客户端不能解析、
 改写或根据前缀判断来源。素材用于视频参考，不是图片生成或图片编辑的任务结果。
@@ -41,6 +41,7 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 | `management_mode`              | `caller_managed_stateless` 为代理模式，`platform_hosted` 为平台托管模式                     |
 | `supported`                    | `false` 表示该素材合同不可用                                                      |
 | `operations[]`                 | 每个创建、查询、更新、删除、素材组和认证操作是否支持，以及对应方法与路径                    |
+| `verification.redirect` | 可选。真人认证完成后的回跳规则，见下文 |
 | `media[]`                      | 支持的 `kind`、`media_type` 组合，对应创建请求的 `asset_kind`、`media_type` 及 `asset_group_requirement`                          |
 | `creation.required_fields`     | 所选素材合同要求的创建字段                                                            |
 | `creation.name_max_characters` | `name` 最大字符数，当前公共上限为 `64`                                                      |
@@ -241,7 +242,17 @@ HTTP `201`：
 
 ## 创建真人认证会话
 
-真人认证仍调用同一个 `POST /v1/asset-groups`，但将 `group_kind` 设为 `real_person`：
+先在 `api.assets.operations` 中确认 `get_asset_group_verification` 的 `supported` 为 `true`，
+再核对 `media` 中有没有需要的 `real_person` 媒体类型。客户后端调用 `POST /v1/asset-groups`，
+将 `group_kind` 设为 `real_person`。请根据 `api.assets.verification.redirect` 处理回跳地址。
+
+| 值 | 客户端如何处理 |
+| --- | --- |
+| `required` | 必须传入客户页面的 HTTPS 地址。浏览器回到该页面后，通知客户后端查询原会话。 |
+| `unsupported` | 没有自动回跳。可省略地址，传入合法地址也会被忽略。提供“我已完成认证”按钮触发查询。 |
+| 未提供 | 此模型未声明回跳规则。仍按操作支持情况判断，保留手动查询入口。 |
+
+同一应用可在两种已声明的模式下使用相同的合法地址。请求示例如下。
 
 ```json
 {
@@ -270,13 +281,15 @@ HTTP `201` 示例：
 | `object`           | string  | 真人流程固定为 `asset_group_verification`                    |
 | `id`               | string  | 此阶段是上游认证会话 ID，不是最终素材组 ID                   |
 | `model`            | string  | 请求使用的客户模型名                                         |
-| `group_id`         | string  | 上游已同步返回实际素材组时可能存在；通常在认证完成查询后出现 |
+| `group_id`         | string  | 仅在查询认证结果为 `ready` 时返回，创建时省略 |
 | `status`           | string  | `processing`、`ready` 或 `failed`                            |
 | `verification_url` | string  | 交给真人本人打开的上游 HTTPS 认证地址；只在有效期内使用      |
-| `expires_at`       | integer | 认证会话或地址过期时间，Unix 秒                              |
+| `expires_at`       | integer | 可选，认证入口截止时间，Unix 秒。省略时请提示本人尽快完成                              |
 
 中转站不采集人脸、证件、活体或授权表单。调用方只能把 `verification_url` 交给本人，并自行保存
-`model + session id` 以便查询。
+`model + session id` 以便查询。客户前端在手机上打开链接，或展示二维码供本人扫码。
+授权和扫脸在认证页面完成。请勿在日志、埋点、工单中记录会话 ID、认证链接或回跳查询串。
+入口倒计时结束后，已完成认证的用户仍可尝试按原会话查询。
 
 ## 查询素材组或认证结果
 
@@ -301,7 +314,30 @@ GET /v1/asset-groups/{session_id}?model={customer_model}&verification_session=tr
 HTTP `200` 返回 `AssetGroup` 对象。真人认证完成后，响应中的 `group_id` 才是创建真人素材时应填写的
 `asset_group_id`。不要把会话 `id` 当作最终素材组 ID。
 
-需要创建素材时，将组创建响应的 `id` 放入素材请求的 `asset_group_id`，其余字段与直接创建图片一致。
+回跳或按钮只触发查询。客户后端核对登录账号和当前申请，用自己保存的原模型与会话 ID 查询，
+合并重复通知，忽略旧申请的回跳。认证成功的查询示例如下。
+
+```json
+{
+  "object": "asset_group_verification",
+  "id": "example-session-id",
+  "model": "customer-model-name",
+  "status": "ready",
+  "group_id": "example-person-group"
+}
+```
+
+- 部分线路没有 `processing` 中间状态。请在本人完成认证后查组。收到 `processing` 时稍后按需再查同一会话，收到 `failed` 时停止查询，提示本人按需重新申请。
+- **查组返回 502 或 503 时，认证结果仍未确认。** 保留原申请，用原模型、原会话间隔重查，限制重试次数。持续异常时停止自动查询，保留请求号排查。不要自动创建新会话、提示认证失败或覆盖已有组。
+- **收到 `400 verification_session_unavailable` 时保留原会话并停止自动查询。** 例如，二维码刚展示时查组可能还没有结果。待本人点击“我已完成认证”或收到回跳后，用原模型、原会话再查一次。若仍无结果，由本人决定是否重新申请。不要自动新建会话或清除已有真人组。
+- 收到 `429` 时按 `Retry-After` 提示等待。
+- 仅在 `ready` 且取得 `group_id` 后开放上传。用同一模型创建素材，填写 `asset_kind=real_person`、
+  `media_type=image`（须在目录中支持）和 `asset_group_id=example-person-group`，其余字段与普通图片相同。
+  同一人可以向同一组提交多张照片，每张照片都要单独审核。
+- 按每张照片的素材 ID 查询。只有照片自身达到 `ready` 且有 `reference`，才能把该引用用于视频。
+  照片审核失败时可换图。认证成功不保证每张照片都能使用。
+
+普通组使用创建响应的 `id` 作为 `asset_group_id`。
 普通组的单项查询示例：
 
 ```bash
@@ -384,6 +420,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 | HTTP 状态 | `error.code`                         | 含义与处理                                                                             |
 | --------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
 | `400`     | `invalid_request`                    | JSON、必填字段、名称、URL、有效期或参数组合无效；修正后再请求                          |
+| `400` | `verification_session_unavailable` | 停止自动查询，保留原会话，待本人完成后再查。不能据此断定已过期或人脸不匹配 |
 | `400`     | `reserved_asset_group_name`          | 普通调用方试图创建系统保留素材组名称；改用其它业务名称                                 |
 | `400`     | `asset_url_ttl_insufficient`         | URL 剩余有效期不足；读取 `error.details.required_min_ttl_seconds` 后换用更长有效期 URL |
 | `404`     | `model_not_found`                    | 客户模型不存在；重新读取模型目录                                                       |
@@ -391,6 +428,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 | `409`     | `default_asset_group_not_configured` | 当前模型的默认素材组未配置；联系管理员完成配置，或按业务需要使用已创建的合法组 ID      |
 | `422`     | `unsupported_asset_type`             | 所选素材合同不支持该 `asset_kind + media_type` 组合                                        |
 | `422`     | `unsupported_asset_operation`        | 当前模型未发布该素材或素材组操作                                                       |
+| `429` | `rate_limit_exceeded` | 认证请求受限。若有 `Retry-After`，等待指定秒数再操作。查询沿用原会话，不自动创建新会话 |
 | `502`     | `asset_upstream_error`               | 素材服务操作失败、返回无效结果，或托管存储操作失败                                  |
 | `503`     | `asset_upstream_unavailable`         | 素材服务、凭据或托管存储暂不可用；保留请求 ID 后联系管理员                                       |
 | `500`     | `internal_error`                     | 平台内部错误；不要依赖错误文本判断素材是否已创建                                       |

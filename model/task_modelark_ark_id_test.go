@@ -17,8 +17,8 @@ func TestModelArkTaskIDProjections(t *testing.T) {
 		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry", "cgt-official", "cgt-official"},
 		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry", "", ""},
 		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry", "private-jd-id", ""},
-		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.0-ry", "cgt-unverified", ""},
-		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-hz", "cgt-unverified", ""},
+		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.0-ry", "cgt-confirmed", "cgt-confirmed"},
+		{dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-hz", "cgt-confirmed", "cgt-confirmed"},
 		{dto.VideoUpstreamProtocolViduModelArkV3, "sdan-2.5-ry", "cgt-unverified", ""},
 	} {
 		task := Task{TaskID: "task_public"}

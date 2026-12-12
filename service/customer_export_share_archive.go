@@ -21,6 +21,9 @@ const customerExportShareRetention = 7 * 24 * time.Hour
 const customerExportShareFileName = "statement-details.zip"
 
 func SubmitCustomerExportShareArchive(ctx context.Context, source *model.CustomerExportJob) (*model.CustomerExportJob, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	if source.JobType != model.CustomerExportJobTypeStatementDetails ||
 		source.Status != model.CustomerExportJobStatusSucceeded || source.ExpiresAt <= common.GetTimestamp() {
 		return nil, ErrCustomerExportArchiveUnavailable

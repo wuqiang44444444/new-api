@@ -652,3 +652,33 @@ it.each([
     ).toBeEnabled()
   }
 )
+
+it('freezes only paused work and retains existing downloads', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          jobView({
+            job_id: 'frozen',
+            status: 'running',
+            paused: true,
+            artifact: undefined,
+          }),
+          jobView({ job_id: 'done', paused: true }),
+          jobView({
+            job_id: 'ordinary',
+            job_type: 'usage_logs',
+            status: 'queued',
+            artifact: undefined,
+          }),
+        ],
+      },
+    },
+  })
+  await mountDrawer()
+  expect(await screen.findByText('Maintenance')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled()
+  expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1)
+  expect(screen.getByText('Queued')).toBeVisible()
+})

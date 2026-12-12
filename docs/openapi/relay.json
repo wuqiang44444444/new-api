@@ -3828,6 +3828,25 @@
               }
             }
           },
+          "429": {
+            "description": "认证请求受限（rate_limit_exceeded）。稍后再操作，查询时沿用原会话。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "可选。建议等待的非负整数秒数。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
           "502": {
             "description": "素材上游操作失败"
           },
@@ -3880,8 +3899,67 @@
               }
             }
           },
+          "400": {
+            "description": "请求无效。认证查询返回 verification_session_unavailable 时，确认本人是否已完成认证，必要时重新申请。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "客户模型或素材组不存在"
+          },
+          "422": {
+            "description": "模型不支持该操作。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "认证请求受限（rate_limit_exceeded）。稍后再操作，查询时沿用原会话。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "可选。建议等待的非负整数秒数。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游操作失败、结果矛盾或缺少可信的认证结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "素材服务不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5031,6 +5109,23 @@
           "creation": {
             "$ref": "#/components/schemas/PublicAssetCreation",
             "description": "create_asset 可用时返回，包含 POST /v1/assets 的请求字段和限制。"
+          },
+          "verification": {
+            "type": "object",
+            "description": "仅在模型支持真人认证且明确回跳规则时提供。支持情况以 operations 中的 get_asset_group_verification 为准。",
+            "required": [
+              "redirect"
+            ],
+            "properties": {
+              "redirect": {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "unsupported"
+                ],
+                "description": "required 要求 HTTPS 回跳地址。unsupported 表示无自动回跳，传入合法地址仍可创建。"
+              }
+            }
           }
         }
       },
@@ -8721,7 +8816,7 @@
           "redirect_url": {
             "type": "string",
             "format": "uri",
-            "description": "可选；直接传给上游真人认证服务"
+            "description": "本人完成认证后返回客户页面的 HTTPS 地址。api.assets.verification.redirect 为 required 时必填，为 unsupported 时可省略，合法值会被忽略。"
           }
         }
       },
@@ -8743,14 +8838,14 @@
           },
           "id": {
             "type": "string",
-            "description": "创建响应返回的不透明素材组 ID；真人认证创建阶段可为认证会话 ID。"
+            "description": "普通组返回组 ID。真人流程创建和查询均返回会话 ID，按原模型和会话 ID 查询认证结果。"
           },
           "model": {
             "type": "string"
           },
           "group_id": {
             "type": "string",
-            "description": "真人认证完成后上游返回的实际素材组 ID。"
+            "description": "仅在真人认证查询 ready 时返回，用作真人素材的 asset_group_id。"
           },
           "status": {
             "type": "string",
@@ -8763,11 +8858,12 @@
           "verification_url": {
             "type": "string",
             "format": "uri",
-            "description": "上游真人认证地址；仅在有效期内返回"
+            "description": "只在创建会话时返回，授权本人打开。回跳后仍需查询确认。"
           },
           "expires_at": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "可选，认证入口的截止时间（Unix 秒）。入口到期后仍可按原会话查询已完成的认证。"
           }
         }
       },

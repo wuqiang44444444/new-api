@@ -68,6 +68,9 @@ func registeredSystemTaskHandlers() []SystemTaskHandler {
 	defer systemTaskHandlersMu.RUnlock()
 	handlers := make([]SystemTaskHandler, 0, len(systemTaskHandlers))
 	for _, h := range systemTaskHandlers {
+		if model.StatementTaskPaused(h.Type()) {
+			continue
+		}
 		handlers = append(handlers, h)
 	}
 	return handlers
@@ -128,6 +131,9 @@ func StartSystemTaskRunner() {
 		if !common.IsMasterNode {
 			return
 		}
+		if model.BillingStatementsPaused() {
+			checkStatementPauseHandlers()
+		}
 		go runVideoDeliveryDiagnostics()
 
 		runnerID := fmt.Sprintf("%s-%s", common.NodeName, common.GetRandomString(8))
@@ -171,6 +177,9 @@ func StartSystemTaskRunner() {
 }
 
 func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	if targetTimestamp <= 0 {
 		return nil, errors.New("target timestamp is required")
 	}
@@ -206,6 +215,9 @@ func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
 // bool is true only when a new pending row was created; false means an active
 // task of the same type already exists and was returned.
 func EnqueueSystemTask(taskType string, payload any) (*model.SystemTask, bool, error) {
+	if model.StatementTaskPaused(taskType) {
+		return nil, false, model.ErrBillingStatementMaintenanceActive
+	}
 	activeTask, err := model.GetActiveSystemTask(taskType)
 	if err != nil {
 		return nil, false, err
@@ -337,6 +349,9 @@ func runWithLeaseHeartbeat(task *model.SystemTask, runnerID string, fn func(ctx 
 }
 
 func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID string) {
+	if model.BillingStatementsPaused() {
+		return
+	}
 	payload := LogCleanupPayload{}
 	if err := task.DecodePayload(&payload); err != nil {
 		failSystemTask(task, runnerID, err)

@@ -117,6 +117,16 @@ export function AssetTenantRotationDialog(
           )}
         </AlertDescription>
       </Alert>
+      {isReplacement &&
+      props.boundaryChanges.some(
+        (change) => change.field === 'asset_provider'
+      ) ? (
+        <p className='text-sm'>
+          {t(
+            'Saving clears the default asset group and changes the asset reuse scope. Existing video tasks keep their original route.'
+          )}
+        </p>
+      ) : null}
       {isReplacement && props.boundaryChanges.length > 0 ? (
         <div className='border-border rounded-lg border p-3'>
           <p className='mb-2 text-sm font-medium'>

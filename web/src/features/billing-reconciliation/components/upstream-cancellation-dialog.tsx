@@ -17,6 +17,7 @@ import { UpstreamCancellationBindingForm } from './upstream-cancellation-binding
 import { UpstreamCancellationReceipts } from './upstream-cancellation-receipts'
 
 export function UpstreamCancellationDialog(props: {
+  paused?: boolean
   scope: UpstreamCancellationScope
   onReportRefresh: () => void
 }) {
@@ -42,6 +43,7 @@ export function UpstreamCancellationDialog(props: {
     enabled: open || waitingForReport,
     retry: false,
     refetchInterval: (query) => {
+      if (props.paused) return false
       if (query.state.data?.rebuild_pending) return 5000
       if (query.state.data?.rebuild_failed) return 15000
       return false
@@ -125,7 +127,11 @@ export function UpstreamCancellationDialog(props: {
       footer={
         <Button
           type='button'
-          disabled={(!state?.eligible && !state?.can_requeue) || sync.isPending}
+          disabled={
+            props.paused ||
+            (!state?.eligible && !state?.can_requeue) ||
+            sync.isPending
+          }
           onClick={() => sync.mutate()}
         >
           {sync.isPending
@@ -184,7 +190,7 @@ export function UpstreamCancellationDialog(props: {
             fetching={review.isFetching}
             onPageChange={setReceiptPage}
           />
-          {isRoot && props.scope.report_version && (
+          {!props.paused && isRoot && props.scope.report_version && (
             <UpstreamCancellationBindingForm
               scope={props.scope}
               onSaved={() => {

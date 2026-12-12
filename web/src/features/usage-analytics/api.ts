@@ -30,10 +30,13 @@ export type UsageReportQuery = UsagePeriodParam & { report_days?: string }
 
 export function usageReportRebuildInterval(query: {
   state: {
-    data?: { data?: Pick<UsageAnalyticsEnvelope<unknown>, 'rebuilding_days'> }
+    data?: {
+      data?: Pick<UsageAnalyticsEnvelope<unknown>, 'rebuilding_days' | 'paused'>
+    }
   }
 }) {
-  return query.state.data?.data?.rebuilding_days?.length ? 15_000 : false
+  const report = query.state.data?.data
+  return !report?.paused && report?.rebuilding_days?.length ? 15_000 : false
 }
 type UpstreamUsageScope = { url_key?: string; channel_id?: number }
 export type UsageRankMetric = 'calls' | 'tokens' | 'amount'

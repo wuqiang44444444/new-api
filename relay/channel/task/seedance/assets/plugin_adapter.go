@@ -3,6 +3,7 @@ package assets
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 // PluginAssetAdapter pins one compiled artifact for the entire asset
@@ -23,33 +25,51 @@ import (
 type PluginAssetAdapter struct {
 	connection      *OfficialActionAdapter
 	cmcc            *CMCCAICCV2Adapter
+	queryProvider   string
 	project         string
 	bearer          client
 	plugin          *jsplugin.LoadedPlugin
 	protocol        string
 	declaration     jsplugin.SeedanceAssetConfiguration
+	videoImage      *videoImageOperation
 	observeResponse func(context.Context, string, int, []byte)
 }
 
-func NewPluginAssetAdapter(plugin *jsplugin.LoadedPlugin, declaration *jsplugin.SeedanceAssetConfiguration, protocol dto.AssetUpstreamProtocol, baseURL, credential, region, project string, httpClient HTTPDoer) (*PluginAssetAdapter, error) {
+// AssetLocation carries the channel's non-secret asset routing fields.
+type AssetLocation struct {
+	Region, Project, Provider string
+	VerificationMode          kitdto.AssetVerificationMode
+}
+
+func NewPluginAssetAdapter(plugin *jsplugin.LoadedPlugin, declaration *jsplugin.SeedanceAssetConfiguration, protocol dto.AssetUpstreamProtocol, baseURL, credential string, location AssetLocation, httpClient HTTPDoer) (*PluginAssetAdapter, error) {
 	if plugin == nil || plugin.Meta.Key != jsplugin.SeedancePluginKey || declaration == nil || declaration.Protocol != string(protocol) {
 		return nil, fmt.Errorf("Seedance asset plugin is unavailable")
 	}
+	declaration, err := declaration.EffectiveAsset(location.Provider, location.VerificationMode)
+	if err != nil {
+		return nil, err
+	}
 	var connection *OfficialActionAdapter
-	var err error
 	switch protocol {
 	case dto.AssetUpstreamProtocolVolcengineAction:
-		connection, err = NewVolcengineActionAdapter(credential, project, httpClient)
+		connection, err = NewVolcengineActionAdapter(credential, location.Project, httpClient)
 	case dto.AssetUpstreamProtocolBytePlusAction:
-		connection, err = NewBytePlusActionAdapter(credential, region, project, httpClient)
+		connection, err = NewBytePlusActionAdapter(credential, location.Region, location.Project, httpClient)
 	case dto.AssetUpstreamProtocolCMCCAICCV2:
 		connection, err := NewCMCCAICCV2Adapter(credential, httpClient)
 		if err != nil {
 			return nil, err
 		}
 		return &PluginAssetAdapter{cmcc: connection, plugin: plugin, protocol: string(protocol), declaration: *declaration}, nil
-	case dto.AssetUpstreamProtocolJDCloudRY, dto.AssetUpstreamProtocolNexhinaArkV1, dto.AssetUpstreamProtocolArkAssetsV1, dto.AssetUpstreamProtocolTokenSaveAssetsV1, dto.AssetUpstreamProtocolMoxingVolcAssetsV1, dto.AssetUpstreamProtocolFunCloudMaterial:
-		return &PluginAssetAdapter{plugin: plugin, protocol: string(protocol), declaration: *declaration, project: strings.TrimSpace(project), bearer: newClient(baseURL, credential, httpClient)}, nil
+	case dto.AssetUpstreamProtocolJDCloud, dto.AssetUpstreamProtocolJDCloudRY, dto.AssetUpstreamProtocolNexhinaArkV1, dto.AssetUpstreamProtocolArkAssetsV1, dto.AssetUpstreamProtocolTokenSaveAssetsV1, dto.AssetUpstreamProtocolMoxingVolcAssetsV1, dto.AssetUpstreamProtocolFunCloudMaterial:
+		adapter := &PluginAssetAdapter{plugin: plugin, protocol: string(protocol), declaration: *declaration, project: strings.TrimSpace(location.Project), bearer: newClient(baseURL, credential, httpClient)}
+		if protocol == dto.AssetUpstreamProtocolJDCloud {
+			adapter.queryProvider = url.QueryEscape(strings.TrimSpace(location.Provider))
+			if adapter.queryProvider == "" {
+				return nil, fmt.Errorf("JD Cloud asset provider is required")
+			}
+		}
+		return adapter, nil
 	default:
 		return nil, ErrAssetOperationUnsupported
 	}
@@ -146,6 +166,14 @@ func (a *PluginAssetAdapter) CheckConnectivity(ctx context.Context) error {
 }
 func (a *PluginAssetAdapter) CreateVerificationSession(ctx context.Context, request VerificationRequest) (VerificationResult, error) {
 	var result VerificationResult
+	if v := a.declaration.Verification; v != nil {
+		if v.Redirect == "required" && strings.TrimSpace(request.RedirectURL) == "" {
+			return result, ErrVerificationRedirectRequired
+		}
+		if v.Redirect == "unsupported" {
+			request.RedirectURL = ""
+		}
+	}
 	err := a.execute(ctx, "create_verification", request, &result)
 	return result, err
 }
@@ -204,9 +232,15 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 		requestInput["escapedID"] = url.PathEscape(id)
 		requestInput["queryID"] = url.QueryEscape(id)
 	}
+	if a.videoImage != nil {
+		requestInput["videoImage"] = true
+	}
 	args := map[string]any{"operation": operation, "request": requestInput}
 	if a.connection != nil {
 		args["project"] = a.connection.providerProject
+	} else if a.protocol == string(dto.AssetUpstreamProtocolJDCloud) {
+		args["project"] = a.project
+		args["queryProvider"] = a.queryProvider
 	} else if a.protocol == string(dto.AssetUpstreamProtocolJDCloudRY) {
 		args["project"] = a.project
 	}
@@ -221,11 +255,19 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 	if descriptor["unsupported"] == true && len(descriptor) == 1 {
 		return ErrAssetOperationUnsupported
 	}
+	if a.videoImage != nil {
+		if err := a.verifyVideoImageRequest(action, descriptor); err != nil {
+			return err
+		}
+	}
 	response, err := a.performRequest(ctx, operation, action, descriptor, source)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests && publishedOperations[operation] == "get_asset_group_verification" {
+		return verificationRateLimit(response.Header)
+	}
 	responseLimit := int64(4 << 20)
 	if source != nil && a.protocol == string(dto.AssetUpstreamProtocolFunCloudMaterial) {
 		responseLimit = funCloudUploadResponseMaxBytes
@@ -250,6 +292,19 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 		args["now"] = a.connection.now().UTC().Unix()
 	}
 	output, err = a.plugin.Engine.CallPathWithAdmissionTimeout(ctx, 2*time.Second, "seedanceAssets", []string{a.protocol, "parseResponse"}, args)
+	if a.videoImage != nil && err == nil {
+		if root, ok := output.(map[string]any); ok && len(root) == 1 {
+			if detail, ok := root["videoImageError"].(map[string]any); ok {
+				code, _ := detail["code"].(string)
+				message, _ := detail["message"].(string)
+				id, _ := detail["id"].(string)
+				if response.StatusCode/100 == 2 && operation == "get_asset" && id != "" && id != requestInput["id"] {
+					return invalidUpstreamResponse(errors.New("asset error ID mismatch"))
+				}
+				return &VideoImageError{Status: response.StatusCode, Code: code, Message: message, ID: id}
+			}
+		}
+	}
 	// HTTP status is transport truth even if a Provider returned non-JSON.
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		statusError := &upstreamHTTPError{StatusCode: response.StatusCode}
@@ -258,6 +313,9 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 				if detail, ok := root["httpError"].(map[string]any); ok {
 					if a.cmcc != nil && detail["notFound"] == true && (operation == "get_asset" || operation == "delete_asset") {
 						return ErrAssetResourceNotFound
+					}
+					if operation == "get_verification" && response.StatusCode == http.StatusBadRequest && detail["sessionUnavailable"] == true {
+						return ErrVerificationSessionUnavailable
 					}
 					if code, ok := detail["code"].(string); ok {
 						statusError.ProviderCode = sanitizeProviderCodeForDiagnostic(code)
@@ -273,6 +331,9 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 	normalized, ok := output.(map[string]any)
 	if !ok || len(normalized) != 1 {
 		return invalidUpstreamResponse(fmt.Errorf("invalid asset plugin response"))
+	}
+	if operation == "get_verification" && response.StatusCode == http.StatusOK && normalized["sessionUnavailable"] == true {
+		return ErrVerificationSessionUnavailable
 	}
 	if normalized["notFound"] == true {
 		return ErrAssetResourceNotFound

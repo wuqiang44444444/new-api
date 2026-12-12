@@ -133,7 +133,7 @@ func channelAssetTenantBoundaryEstablished(
 	if identityErr != nil && !errors.Is(identityErr, errChannelAssetScopeIdentityMissing) {
 		return false, identityErr
 	}
-	return identityErr == nil ||
+	return identityErr == nil || strings.TrimSpace(settings.AssetProvider) != "" ||
 		(settings.AssetUpstreamProtocol != "" && settings.AssetUpstreamProtocol != dto.AssetUpstreamProtocolNone), nil
 }
 
@@ -152,6 +152,9 @@ func assetTenantBoundaryChangedFields(
 	}
 	if oldSettings.AssetUpstreamProtocol != newSettings.AssetUpstreamProtocol {
 		changedFields = append(changedFields, "asset_upstream_protocol")
+	}
+	if strings.TrimSpace(oldSettings.AssetProvider) != strings.TrimSpace(newSettings.AssetProvider) {
+		changedFields = append(changedFields, "asset_provider")
 	}
 	if strings.TrimSpace(oldSettings.AssetProviderProject) != strings.TrimSpace(newSettings.AssetProviderProject) {
 		changedFields = append(changedFields, "asset_provider_project")

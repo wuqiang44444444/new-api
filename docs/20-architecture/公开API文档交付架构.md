@@ -195,8 +195,8 @@ Manifest 中的 page ID 在设计上是跨语言稳定身份，slug 是公开路
 
 Seedance/ModelArk 的北向合同、模型目录、`available`/`availability` 和 `api.assets` 能力矩阵不由本文
 定义，分别以 [Seedance 专用渠道与 Link 架构](Seedance专用渠道与Link架构.md)、
-[Seedance 模型素材库支持矩阵](Seedance模型素材库支持矩阵.md) 和
-[Seedance 无状态素材代理架构](Seedance无状态素材代理架构.md) 为权威。本文只规定：这些能力进入公开
+[公开模型元数据投影架构](公开模型元数据投影架构.md) 和
+[Link 素材库管理架构](Link素材库管理架构.md) 为权威。本文只规定：这些能力进入公开
 文档前必须已有批准的 operation、脱敏的公开投影和对应的代码/真实验证证据，不在此复制其合同细节。
 
 图片和视频页面只解释如何读取模型目录中的 `api.image.creation`、`api.video.creation` 与逐字段参数，
@@ -247,5 +247,5 @@ Channel 名称、南向协议枚举、Provider 模型或第三方私有路径。
 - [公开 API 文档维护指南](../30-engineering/公开API文档维护指南.md)
 - [API 文档中心交互规范](../90-ui-ux/API文档中心交互规范.md)
 - [Seedance 专用渠道与 Link 架构](Seedance专用渠道与Link架构.md)
-- [Seedance 模型素材库支持矩阵](Seedance模型素材库支持矩阵.md)
-- [Seedance 无状态素材代理架构](Seedance无状态素材代理架构.md)
+- [Link 素材库公开能力与操作矩阵](Link素材库管理架构.md#2-公开能力与操作矩阵)
+- [Link 视频生成素材处理架构](Link视频生成素材处理架构.md)

@@ -323,6 +323,14 @@ func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key str
 	if err != nil {
 		return nil, fmt.Errorf("read upstream task response: %w", err)
 	}
+	// Decode the JD decimal envelope once for both billing and display.
+	// Protected polling evidence above retains the original wire bytes.
+	if task.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && seedancePluginTaskSnapshot(task) != nil {
+		responseBody, err = normalizeJDCloudDecimalFields(responseBody)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rawObservation := responseBody
 	if profile.IsOfficial() && seedancePluginTaskSnapshot(task) == nil {
 		responseBody, err = normalizeOfficialTaskUsage(responseBody, taskID)

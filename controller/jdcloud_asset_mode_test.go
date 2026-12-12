@@ -31,26 +31,40 @@ func jdAssetTestRouter(userID int) *gin.Engine {
 	return router
 }
 
-func TestJDCloudRYAssetManagement(t *testing.T) {
+func TestJDCloudAssetManagement(t *testing.T) {
 	const groupID = "\u3000group-A "
 	const detailGroupID = " group-B\t"
 	const assetID = " asset-X\u3000"
-	for _, project := range []string{"", "team-ry"} {
-		t.Run("project="+project, func(t *testing.T) {
-			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+	for _, tc := range []struct{ model, provider, project string }{
+		{"sdan-2.5-ry", "ry", ""},
+		{"sdan-2.5-ry", "ry", "team-ry"},
+		{"sdan-2.5-hz", "hz_std", "customer01"},
+		{"sdan-2.0-vy", "vy", ""},
+		{"Sdan-2.5-vy", "vy", "team-vy"},
+		{"sdan-2.0-tdapi", "tdapi", ""},
+		{"sdan-2.5-tdapi", "tdapi", ""},
+		{"sdan-2.5-flash-tdapi", "tdapi", "studio"},
+		{"custom-model", "next+v2&provider=other#x", ""},
+	} {
+		t.Run(tc.model+"/"+tc.project, func(t *testing.T) {
+			project := tc.project
+			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, tc.model)
 			var calls []string
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls = append(calls, r.URL.Path)
 				if r.URL.Path == "/v1/task/contents/generations/tasks" {
+					assert.Empty(t, r.URL.RawQuery)
 					var sent dto.ModelArkVideoCreateRequest
 					if assert.NoError(t, common.DecodeJson(r.Body, &sent)) && assert.Len(t, sent.Content, 1) && assert.NotNil(t, sent.Content[0].ImageURL) {
+						assert.Equal(t, tc.model, sent.Model)
 						assert.Equal(t, "asset://"+assetID, sent.Content[0].ImageURL.URL)
 					}
 					_, _ = w.Write([]byte(`{"id":"cgt-round-trip"}`))
 					return
 				}
 				assert.Equal(t, http.MethodPost, r.Method)
-				assert.Equal(t, "provider=ry", r.URL.RawQuery)
+				assert.Equal(t, url.Values{"provider": {tc.provider}}, r.URL.Query())
+				assert.Empty(t, r.URL.Fragment)
 				assert.Equal(t, "Bearer provider-fixture-key", r.Header.Get("Authorization"))
 				var body map[string]any
 				if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
@@ -90,7 +104,7 @@ func TestJDCloudRYAssetManagement(t *testing.T) {
 			var channel model.Channel
 			require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
 			channel.BaseURL = &upstream.URL
-			settings := dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloudRY, AssetMinURLTTLSeconds: 60, AssetProviderProject: project}
+			settings := dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloud, AssetMinURLTTLSeconds: 60, AssetProvider: tc.provider, AssetProviderProject: project}
 			channel.SetOtherSettings(settings)
 			require.NoError(t, fx.db.Save(&channel).Error)
 			groupRequest := dto.CreateAssetGroupRequest{Model: "customer-video", GroupKind: "general", Name: "test"}
@@ -118,7 +132,7 @@ func TestJDCloudRYAssetManagement(t *testing.T) {
 			explicitGroupID := group.ID
 			if project != "" {
 				require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
-				require.NoError(t, model.SaveChannelDefaultAssetGroup(channel.Id, group.ID))
+				require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: group.ID}).Error)
 				explicitGroupID = ""
 			}
 			assetRequest := dto.CreateAssetRequest{Model: "customer-video", AssetKind: "general", MediaType: "image", AssetGroupID: explicitGroupID, Name: "image", Source: dto.AssetSource{Type: "url", URL: "https://1.1.1.1/source.png"}}
@@ -149,13 +163,13 @@ func TestJDCloudRYAssetManagement(t *testing.T) {
 	}
 }
 
-func TestJDCloudRYRejectsInvalidAssetAndGroupIDs(t *testing.T) {
+func TestJDCloudRejectsInvalidAssetAndGroupIDs(t *testing.T) {
 	fx := newSeedanceFundsFixture(t)
 	router := jdAssetTestRouter(fx.userID)
 
 	var channel model.Channel
 	require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
-	channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloudRY, AssetMinURLTTLSeconds: 60})
+	channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloud, AssetMinURLTTLSeconds: 60, AssetProvider: "ry"})
 	for _, tc := range []struct{ name, result string }{
 		{"missing", `{"Status":"Active"}`},
 		{"wrong-type", `{"Id":7,"Status":"Active"}`},
@@ -193,7 +207,7 @@ func TestJDCloudRYRejectsInvalidAssetAndGroupIDs(t *testing.T) {
 	}
 }
 
-func TestJDCloudRYModeSwitchPreservesHostedResources(t *testing.T) {
+func TestJDCloudModeSwitchPreservesHostedResources(t *testing.T) {
 	fx := newSeedanceFundsFixture(t)
 	require.NoError(t, fx.db.AutoMigrate(&model.FunCloudHostedAssetGroup{}, &model.FunCloudHostedAsset{}))
 	var channel model.Channel
@@ -224,7 +238,8 @@ func TestJDCloudRYModeSwitchPreservesHostedResources(t *testing.T) {
 	}))
 	defer upstream.Close()
 	channel.BaseURL = &upstream.URL
-	settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolJDCloudRY
+	settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolJDCloud
+	settings.AssetProvider = "ry"
 	settings.AssetMinURLTTLSeconds = 60
 	channel.SetOtherSettings(settings)
 	require.NoError(t, fx.db.Save(&channel).Error)
@@ -247,4 +262,54 @@ func TestJDCloudRYModeSwitchPreservesHostedResources(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, stored)
 	assert.Equal(t, []string{"/v1/asset/GetAsset " + assetID, "/v1/asset/GetAssetGroup " + group.ID}, calls)
+}
+
+func TestJDCloudDefaultGroupAndMediaShareConfiguredProvider(t *testing.T) {
+	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-tdapi")
+	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
+	var channel model.Channel
+	require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
+	var calls []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "provider=tdapi", r.URL.RawQuery)
+		var body struct{ ProjectName, Name, GroupId, AssetType, URL string }
+		if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+			return
+		}
+		assert.Equal(t, "studio", body.ProjectName)
+		switch r.URL.Path {
+		case "/v1/asset/CreateAssetGroup":
+			assert.Equal(t, service.DefaultAssetGroupName, body.Name)
+			_, _ = w.Write([]byte(`{"Result":{"Id":" default-group "}}`))
+		case "/v1/asset/CreateAsset":
+			assert.Equal(t, " default-group ", body.GroupId)
+			calls = append(calls, body.AssetType+" "+body.URL)
+			_, _ = w.Write([]byte(`{"Result":{"Id":"asset-id"}}`))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer upstream.Close()
+	channel.BaseURL = &upstream.URL
+	settings := dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3,
+		AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloud, AssetMinURLTTLSeconds: 3600, AssetProviderProject: "studio"}
+	channel.SetOtherSettings(settings)
+	_, err := service.CreateOrReuseChannelDefaultAssetGroup(t.Context(), &channel)
+	require.ErrorIs(t, err, service.ErrAssetUpstreamUnavailable)
+	settings.AssetProvider = "tdapi"
+	channel.SetOtherSettings(settings)
+	require.NoError(t, fx.db.Save(&channel).Error)
+	_, err = service.CreateOrReuseChannelDefaultAssetGroup(t.Context(), &channel)
+	require.NoError(t, err)
+	for _, media := range []struct{ kind, ext string }{{"image", "png"}, {"video", "mp4"}, {"audio", "mp3"}, {"audio", "wav"}} {
+		_, err := service.CreateRemoteAsset(t.Context(), "default", fx.userID, dto.CreateAssetRequest{
+			Model: "customer-video", AssetKind: "general", MediaType: media.kind, Name: "sample",
+			Source: dto.AssetSource{Type: "url", URL: "https://1.1.1.1/sample." + media.ext},
+		})
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{
+		"Image https://1.1.1.1/sample.png", "Video https://1.1.1.1/sample.mp4",
+		"Audio https://1.1.1.1/sample.mp3", "Audio https://1.1.1.1/sample.wav",
+	}, calls)
 }

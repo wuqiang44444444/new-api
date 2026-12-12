@@ -39,6 +39,9 @@ func (changes historicalImageChanges) fields() []string {
 // RequestHistoricalImageReportRepair is the explicit approval boundary for a
 // currently published report. The worker continues to own rebuilds.
 func RequestHistoricalImageReportRepair(ctx context.Context, date, kind, expected string) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	day, err := time.ParseInLocation(time.DateOnly, date, UsageAnalyticsZone())
 	if err != nil || day.Unix() <= 0 || day.AddDate(0, 0, 1).After(time.Now()) ||
 		(kind != DailyReportUsage && kind != DailyReportBilling) || len(expected) != BillingReportGenerationIDLength {

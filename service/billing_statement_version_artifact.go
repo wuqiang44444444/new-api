@@ -647,6 +647,9 @@ func ComputeBillingStatementVersionDiff(base *model.BillingStatementVersion, com
 // SubmitBillingStatementVersionCorrectionJob 受理更正：以当前确认版为基准生成更正草稿
 // （方案 6.1/7），客户可见原因与内部备注随草稿冻结，后台生成流程与普通草稿一致。
 func SubmitBillingStatementVersionCorrectionJob(ctx context.Context, adminId int, userId int, periodStart int64, periodEndExcl int64, baseVersionId int64, publicReason string, internalNote string, _ ...string) (*model.BillingStatementVersion, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	if !model.BillingStatementVersionTopologyOK() {
 		return nil, model.ErrBillingStatementVersionTopology
 	}

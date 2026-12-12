@@ -13,6 +13,9 @@ import (
 )
 
 func SubmitCustomerStatementsExport(ctx context.Context, actorID int, request CustomerExportRequest) (*model.CustomerExportJob, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	if err := model.AuthorizeCustomerStatementsExport(ctx, actorID); err != nil {
 		return nil, err
 	}

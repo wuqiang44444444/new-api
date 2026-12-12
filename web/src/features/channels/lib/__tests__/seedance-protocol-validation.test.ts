@@ -6,15 +6,19 @@ import {
   CHANNEL_TYPE_OPTIONS,
   CHANNEL_TYPE_SEEDANCE_LINK,
 } from '../../constants'
+import { channelSchema } from '../../types'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   channelFormSchema,
+  transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
+  transformFormDataToUpdatePayload,
 } from '../channel-form'
 import {
   getCompatibleSeedanceAssetProtocols,
   getDefaultSeedanceAssetProtocol,
   isOfficialSeedanceAssetProtocol,
+  seedanceVerificationOptions,
   type SeedanceVideoProtocol,
 } from '../seedance-protocol-pairing'
 import { publishedSeedanceConfiguration } from './seedance-plugin-fixture'
@@ -34,11 +38,12 @@ const seedanceForm = {
 }
 
 describe('Seedance protocol validation', () => {
-  test('accepts every published video protocol when assets are disabled', () => {
+  test('accepts every published video protocol with hosted assets', () => {
     for (const video of publishedSeedanceConfiguration.videos) {
       const result = channelFormSchema.safeParse({
         ...seedanceForm,
         video_upstream_protocol: video.protocol,
+        asset_provider: video.videoImageAssetProtocol ? 'ry' : undefined,
         asset_upstream_protocol: 'none',
       })
       assert.equal(result.success, true, video.protocol)
@@ -57,7 +62,8 @@ describe('Seedance protocol validation', () => {
       })
       assert.equal(
         result.success,
-        asset.protocol === 'none' || asset.protocol === 'funcloud_material_hosted',
+        asset.protocol === 'none' ||
+          asset.protocol === 'funcloud_material_hosted',
         asset.protocol
       )
     }
@@ -330,20 +336,194 @@ describe('Seedance protocol validation', () => {
     assert.equal(result.success, false)
   })
 
-  test('saves an optional administrator project for JD RY assets', () => {
-    for (const project of ['', 'studio-ry']) {
-      const form = {
-        ...seedanceForm,
-        video_upstream_protocol: 'jdcloud_modelark_v3' as const,
-        asset_upstream_protocol: 'jdcloud_ry_assets_v1' as const,
-        asset_min_url_ttl_seconds: 3600,
+  test('stages hosted JD settings before activation without changing the active pairing', () => {
+    const target = publishedSeedanceConfiguration.assets.find(
+      (a) => a.protocol === 'jdcloud_assets_v1'
+    )
+    assert.ok(target)
+    const form = {
+      ...seedanceForm,
+      video_upstream_protocol: 'jdcloud_modelark_v3' as const,
+      seedance_plugin_configuration: {
+        videos: publishedSeedanceConfiguration.videos.map((v) => ({
+          ...v,
+          videoImageAssetProtocol: undefined,
+        })),
+        assets: publishedSeedanceConfiguration.assets.filter(
+          (a) => a !== target
+        ),
+        pendingImageAssets: { jdcloud_modelark_v3: target },
+        pendingVersion: '1.10.1',
+      },
+    }
+    assert.equal(channelFormSchema.safeParse(form).success, false)
+    const ready = channelFormSchema.parse({
+      ...form,
+      asset_provider: ' confirmed ',
+      asset_provider_project: 'studio',
+      asset_min_url_ttl_seconds: 7200,
+    })
+    const { channel } = transformFormDataToCreatePayload(ready)
+    assert.ok(channel.settings)
+    const settings = JSON.parse(channel.settings)
+    assert.equal(settings.asset_provider, 'confirmed')
+    assert.equal(settings.asset_provider_project, 'studio')
+    assert.equal(settings.asset_min_url_ttl_seconds, 7200)
+    assert.equal(settings.asset_upstream_protocol, 'none')
+    assert.equal(channel.seedance_plugin_version, form.seedance_plugin_version)
+  })
+
+  test('confirmed tenant replacement drops verification while credential rotation keeps it', () => {
+    const input = {
+      ...seedanceForm,
+      settings: '{"asset_verification_mode":"h5_redirect"}',
+      video_upstream_protocol: 'jdcloud_modelark_v3' as const,
+      asset_upstream_protocol: 'jdcloud_assets_v1' as const,
+      asset_provider: 'ry',
+      asset_min_url_ttl_seconds: 3600,
+      asset_verification_mode: 'h5_redirect' as const,
+    }
+    for (const replacement of [false, true]) {
+      const payload = transformFormDataToUpdatePayload(
+        {
+          ...input,
+          confirm_asset_tenant_replacement: replacement,
+          confirm_asset_tenant_unchanged: !replacement,
+        },
+        7
+      )
+      assert.equal(
+        JSON.parse(payload.settings || '{}').asset_verification_mode,
+        replacement ? undefined : 'h5_redirect'
+      )
+    }
+  })
+
+  test('verification follows the selected library and active declaration', () => {
+    const form = {
+      ...seedanceForm,
+      video_upstream_protocol: 'jdcloud_modelark_v3' as const,
+      asset_upstream_protocol: 'jdcloud_assets_v1' as const,
+      asset_min_url_ttl_seconds: 3600,
+      asset_provider: 'future_route',
+      asset_verification_mode: 'h5_redirect' as const,
+    }
+    for (const change of [
+      { asset_provider: ' HS ' },
+      { asset_upstream_protocol: 'none' },
+    ]) {
+      const draft = channelFormSchema.parse({ ...form, ...change })
+      const { channel } = transformFormDataToCreatePayload(draft)
+      assert.equal(
+        JSON.parse(channel.settings || '{}').asset_verification_mode,
+        undefined
+      )
+    }
+    for (const change of [
+      { asset_verification_mode: 'other' },
+      { asset_provider: ' RY ', asset_verification_mode: 'h5_no_redirect' },
+      {
+        seedance_plugin_configuration: {
+          ...publishedSeedanceConfiguration,
+          assets: publishedSeedanceConfiguration.assets.map((asset) => ({
+            ...asset,
+            verification: undefined,
+          })),
+        },
+      },
+    ]) {
+      const result = channelFormSchema.safeParse({ ...form, ...change })
+      assert.equal(result.success, false)
+      assert.ok(
+        result.error.issues.some(
+          (issue) => issue.path[0] === 'asset_verification_mode'
+        )
+      )
+    }
+    assert.deepEqual(
+      seedanceVerificationOptions(
+        publishedSeedanceConfiguration,
+        form.asset_upstream_protocol,
+        ' RY '
+      ).modes,
+      ['h5_redirect']
+    )
+    for (const mode of ['h5_redirect', 'h5_no_redirect', 'none'] as const) {
+      const input = { ...form, asset_verification_mode: mode }
+      assert.equal(channelFormSchema.safeParse(input).success, true)
+      const { channel } = transformFormDataToCreatePayload(input)
+      assert.equal(
+        JSON.parse(channel.settings || '{}').asset_verification_mode,
+        mode === 'none' ? undefined : mode
+      )
+    }
+  })
+
+  test('JD requires an explicit provider for both libraries', () => {
+    const form = {
+      ...seedanceForm,
+      video_upstream_protocol: 'jdcloud_modelark_v3' as const,
+      asset_upstream_protocol: 'jdcloud_assets_v1' as const,
+      asset_min_url_ttl_seconds: 3600,
+    }
+    for (const provider of [undefined, '', ' 　']) {
+      const result = channelFormSchema.safeParse({
+        ...form,
+        asset_provider: provider,
+      })
+      assert.equal(result.success, false)
+      assert.ok(
+        result.error.issues.some((issue) => issue.path[0] === 'asset_provider')
+      )
+    }
+    for (const project of ['', 'studio']) {
+      const input = {
+        ...form,
+        asset_provider: ' future_route ',
+        asset_verification_mode: 'h5_no_redirect' as const,
         asset_provider_project: project,
       }
-      assert.equal(channelFormSchema.safeParse(form).success, true)
-      const payload = transformFormDataToCreatePayload(form)
-      const settings = JSON.parse(payload.channel.settings || '{}')
-      assert.equal(settings.asset_upstream_protocol, 'jdcloud_ry_assets_v1')
+      assert.equal(channelFormSchema.safeParse(input).success, true)
+      const { channel } = transformFormDataToCreatePayload(input)
+      const settings = JSON.parse(channel.settings || '{}')
+      assert.equal(settings.asset_upstream_protocol, 'jdcloud_assets_v1')
+      assert.equal(settings.asset_provider, 'future_route')
       assert.equal(settings.asset_provider_project, project)
+      const reopened = transformChannelToFormDefaults(
+        channelSchema.parse({
+          type: 67,
+          name: input.name,
+          key: '',
+          settings: channel.settings,
+          id: 1,
+          status: 1,
+          created_time: 0,
+          test_time: 0,
+          response_time: 0,
+          balance_updated_time: 0,
+        })
+      )
+      assert.equal(reopened.asset_verification_mode, 'h5_no_redirect')
+      assert.equal(reopened.asset_provider, 'future_route')
+      assert.equal(reopened.asset_provider_project, project)
+      const hosted = transformFormDataToCreatePayload({
+        ...input,
+        settings: channel.settings,
+        asset_upstream_protocol: 'none',
+      })
+      const saved = JSON.parse(hosted.channel.settings || '{}')
+      assert.equal(saved.asset_verification_mode, undefined)
+      assert.equal(saved.asset_provider, 'future_route')
+      assert.equal(saved.asset_provider_project, project)
+      assert.equal(saved.asset_upstream_protocol, 'none')
+      assert.equal(saved.asset_min_url_ttl_seconds, 3600)
+      assert.equal(
+        channelFormSchema.safeParse({
+          ...form,
+          asset_upstream_protocol: 'none',
+        }).success,
+        false
+      )
     }
   })
 

@@ -271,6 +271,8 @@ var customerExportDownloadTTL = 5 * time.Minute
 func respondCustomerExportError(c *gin.Context, err error) {
 	var message *common.Message
 	switch {
+	case errors.Is(err, model.ErrBillingStatementMaintenanceActive):
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, err)
 	case errors.Is(err, model.ErrCustomerExportUserBusy):
 		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "You already have an active export job. Wait for it to finish or cancel it."})
 	case errors.Is(err, model.ErrCustomerExportQueueBusy):

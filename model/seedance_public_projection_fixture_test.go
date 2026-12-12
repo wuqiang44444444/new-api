@@ -11,7 +11,7 @@ func seedancePublicModelAPI(name string, video dto.VideoUpstreamProtocol, provid
 	if err != nil {
 		panic(err)
 	}
-	return seedancePublicModelAPIFromPlugin(info.Configuration, name, video, provider, tier, asset, ttl, scope)
+	return seedancePublicModelAPIFromPlugin(info.Configuration, name, video, provider, tier, dto.ChannelOtherSettings{AssetUpstreamProtocol: asset, AssetMinURLTTLSeconds: ttl}, scope)
 }
 func seedancePublicAssetAPI(name string, protocol dto.AssetUpstreamProtocol, ttl int64, scope string) dto.PublicAssetAPI {
 	_, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())

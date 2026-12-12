@@ -100,7 +100,7 @@ func RegisterVideoResultTransfer(ctx context.Context, task *model.Task) {
 }
 
 // runVideoResultSweep 补扫登记缺口：完成窗口内成功且缺少实际结果部件的范围内任务
-// 重新登记。窗口之外的存量任务不自动迁移（上线前盘点决定范围）。
+// 重新登记，不改已有部件状态。
 func runVideoResultSweep(ctx context.Context) int {
 	windowStart := common.GetTimestamp() - int64(videoResultSweepWindow.Seconds())
 	gaps, err := model.FindVideoResultRegistrationGaps(ctx, videoResultTransferPlatforms, windowStart, 200)
@@ -131,6 +131,10 @@ func RunVideoResultTransferPass(ctx context.Context, report func(processed, tota
 	if backlog, err := model.CountVideoResultTransferBacklog(ctx); err == nil {
 		summary.Backlog = &backlog
 	}
+	// 存储停用时仍补齐登记，保留队列，不消耗回源重试次数。
+	if !storeReady {
+		return summary
+	}
 	rows, err := model.ClaimVideoResultObjects(
 		videoResultTransferBatchSize, videoResultRunnerID(), common.GetTimestamp(), int64(videoResultTransferClaimTTL.Seconds()),
 	)
@@ -146,13 +150,7 @@ func RunVideoResultTransferPass(ctx context.Context, report func(processed, tota
 		if report != nil {
 			report(i, total)
 		}
-		var outcome transferOutcome
-		if !storeReady {
-			// 存储不可用是可重试状态：退避重试，不下发上游直链，不回退旧代理。
-			outcome = rescheduleVideoResultRetry(ctx, &rows[i], nil, videoDeliveryStorageStage, "object storage unavailable")
-		} else {
-			outcome = transferVideoResultObject(ctx, &rows[i], &summary)
-		}
+		outcome := transferVideoResultObject(ctx, &rows[i], &summary)
 		switch outcome {
 		case transferReady:
 			summary.Ready++
@@ -342,12 +340,7 @@ func (videoResultTransferHandler) Interval() time.Duration { return 15 * time.Se
 func (videoResultTransferHandler) NewPayload() any { return nil }
 
 func (videoResultTransferHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	var summary VideoResultTransferSummary
-	if VideoResultDeliveryAvailable(ctx) {
-		summary = RunVideoResultTransferPass(ctx, NewSystemTaskProgressReporter(task, runnerID))
-	} else {
-		summary.Swept = runVideoResultSweep(ctx)
-	}
+	summary := RunVideoResultTransferPass(ctx, NewSystemTaskProgressReporter(task, runnerID))
 	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, summary, ""); err != nil {
 		logSystemTaskLockError(ctx, task, err)
 	}

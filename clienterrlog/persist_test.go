@@ -84,7 +84,12 @@ func TestRecorderPersistsRelay4xxAlongsideWarnLine(t *testing.T) {
 	engine := newRecorderEngine(buffer,
 		func(c *gin.Context) { c.Set("route_tag", "relay") },
 		func(c *gin.Context) { clienterrlog.MarkAuthPassed(c, clienterrlog.AuthSourceAPIToken) },
-		func(c *gin.Context) { c.Status(http.StatusBadRequest) },
+		func(c *gin.Context) {
+			clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "video_image_preparation", Detail: map[string]string{
+				"provider_code": "MediaRejected", "provider_message": "Wrong format https://invalid.example/image\nbody: {\"private\":true}",
+			}})
+			c.Status(http.StatusBadRequest)
+		},
 	)
 
 	postAsset(engine)
@@ -95,6 +100,9 @@ func TestRecorderPersistsRelay4xxAlongsideWarnLine(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, "relay", events[0].Module)
 	assert.Equal(t, 400, events[0].Status)
+	assert.Equal(t, "Wrong format [URL]", events[0].Detail["provider_message"])
+	assert.Contains(t, log, "detail.provider_code=MediaRejected")
+	assert.NotContains(t, log, "Wrong format")
 }
 
 // dashboard（api 模块）4xx：仅 WARN 行，不持久化。

@@ -101,6 +101,7 @@ export type CustomerExportArtifactDto = {
 }
 
 export type CustomerExportJobView = {
+  paused?: boolean
   confirm_existing?: boolean
   job_id: string
   user_id: number
@@ -467,7 +468,7 @@ export const activeExportStatuses: ExportJobStatus[] = [
 ]
 
 export function isExportJobActive(job: CustomerExportJobView) {
-  return activeExportStatuses.includes(job.status)
+  return !job.paused && activeExportStatuses.includes(job.status)
 }
 
 export async function createUpstreamExport(

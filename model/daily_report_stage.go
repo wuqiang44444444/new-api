@@ -255,6 +255,9 @@ func PublishScheduledDailyReport(ctx context.Context, scopes []DailyReportScope,
 }
 
 func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, taskID, runnerID string, primaryStart int64, revisions map[int64]DailyReportRebuildRevision) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	stages := make([]dailyReportStage, 0, len(scopes))
 	coverageLost := make(map[DailyReportScope]bool)

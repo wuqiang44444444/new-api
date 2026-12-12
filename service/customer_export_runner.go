@@ -79,6 +79,9 @@ func init() {
 // SubmitCustomerExportJob 校验并规范化提交范围，原子受理后唤醒调度器。
 // 鉴权、目标客户与角色由调用方（controller）先行校验。
 func SubmitCustomerExportJob(initiatorId int, targetUserId int, request CustomerExportRequest) (*model.CustomerExportJob, error) {
+	if model.StatementExportPaused(request.JobType) {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	if request.JobType == model.CustomerExportJobTypeCustomerStatements || request.BillingDate != "" || request.ExpectedIncomplete != nil || request.SourceJobID != "" {
 		return nil, ErrCustomerExportInvalidRequest
 	}
@@ -486,6 +489,9 @@ func customerExportCleanupPass(ctx context.Context) {
 // runCustomerExportJob 执行单个任务：执行前再次校验存储能力；失败路径删除
 // 未发布产物并进入明确终态，不发布部分文件。
 func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, executor string, pressure *customerExportPressureTracker) bool {
+	if model.StatementExportPaused(job.JobType) {
+		return false
+	}
 	ctx = model.WithBillingStatementRefundReferenceCache(ctx)
 	if err := model.CheckCustomerExportExecution(ctx, job.JobID, executor, common.GetTimestamp()); err != nil {
 		status := model.CustomerExportJobStatusFailed

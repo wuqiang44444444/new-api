@@ -2,7 +2,9 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,6 +15,14 @@ import (
 // must fence confirmation, including revision failures that abort the entire
 // database transaction. This observes failure; it never retries or refunds.
 func trackBillingStatementLogWriteFailure(log *Log, writeErr error) error {
+	if BillingStatementsPaused() {
+		if writeErr != nil && log != nil && (log.Type == LogTypeConsume || log.Type == LogTypeRefund) {
+			// Hash caller-controlled identifiers. Never include SQL or log contents.
+			key := sha256.Sum256([]byte(log.RequestId))
+			common.SysError(fmt.Sprintf("settlement log write failed: occurred_at=%d type=%d request_hash=%x cause=%T", log.CreatedAt, log.Type, key[:12], writeErr))
+		}
+		return writeErr
+	}
 	if writeErr == nil || log == nil || !BillingStatementVersionTopologyOK() ||
 		(log.Type != LogTypeConsume && log.Type != LogTypeRefund) ||
 		isNativeChannelTestLog(log.Type, log.TokenId, log.TokenName, log.Content) {

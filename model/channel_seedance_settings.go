@@ -16,6 +16,12 @@ func validateSeedanceChannelSettings(channel *Channel, settings *dto.ChannelOthe
 }
 
 func validateSeedanceChannelSettingsTx(tx *gorm.DB, channel *Channel, settings *dto.ChannelOtherSettings) error {
+	if !settings.AssetVerificationMode.IsValid() {
+		return errors.New("invalid asset_verification_mode")
+	}
+	if settings.AssetVerificationMode.Enabled() && (channel == nil || channel.Type != constant.ChannelTypeSeedanceLink || settings.AssetUpstreamProtocol != dto.AssetUpstreamProtocolJDCloud) {
+		return errors.New("asset_verification_mode requires a selectable upstream asset library")
+	}
 	if channel == nil || channel.Type != constant.ChannelTypeSeedanceLink {
 		return nil
 	}
@@ -50,6 +56,19 @@ func validateSeedanceChannelSettingsTx(tx *gorm.DB, channel *Channel, settings *
 	}
 	if err := dto.ValidateAssetUpstreamProtocol(settings.AssetUpstreamProtocol); err != nil {
 		return err
+	}
+
+	if settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolJDCloud {
+		settings.AssetProvider = strings.TrimSpace(settings.AssetProvider)
+		if settings.AssetProvider == "" {
+			return fmt.Errorf("JD Cloud asset provider is required")
+		}
+	} else if settings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone {
+		// Allow staging a confirmed provider before plugin promotion. The
+		// published declaration enforces required fields in both modes.
+		settings.AssetProvider = strings.TrimSpace(settings.AssetProvider)
+	} else {
+		settings.AssetProvider = ""
 	}
 
 	settings.VideoUpstreamProfile = ""

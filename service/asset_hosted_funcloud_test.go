@@ -418,3 +418,21 @@ func TestHostedAcceptedReferenceSurvivesDeletionAndRuntimeReplacement(t *testing
 	StageFunCloudHostedMediaSnapshot(c, task)
 	require.Len(t, task.PrivateData.HostedMedia, 1)
 }
+
+func TestHostedImagePixelBoundary(t *testing.T) {
+	for _, height := range []int{3200, 3201} {
+		t.Run(fmt.Sprint(height), func(t *testing.T) {
+			var data bytes.Buffer
+			require.NoError(t, png.Encode(&data, image.NewGray(image.Rect(0, 0, 4096, height))))
+			size := data.Len()
+			n, err := storeHostedImage(withHostedImageSession(t.Context(), newFakeHostedImageStore()), assetadapter.AssetRequest{Source: &data}, "test-boundary.png", "image/png")
+			if height == 3200 {
+				require.NoError(t, err)
+				assert.EqualValues(t, size, n)
+			} else {
+				require.ErrorIs(t, err, ErrInvalidAssetRequest)
+				assert.Zero(t, n)
+			}
+		})
+	}
+}

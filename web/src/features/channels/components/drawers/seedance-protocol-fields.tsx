@@ -46,9 +46,11 @@ import {
 import type { ChannelFormValues } from '../../lib/channel-form'
 import { maskAssetCredentialHint } from '../../lib/official-channel-connectivity'
 import type { SeedancePluginConfiguration } from '../../lib/seedance-plugin-configuration'
-import type {
-  SeedanceAssetProtocol,
-  SeedanceVideoProtocol,
+import {
+  type SeedanceAssetProtocol,
+  type SeedanceVideoProtocol,
+  seedanceAssetSettings,
+  seedanceVerificationOptions,
 } from '../../lib/seedance-protocol-pairing'
 
 export type SeedanceProtocolFieldsProps = {
@@ -80,9 +82,44 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
   const videoConfiguration = props.configuration.videos.find(
     (video) => video.protocol === videoProtocol
   )
-  const assetConfiguration = props.configuration.assets.find(
-    (asset) => asset.protocol === assetProtocol
+  const imageProtocol = videoConfiguration?.videoImageAssetProtocol
+  const assetConfiguration = seedanceAssetSettings(
+    props.configuration,
+    videoProtocol,
+    assetProtocol
   )
+  const provider = useWatch({ control: props.control, name: 'asset_provider' })
+  const verification = seedanceVerificationOptions(
+    props.configuration,
+    assetProtocol,
+    provider
+  )
+  const replacingTenant = Boolean(props.boundaryChanges?.length)
+  // A tentative tenant change must not overwrite the administrator's draft.
+  const verificationDisabled = replacingTenant || verification.excluded
+  let verificationHelp = t(
+    'Disabling verification stops new sessions and result queries. Existing authorizations remain in effect.'
+  )
+  if (replacingTenant) {
+    verificationHelp = t(
+      'Save the tenant change first, then configure verification for the new tenant.'
+    )
+  } else if (verification.excluded) {
+    verificationHelp = t(
+      'This provider does not support real-person verification.'
+    )
+  }
+  const modeLabels = {
+    none: t('No real-person verification'),
+    h5_redirect: t('H5 verification with required redirect'),
+    h5_no_redirect: t('H5 verification without redirect'),
+  }
+  const remoteProtocol = assetConfiguration?.protocol
+  const staging =
+    !imageProtocol &&
+    assetProtocol === 'none' &&
+    videoProtocol &&
+    props.configuration.pendingImageAssets?.[videoProtocol]
   const videoOptions = props.configuration.videos.map((video) => ({
     value: video.protocol,
     labelKey: video.label,
@@ -193,15 +230,18 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                 value={field.value}
                 onValueChange={(value) => {
                   const nextVideoProtocol = value as SeedanceVideoProtocol
+                  const nextVideo = props.configuration.videos.find(
+                    (video) => video.protocol === nextVideoProtocol
+                  )
                   const nextAssetProtocol =
-                    props.configuration.videos.find(
-                      (video) => video.protocol === nextVideoProtocol
-                    )?.defaultAssetProtocol ?? 'none'
-                  const nextAssetConfiguration =
-                    props.configuration.assets.find(
-                      (asset) => asset.protocol === nextAssetProtocol
-                    )
+                    nextVideo?.defaultAssetProtocol ?? 'none'
+                  const nextAssetConfiguration = seedanceAssetSettings(
+                    props.configuration,
+                    nextVideoProtocol,
+                    nextAssetProtocol
+                  )
                   field.onChange(nextVideoProtocol)
+                  form.setValue('asset_provider', '')
                   form.setValue('asset_upstream_protocol', nextAssetProtocol, {
                     shouldDirty: true,
                     shouldValidate: true,
@@ -280,12 +320,14 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
 
           return (
             <FormItem>
-              <FormLabel>{t('Seedance Asset Protocol')}</FormLabel>
+              <FormLabel>{t('Asset library management')}</FormLabel>
               <Select
                 value={field.value || 'none'}
                 onValueChange={(value) => {
                   const nextAssetProtocol = value as SeedanceAssetProtocol
                   field.onChange(nextAssetProtocol)
+                  if (imageProtocol) return
+                  form.setValue('asset_provider', '')
                   const declared = props.configuration.assets.find(
                     (asset) => asset.protocol === nextAssetProtocol
                   )
@@ -341,7 +383,57 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
         }}
       />
 
-      {usesAssets && !usesHostedAssets ? (
+      <dl className='space-y-1 text-sm'>
+        <dt className='font-medium'>{t('Video image processing')}</dt>
+        <dd className='text-muted-foreground'>
+          {imageProtocol
+            ? t(
+                'The gateway creates upstream image assets before video submission.'
+              )
+            : t('The upstream video service receives image URLs directly.')}
+        </dd>
+      </dl>
+
+      {staging && (
+        <Alert>
+          <AlertDescription>
+            {t(
+              'Before activating version {{version}}, save the asset provider, project if needed, and minimum URL TTL. Saving these settings does not activate the new plugin.',
+              { version: props.configuration.pendingVersion }
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {remoteProtocol === 'jdcloud_assets_v1' ? (
+        <FormField
+          control={props.control}
+          name='asset_provider'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>
+                {t('Asset Provider')}{' '}
+                <span className='text-destructive'>*</span>
+              </FormLabel>
+              <FormControl>
+                <Input
+                  {...field}
+                  value={field.value ?? ''}
+                  aria-required='true'
+                  disabled={props.sensitiveLocked}
+                  autoComplete='off'
+                />
+              </FormControl>
+              <FormDescription>
+                {t(
+                  'Use the asset provider ID supplied by JD Cloud, such as ry or hz_std.'
+                )}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      ) : null}
+      {assetConfiguration?.defaultURLTTLSeconds ? (
         <FormField
           control={props.control}
           name='asset_min_url_ttl_seconds'
@@ -438,9 +530,53 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                   onChange={field.onChange}
                 />
               </FormControl>
+              {remoteProtocol === 'jdcloud_assets_v1' ? (
+                <FormDescription>
+                  {t('Leave blank to omit ProjectName from JD Cloud requests.')}
+                </FormDescription>
+              ) : null}
               <FormMessage />
             </FormItem>
           )}
+        />
+      ) : null}
+      {verification.modes.length > 0 ? (
+        <FormField
+          control={props.control}
+          name='asset_verification_mode'
+          render={({ field }) => {
+            const displayedMode = verificationDisabled
+              ? 'none'
+              : field.value || 'none'
+            return (
+              <FormItem>
+                <FormLabel>{t('Real-person verification')}</FormLabel>
+                <Select
+                  value={displayedMode}
+                  onValueChange={field.onChange}
+                  disabled={props.sensitiveLocked || verificationDisabled}
+                >
+                  <FormControl>
+                    <SelectTrigger className='w-full max-w-2xl'>
+                      <SelectValue>{modeLabels[displayedMode]}</SelectValue>
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value='none'>{modeLabels.none}</SelectItem>
+                      {verification.modes.map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {modeLabels[mode]}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FormDescription>{verificationHelp}</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )
+          }}
         />
       ) : null}
       {assetConfiguration?.region ? (

@@ -92,6 +92,7 @@ func tryRespondBillingStatementVersion(c *gin.Context, period billingReconciliat
 		"generated_at":    common.GetTimestamp(),
 		"data_version":    period.EndTimestamp,
 		"data_source":     "billing_statement_version",
+		"billing_paused":  model.BillingStatementsPaused(),
 		"billing_version": billingStatementVersionView(version, admin),
 	}
 	addCustomerBillingRefundStatus(c, response, userId, period)
@@ -134,13 +135,16 @@ func GetSelfBillingStatementVersionMonthStatus(c *gin.Context) {
 func respondBillingStatementVersionMonthStatus(c *gin.Context, userId int, period billingReconciliationPeriod, admin bool) {
 	ctx := c.Request.Context()
 	view := gin.H{
+		"paused":           model.BillingStatementsPaused(),
 		"topology_ok":      model.BillingStatementVersionTopologyOK(),
 		"current_version":  nil,
 		"active_draft":     nil,
 		"versions":         []any{},
 		"has_active_draft": false,
 	}
-	if admin {
+	if admin && model.BillingStatementsPaused() {
+		view["maintenance_active"] = true
+	} else if admin {
 		maintenance, err := model.GetBillingStatementMaintenance(ctx)
 		if err != nil {
 			common.ApiError(c, err)

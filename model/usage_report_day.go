@@ -94,6 +94,9 @@ func BuildUsageReportDay(ctx context.Context, day string, taskID string, runnerI
 }
 
 func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, beforeBatch func(context.Context) error, retained *usageReportDay) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	now := common.GetTimestamp()
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	period, err := ResolveUsageAnalyticsPeriod(UsageAnalyticsPeriodDay, day, now)
@@ -586,6 +589,9 @@ func GetPublishedUsageUpstream(ctx context.Context, period UsageAnalyticsPeriod,
 // PruneUsageReportRows removes only unpublished or superseded generations
 // after the export job retention period, in small writes.
 func PruneUsageReportRows(ctx context.Context, now int64) (bool, error) {
+	if BillingStatementsPaused() {
+		return false, ErrBillingStatementMaintenanceActive
+	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	cutoff := now - 8*86400
 	var marker usageReportDayRow

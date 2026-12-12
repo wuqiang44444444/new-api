@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-09-12
+last-reviewed: 2026-12-12
 ---
 
 # FunCloud 模型与素材库对接设计
@@ -90,7 +90,7 @@ Channel 内 3 个模型查询同一素材已经通过，只能证明控制面共
 新视频协议为 `funcloud_modelark_v3`，独立传输 profile 为 `third_party_funcloud_modelark_v3`，
 冻结 adapter revision 为 `v1`。创建与查询统一使用 `/api/v3/contents/generations/tasks` 和 `/{task_id}`。
 管理员精确映射到 `seedance-2-0`、`seedance-2-0-fast`、`seedance-2-0-mini` 或 `seedance-2-5`。
-旧 `seedance-2` 等名称不是 V3 别名。四模型可配置在一个 Channel，配对已有 `funcloud_material` 或 `none`。
+旧 `seedance-2` 等名称不是 V3 别名。四模型可配置在一个 Channel，选择上游素材库（`funcloud_material`）或本站托管素材库（`funcloud_material_hosted`、`none`）。
 
 模型范围、时长、分辨率和数量唯一登记在 `relaykit/dto/funcloud_modelark_models.go`，运行时与公开投影共读。
 四模型均支持 9 图、3 视频、3 音频；2.0 系列 4–15 秒、480/720p；2.5 为 4–30 秒或 -1、480/720/1080p。
@@ -119,8 +119,8 @@ Channel 内 3 个模型查询同一素材已经通过，只能证明控制面共
 
 参考音频保持 ModelArk V3 的 `type=audio_url`、`audio_url.url` 与
 `role=reference_audio`。调用方使用 OSS 音频 HTTPS 地址时，adapter 保持地址、媒体类型、内容顺序和
-角色，不下载后转为 Base64，不改写为 `image_url`，也不把音频纳入本站托管图片的引用解析。
-本站托管图片只转换 `image_url.url` 中已冻结的图片引用；音频 URL 不触发图片素材创建。
+角色，不下载后转为 Base64，不改写为 `image_url`。本站引用按其媒体槽位校验、冻结并签名。
+音频 URL 不触发图片素材创建。
 
 参考音频文件的实际时长与媒体可用性由 Provider 判断，中转站不下载或解码音频以检查时长，不自动
 裁剪、补齐或转码。该边界不改变生成视频的 `duration` 参数与既有计费安全校验。
@@ -131,7 +131,7 @@ Provider 返回的错误码与消息经既有脱敏路径透传；未明确指�
 上传并签名，按内容序号把 `audio_url.url` 替换为本站 OSS HTTPS URL，再交给 adapter。调用方无需针对
 FunCloud 改变媒体准备流程。音频不会创建图片 Asset，也不会转换为 `image_url`；
 `real_person_mode=true` 保持原有合同。上传、签名、冻结事实和文件请求形状以
-[Seedance参考音频传输架构](../../Seedance参考音频传输架构.md)为准。真实 Provider 验收仍单独执行。
+[请求级参考音频](../../Link视频生成素材处理架构.md#4-请求级参考音频)为准。真实 Provider 验收仍单独执行。
 
 ### Mini 素材引用验收边界
 

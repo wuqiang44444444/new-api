@@ -25,6 +25,9 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftID string, base *i
 	if err != nil {
 		return nil, false, err
 	}
+	if model.BillingStatementsPaused() && v.Status != model.BillingStatementVersionConfirmed {
+		return nil, false, model.ErrBillingStatementMaintenanceActive
+	}
 	if v.Status == model.BillingStatementVersionPending {
 		store, err := currentExportObjectStore()
 		if err != nil {

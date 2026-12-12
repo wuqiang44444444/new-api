@@ -106,6 +106,9 @@ func GetBillingSourceReview(ctx context.Context, user int, start, end int64) (*B
 }
 
 func getBillingSourceReview(ctx context.Context, user int, start, end int64, byteBudget int) (*BillingSourceReview, error) {
+	if BillingStatementsPaused() {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	if !BillingStatementVersionTopologyOK() {
 		return nil, ErrBillingStatementVersionTopology
 	}

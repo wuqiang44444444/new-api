@@ -115,6 +115,13 @@ func updateChannelWithCredentialActor(
 			return err
 		}
 		if boundaryEstablished && len(boundaryChanges) > 0 && assetTenantReplacementConfirmed {
+			if settings := channel.GetOtherSettings(); settings.AssetVerificationMode.Enabled() {
+				settings.AssetVerificationMode = ""
+				channel.SetOtherSettings(settings)
+				if err := tx.Model(channel).UpdateColumn("settings", channel.OtherSettings).Error; err != nil {
+					return err
+				}
+			}
 			if err := deleteChannelDefaultAssetGroupsTx(tx, []int{channel.Id}); err != nil {
 				return err
 			}

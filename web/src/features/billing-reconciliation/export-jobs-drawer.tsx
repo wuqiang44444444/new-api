@@ -56,6 +56,7 @@ import {
   ExportArtifactFiles,
 } from './components/export-artifact-files'
 import {
+  activeExportStatuses,
   cancelExport,
   createExportShareArchive,
   hasExportCoverageFile,
@@ -302,6 +303,9 @@ function exportStatusLabel(
   job: CustomerExportJobView,
   translate: (key: string) => string
 ) {
+  if (job.paused && activeExportStatuses.includes(job.status)) {
+    return translate('Maintenance')
+  }
   if (isExportJobActive(job) && job.cancel_requested) {
     return translate('Cancelling')
   }
@@ -594,6 +598,7 @@ function ExportJobCard(props: {
               : ''}
           </p>
         ) : (
+          !job.paused &&
           !shareArchive &&
           (job.status === 'running' || job.status === 'cancelling') && (
             <p>
@@ -677,9 +682,7 @@ function ExportJobCard(props: {
         )}
       </div>
       <div className='mt-2 flex justify-end gap-2 empty:hidden'>
-        {(job.status === 'queued' ||
-          job.status === 'running' ||
-          job.status === 'cancelling') && (
+        {isExportJobActive(job) && (
           <Button
             variant='outline'
             size='sm'
@@ -689,20 +692,23 @@ function ExportJobCard(props: {
             {cancelling ? t('Cancelling') : t('Cancel')}
           </Button>
         )}
-        {!shareArchive && (status === 'failed' || status === 'expired') && (
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={props.busy}
-            onClick={props.onResubmit}
-          >
-            {compact
-              ? t('Export again with the same filters')
-              : t('Regenerate with original filters')}
-          </Button>
-        )}
+        {!job.paused &&
+          !shareArchive &&
+          (status === 'failed' || status === 'expired') && (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={props.busy}
+              onClick={props.onResubmit}
+            >
+              {compact
+                ? t('Export again with the same filters')
+                : t('Regenerate with original filters')}
+            </Button>
+          )}
       </div>
-      {status === 'succeeded' &&
+      {!job.paused &&
+        status === 'succeeded' &&
         job.job_type === 'statement_details' &&
         (files?.length ?? 0) > 1 && (
           <Button

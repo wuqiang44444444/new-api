@@ -325,23 +325,15 @@ func TestRunVideoResultTransferPassFailureClassification(t *testing.T) {
 	})
 }
 
-func TestRunVideoResultTransferPassWithoutStorageReschedules(t *testing.T) {
-	allowVideoResultPrivateFetch(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("video-bytes"))
-	}))
-	t.Cleanup(upstream.Close)
-	task := newVideoResultTaskForTest(t, "task_transfer_nostore", upstream.URL)
-	ctx := context.Background()
+func TestRunVideoResultTransferPassWithoutStoragePreservesAttempts(t *testing.T) {
+	task := newVideoResultTaskForTest(t, "task_transfer_nostore", "https://provider.example")
+	ctx := context.WithValue(t.Context(), imageObjectSessionKey{}, &imageObjectSession{})
 	RegisterVideoResultTransfer(ctx, task)
-
 	summary := RunVideoResultTransferPass(ctx, nil)
 	row := videoResultRowForTest(t, task.TaskID, model.TaskVideoResultPartVideo)
-	if row.Status != model.TaskVideoResultStatusPending {
-		// 行被其它来源挤占时本轮未领取，仍以“未就绪”为准。
-		assert.NotEqual(t, model.TaskVideoResultStatusReady, row.Status)
-	}
-	_ = summary
+	assert.Zero(t, summary.Attempted)
+	assert.Equal(t, model.TaskVideoResultStatusPending, row.Status)
+	assert.Zero(t, row.Attempts)
 }
 
 func TestVideoResultSourceRejectsRedirectsForCredentialedLines(t *testing.T) {
@@ -505,20 +497,16 @@ func TestVideoResultSchedulerRecoversWithoutRegisteredWork(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, model.TaskVideoResultStatusPending, rows[0].Status)
 
-	// A crash between terminal success and registration must not tie a direct
-	// part to object storage, or consume an attempt for existing hosted work.
+	// Registration must still recover while storage is disabled.
 	require.NoError(t, db.Where("key = ?", system_setting.ObjectStorageSettingOptionKey).Delete(&model.Option{}).Error)
 	model.NotifyObjectStorageSettingUpdate("")
 	direct := newVideoResultTaskForTest(t, "task_missing_official_registration", "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com")
 	direct.PrivateData.AllowOfficialVideoResult = true
 	require.NoError(t, db.Save(direct).Error)
-	hasOSSWork, err := model.HasHostedVideoResultGap(t.Context(), videoResultTransferPlatforms, VideoResultSweepWindowStart())
-	require.NoError(t, err)
-	assert.False(t, hasOSSWork, "an official registration gap does not need an OSS health probe")
 	require.True(t, (videoResultTransferHandler{}).Enabled())
 	require.Equal(t, 1, runVideoResultSweep(t.Context()))
 	row := videoResultRowForTest(t, direct.TaskID, model.TaskVideoResultPartVideo)
-	assert.Equal(t, model.TaskVideoResultStatusOfficial, row.Status)
+	assert.Equal(t, model.TaskVideoResultStatusPending, row.Status)
 	assert.Zero(t, row.Attempts)
 	assert.False(t, (videoResultTransferHandler{}).Enabled())
 }
@@ -574,7 +562,7 @@ func TestVideoResultPollDebugLogExcludesDownloadCredentials(t *testing.T) {
 			adaptor := &scriptedPollingAdaptor{body: []byte(tc.body), parse: &relaycommon.TaskInfo{TaskID: task.GetUpstreamTaskID(), Status: model.TaskStatusSuccess, Url: raw}}
 			require.NoError(t, updateVideoSingleTask(t.Context(), adaptor, channel, task.GetUpstreamTaskID(), map[string]*model.Task{task.GetUpstreamTaskID(): task}))
 			row := videoResultRowForTest(t, task.TaskID, model.TaskVideoResultPartVideo)
-			assert.Equal(t, model.TaskVideoResultStatusOfficial, row.Status)
+			assert.Equal(t, model.TaskVideoResultStatusPending, row.Status)
 			common.LogWriterMu.Lock()
 			output := logs.String()
 			common.LogWriterMu.Unlock()

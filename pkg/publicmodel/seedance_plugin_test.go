@@ -76,7 +76,7 @@ func TestJDCloudPublishedContractSupportsAdministratorModelMapping(t *testing.T)
 		}
 	}
 	require.NotNil(t, video)
-	assert.Equal(t, []string{"none", string(dto.AssetUpstreamProtocolJDCloudRY)}, video.AssetProtocols)
+	assert.Equal(t, []string{"none", string(dto.AssetUpstreamProtocolJDCloud)}, video.AssetProtocols)
 	for _, tc := range []struct {
 		providerModel string
 		taskTypes     []string
@@ -86,7 +86,8 @@ func TestJDCloudPublishedContractSupportsAdministratorModelMapping(t *testing.T)
 		{providerModel: "provider-model-configured-by-admin"},
 	} {
 		t.Run(tc.providerModel, func(t *testing.T) {
-			require.NoError(t, info.Configuration.ValidateChannel(video.Protocol, "none", []string{tc.providerModel}, "", "", 0))
+			require.Error(t, info.Configuration.ValidateChannel(video.Protocol, "none", []string{tc.providerModel}, "", "", 0))
+			require.NoError(t, info.Configuration.ValidateChannel(video.Protocol, "none", []string{tc.providerModel}, "", "", 3600))
 			metadata, ok := video.MetadataForModel(tc.providerModel)
 			require.True(t, ok)
 			api, ok := VideoAPIFromPlugin("customer-model", dto.VideoUpstreamProtocolJDCloudModelArkV3, metadata, false)

@@ -69,6 +69,7 @@ func TestCMCCAICCV2ImplementsReadOnlyConnectivityAssetCRUDAndGroupVerification(t
 		case "GET /api/openapi-maas/exp/aicc/v2/asset-group/group-1":
 			return assetJSONResponse(`{"requestId":"request-group-get","state":"OK","body":{"groupId":"group-1","groupType":"AIGC","groupName":"characters"}}`), nil
 		case "POST /api/openapi-maas/exp/aicc/v2/real-person-auth/sessions":
+			assert.Nil(t, req.Body)
 			return assetJSONResponse(`{"requestId":"request-session","state":"OK","body":{"bytedToken":"opaque-session","h5Link":"https://verify.example/session","expiresIn":1800}}`), nil
 		case "POST /api/openapi-maas/exp/aicc/v2/real-person-auth/asset-group/by-byted-token":
 			return assetJSONResponse(`{"requestId":"request-result","state":"OK","body":"real-group-1"}`), nil
@@ -93,7 +94,7 @@ func TestCMCCAICCV2ImplementsReadOnlyConnectivityAssetCRUDAndGroupVerification(t
 	assert.Equal(t, "group-1", group.ResourceID)
 	_, err = adapter.GetGroup(context.Background(), "group-1")
 	require.NoError(t, err)
-	session, err := adapter.CreateVerificationSession(context.Background(), VerificationRequest{})
+	session, err := adapter.CreateVerificationSession(context.Background(), VerificationRequest{RedirectURL: "https://client.example/callback"})
 	require.NoError(t, err)
 	assert.Equal(t, "opaque-session", session.SessionID)
 	assert.Equal(t, int64(1_800_001_800), session.ExpiresAt)
@@ -136,9 +137,6 @@ func TestCMCCAICCV2CapabilitiesAndErrorBoundary(t *testing.T) {
 		}
 	}
 	assert.False(t, adapter.Supports("unknown", "image"))
-
-	_, err = adapter.CreateVerificationSession(context.Background(), VerificationRequest{RedirectURL: "https://client.example/callback"})
-	require.ErrorIs(t, err, ErrAssetOperationUnsupported)
 
 	failed, err := publishedCMCCFixture(t, "ACCESS|SECRET", assetHTTPDoerFunc(func(*http.Request) (*http.Response, error) {
 		return assetJSONResponse(`{"requestId":"request-error","state":"ERROR","errorCode":"AUTH_DENIED","errorMessage":"sensitive provider text"}`), nil

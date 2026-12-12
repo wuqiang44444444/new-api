@@ -55,7 +55,9 @@ it('distinguishes days awaiting the current version from days with no published 
     </I18nextProvider>
   )
 
-  expect(screen.getByText('等待当前版本发布 · 已发布 0 天，共 2 天')).toBeVisible()
+  expect(
+    screen.getByText('等待当前版本发布 · 已发布 0 天，共 2 天')
+  ).toBeVisible()
   expect(screen.getByText('等待当前版本发布 · 2026-11-26')).toBeVisible()
   expect(screen.getByText('日报未发布 · 2026-11-17')).toBeVisible()
 
@@ -69,4 +71,27 @@ it('distinguishes days awaiting the current version from days with no published 
 
   expect(screen.queryByText('等待当前版本发布 · 2026-11-26')).toBeNull()
   expect(screen.getByText('日报未发布 · 2026-11-17')).toBeVisible()
+})
+
+it('shows the last published day alongside missing days during maintenance', async () => {
+  const i18n = createInstance().use(initReactI18next)
+  await i18n.init({ lng: 'zh', resources: { zh } })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <BillingReportStatus
+        report={{
+          version: 'published-days',
+          published_days: 1,
+          expected_days: 2,
+          as_of: 0,
+          paused: true,
+          last_published_day: '2026-11-09',
+          missing_days: ['2026-11-10'],
+        }}
+      />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('status')).toHaveTextContent('账单记录正在维护')
+  expect(screen.getByRole('status')).toHaveTextContent('数据截至 2026-11-09')
+  expect(screen.getByText('日报未发布 · 2026-11-10')).toBeVisible()
 })

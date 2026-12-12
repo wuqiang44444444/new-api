@@ -10,6 +10,9 @@ import (
 // Pagination bounds memory, not the amount of business history we can explain.
 // Any failed/cancelled read fails the caller instead of certifying a partial scan.
 func countBillingStatementRefundReferences(ctx context.Context, userID, tokenID int, ids []int64) (map[int64]int, error) {
+	if BillingStatementsPaused() {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	if cache, ok := ctx.Value(billingRefundReferenceCacheKey{}).(*billingRefundReferenceCache); ok && DB != nil && ShouldTrackBillingStatementRevision() {
 		return cache.count(ctx, userID, tokenID, ids)
 	}

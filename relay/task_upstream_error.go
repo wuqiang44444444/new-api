@@ -12,6 +12,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
 )
 
 type taskUpstreamHTTPError struct {
@@ -39,7 +40,7 @@ func (e *taskUpstreamHTTPError) Error() string {
 	}
 }
 
-func parseTaskUpstreamHTTPError(statusCode int, body []byte, info *relaycommon.RelayInfo) *taskUpstreamHTTPError {
+func parseTaskUpstreamHTTPError(c *gin.Context, statusCode int, body []byte, info *relaycommon.RelayInfo) *taskUpstreamHTTPError {
 	result := &taskUpstreamHTTPError{statusCode: statusCode}
 	var root map[string]any
 	if len(body) == 0 || common.Unmarshal(body, &root) != nil {
@@ -55,12 +56,13 @@ func parseTaskUpstreamHTTPError(statusCode int, body []byte, info *relaycommon.R
 		result.providerCode = safeTaskUpstreamToken(code)
 	}
 
-	if message, ok := detail["message"].(string); ok {
+	message, _ := detail["message"].(string)
+	if info != nil && info.ChannelMeta != nil && info.ChannelType == constant.ChannelTypeSeedanceLink &&
+		info.ChannelOtherSettings.VideoUpstreamProtocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
+		result.providerCode, message = seedance.RedactVideoImageError(c, result.providerCode, message)
+	}
+	if message != "" {
 		message = strings.Join(strings.Fields(message), " ")
-		if info != nil && info.ChannelMeta != nil && info.ChannelType == constant.ChannelTypeSeedanceLink &&
-			info.ChannelOtherSettings.VideoUpstreamProtocol == kitdto.VideoUpstreamProtocolJDCloudModelArkV3 {
-			message = seedance.JDCloudVideoErrorMessage(message)
-		}
 		originModel, upstreamModel := "", ""
 		if info != nil && info.TaskRelayInfo != nil && model.IsLinkVideoTaskClientProtocol(info.TaskRelayInfo.ClientProtocol) {
 			originModel, upstreamModel = info.OriginModelName, info.UpstreamModelName

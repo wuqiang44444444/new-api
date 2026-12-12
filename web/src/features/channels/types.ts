@@ -161,6 +161,8 @@ export interface ChannelOtherSettings {
   plugin_config?: Record<string, unknown>
   image_upstream_protocol?: 'funcloud_aigc_v2' | 'moxing_images_v1'
   asset_min_url_ttl_seconds?: number
+  asset_verification_mode?: string
+  asset_provider?: string
   asset_provider_project?: string
   asset_region?: string
   video_upstream_protocol?:
@@ -183,6 +185,7 @@ export interface ChannelOtherSettings {
     | 'none'
     | 'volcengine_assets_action_v2024_01_01'
     | 'byteplus_assets_action_v2024_01_01'
+    | 'jdcloud_assets_v1'
     | 'jdcloud_ry_assets_v1'
     | 'nexhina_ark_assets_v1'
     | 'ark_assets_v1'

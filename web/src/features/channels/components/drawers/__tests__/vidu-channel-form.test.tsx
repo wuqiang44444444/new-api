@@ -113,7 +113,7 @@ describe('Vidu channel administration', () => {
       })
       expect(selector).toHaveTextContent('Vidu Drama ModelArk V3')
       const assetSelector = screen.getByRole('combobox', {
-        name: 'Seedance Asset Protocol',
+        name: 'Asset library management',
       })
       expect(assetSelector).toHaveTextContent('Platform Hosted Asset Library')
       await userEvent.click(assetSelector)

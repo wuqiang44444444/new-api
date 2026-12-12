@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/QuantumNous/new-api/clienterrlog"
 	"github.com/QuantumNous/new-api/common"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
@@ -39,6 +40,7 @@ type seedancePluginCreateConversion struct {
 	plugin *pluginruntime.LoadedPlugin
 	body   []byte
 	probe  map[string]any
+	images []*videoImage
 }
 
 // seedanceHookError maps engine hook failures to plain errors carrying the
@@ -109,7 +111,8 @@ func (a *TaskAdaptor) convertSeedanceCreate(c *gin.Context, info *relaycommon.Re
 	if plugin == nil {
 		return nil, fmt.Errorf("the seedance-link extension plugin is unavailable for this request")
 	}
-	if _, err := PinnedSeedanceConfiguration(c); err != nil {
+	configuration, err := PinnedSeedanceConfiguration(c)
+	if err != nil {
 		return nil, err
 	}
 	upstreamModel := providerModelFromRelayInfo(info, contract.ModelArk.Model)
@@ -126,6 +129,13 @@ func (a *TaskAdaptor) convertSeedanceCreate(c *gin.Context, info *relaycommon.Re
 		requestCopy := *providerRequest
 		requestCopy.OmniReferenceTaskType = nil
 		providerRequest = &requestCopy
+	}
+	var images []*videoImage
+	if configuration.VideoImageAssetProtocol(string(a.protocol)) != "" {
+		providerRequest, images, err = videoImagePlaceholders(c, providerRequest, contract.ModelArk)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var sourceRequest any = providerRequest
 	if a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 || a.protocol == dto.VideoUpstreamProtocolFunCloudModelArkV3 || a.protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || (seedanceOfficialUsageProtocol(a.protocol) && a.protocol != dto.VideoUpstreamProtocolJDCloudModelArkV3) || a.protocol == dto.VideoUpstreamProtocolArkMediaV1 {
@@ -172,6 +182,26 @@ func (a *TaskAdaptor) convertSeedanceCreate(c *gin.Context, info *relaycommon.Re
 		"seedance", []string{string(a.protocol), "buildCreate"}, input,
 	)
 	if callErr != nil {
+		// Only annotate a rejected Vidu hook. The plugin remains the sole
+		// validator. Never parse its message or label engine timeouts as bad input.
+		var hookErr *pluginruntime.HookError
+		if a.protocol == dto.VideoUpstreamProtocolViduModelArkV3 && errors.As(callErr, &hookErr) {
+			var first, last bool
+			for _, item := range providerRequest.Content {
+				if item.Role == nil {
+					continue
+				}
+				switch *item.Role {
+				case "first_frame":
+					first = true
+				case "last_frame":
+					last = true
+				}
+			}
+			if last && !first {
+				clienterrlog.Attach(seedancePluginRequestContext(c), clienterrlog.Report{Stage: "media_validation", Reason: "missing_first_frame"})
+			}
+		}
 		return nil, relaycommon.NewVideoContractError("invalid_video_parameter", seedanceHookError(callErr).Error())
 	}
 	if contract.ModelArk.DraftSourceID() != "" {
@@ -221,7 +251,8 @@ func (a *TaskAdaptor) convertSeedanceCreate(c *gin.Context, info *relaycommon.Re
 		info.ChannelOtherSettings.VideoUpstreamCreatePath = path
 		info.ChannelOtherSettings.VideoUpstreamQueryPathTemplate = query
 	}
-	conversion.body, err = service.ResolveHostedVideoProviderBody(c, conversion.body)
+	conversion.images = images
+	conversion.body, err = service.ResolveHostedVideoURLs(c, conversion.body, len(images) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +473,9 @@ func (a *TaskAdaptor) buildSeedancePluginCreateRequestBody(c *gin.Context, info 
 	conversion, err := a.ensureSeedanceCreateConversion(c, info)
 	if err != nil {
 		return nil, true, err
+	}
+	if len(conversion.images) > 0 {
+		return nil, true, errors.New("video images are not prepared")
 	}
 	return conversion.body, true, nil
 }

@@ -13,6 +13,9 @@ import (
 )
 
 func SubmitUpstreamExportJob(ctx context.Context, actorID int, request CustomerExportRequest, channelIDs []int, urlKey string) (*model.CustomerExportJob, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	jobType := request.JobType
 	if jobType == "" {
 		jobType = model.CustomerExportJobTypeUpstreamDetails
@@ -191,6 +194,9 @@ func executeUpstreamExport(ctx context.Context, job *model.CustomerExportJob, fi
 // Resubmission retains the original scope, including channel membership and
 // coefficients, and rechecks current authority before creating another job.
 func ResubmitUpstreamExportJob(actorID int, sourceJobID string) (*model.CustomerExportJob, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	source, err := model.GetCustomerExportJobForOwner(sourceJobID, actorID)
 	if err != nil {
 		return nil, err

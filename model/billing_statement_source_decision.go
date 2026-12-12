@@ -160,6 +160,9 @@ func loadBillingSourceReviewNotes(ctx context.Context, db *gorm.DB, report *Bill
 }
 
 func RecordBillingSourceReviewDecision(ctx context.Context, user int, start, end int64, d BillingSourceReviewDecision, actor int) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	d.Note = strings.TrimSpace(d.Note)
 	if actor <= 0 || utf8.RuneCountInString(d.Note) > 4000 || d.PreviousID < 0 || len(d.RequestID) < 16 || len(d.RequestID) > 64 {
 		return ErrBillingStatementSourceIncomplete

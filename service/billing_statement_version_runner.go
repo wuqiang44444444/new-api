@@ -27,6 +27,9 @@ var ErrBillingStatementVersionSourceInsufficient = model.ErrBillingStatementSour
 // SubmitBillingStatementVersionJob 受理一次版本生成：校验拓扑/已结束月份/来源保留，
 // 原子占用活动草稿，快照来源向量，进入后台执行体系。
 func SubmitBillingStatementVersionJob(ctx context.Context, adminId int, userId int, periodStart int64, periodEndExcl int64, _ ...string) (*model.BillingStatementVersion, error) {
+	if model.BillingStatementsPaused() {
+		return nil, model.ErrBillingStatementMaintenanceActive
+	}
 	if !model.BillingStatementVersionTopologyOK() {
 		return nil, model.ErrBillingStatementVersionTopology
 	}
@@ -63,6 +66,9 @@ func SubmitBillingStatementVersionJob(ctx context.Context, adminId int, userId i
 
 // 由既有导出执行器调用：共用容量、租约、权限、超时与压力门控。
 func runBillingStatementVersionGeneration(ctx context.Context, job *model.CustomerExportJob, pressure *customerExportPressureTracker) error {
+	if model.BillingStatementsPaused() {
+		return model.ErrBillingStatementMaintenanceActive
+	}
 	ctx = model.WithBillingStatementRefundReferenceCache(ctx)
 	filters, err := job.DecodeFilters()
 	if err != nil {

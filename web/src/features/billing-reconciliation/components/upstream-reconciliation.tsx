@@ -130,6 +130,7 @@ function UpstreamChannelContent(props: Props) {
               </span>
               <BillingReportStatus report={channelReport} />
               <UpstreamCancellationDialog
+                paused={channelReport?.paused}
                 scope={{
                   ...props.period,
                   channel_id: selectedRow.row.channel_id,
@@ -141,6 +142,7 @@ function UpstreamChannelContent(props: Props) {
                 onReportRefresh={refreshReport}
               />
               <UpstreamExportAction
+                paused={channelReport?.paused}
                 className='ms-auto'
                 payload={{
                   ...exportPeriod,
@@ -192,6 +194,7 @@ function UpstreamChannelContent(props: Props) {
                   />
                 </label>
                 <UpstreamExportAction
+                  paused={report?.paused}
                   className='max-sm:ms-auto'
                   payload={{
                     ...exportPeriod,
@@ -314,6 +317,7 @@ function UpstreamChannelContent(props: Props) {
       >
         {selection && (
           <UpstreamDetailPanel
+            paused={channelReport?.paused}
             key={JSON.stringify(selection)}
             period={props.period}
             selection={selection}

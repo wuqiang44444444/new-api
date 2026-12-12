@@ -61,7 +61,7 @@ func TestAssetTenantBoundaryReplacementRequiresConfirmationAndRotatesScope(t *te
 		t.Run(tt.name, func(t *testing.T) {
 			channel := assetBoundaryTestChannel("boundary-"+tt.name, common.ChannelStatusManuallyDisabled)
 			require.NoError(t, channel.Insert())
-			require.NoError(t, SaveChannelDefaultAssetGroup(channel.Id, "old-provider-group"))
+			require.NoError(t, DB.Create(&ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "old-provider-group"}).Error)
 			originalScope, err := ChannelAssetReuseScope(channel.Id)
 			require.NoError(t, err)
 
@@ -76,7 +76,7 @@ func TestAssetTenantBoundaryReplacementRequiresConfirmationAndRotatesScope(t *te
 			assert.Equal(t, originalScope, storedScope)
 			assert.Equal(t, "https://assets.example.com", stored.GetBaseURL())
 			assert.Equal(t, constant.ChannelTypeSeedanceLink, stored.Type)
-			defaultGroup, err := GetChannelDefaultAssetGroup(channel.Id)
+			defaultGroup, err := getChannelDefaultAssetGroup(DB, channel.Id)
 			require.NoError(t, err)
 			require.NotNil(t, defaultGroup)
 
@@ -88,7 +88,7 @@ func TestAssetTenantBoundaryReplacementRequiresConfirmationAndRotatesScope(t *te
 				require.NoError(t, err)
 				assert.NotEqual(t, originalScope, replacedScope)
 			}
-			defaultGroup, err = GetChannelDefaultAssetGroup(channel.Id)
+			defaultGroup, err = getChannelDefaultAssetGroup(DB, channel.Id)
 			require.NoError(t, err)
 			assert.Nil(t, defaultGroup)
 		})

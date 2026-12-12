@@ -7,7 +7,7 @@ import (
 )
 
 func GetSeedanceChannelConfiguration(c *gin.Context) {
-	configuration, err := model.GetSeedancePluginConfiguration()
+	configuration, err := model.GetSeedanceChannelEditorConfiguration()
 	if err != nil {
 		common.ApiErrorMsg(c, "Seedance plugin configuration is unavailable")
 		return

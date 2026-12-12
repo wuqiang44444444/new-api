@@ -12,7 +12,7 @@ func publishedAssetFixture(t *testing.T, protocol dto.AssetUpstreamProtocol, bas
 	t.Helper()
 	plugin, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())
 	require.NoError(t, err)
-	adapter, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset(string(protocol)), protocol, base, key, "", "", client)
+	adapter, err := NewPluginAssetAdapter(plugin, info.Configuration.Asset(string(protocol)), protocol, base, key, AssetLocation{}, client)
 	require.NoError(t, err)
 	return adapter
 }

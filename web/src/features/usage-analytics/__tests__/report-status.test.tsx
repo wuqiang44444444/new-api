@@ -56,3 +56,23 @@ it.each([
     ).not.toBeInTheDocument()
   }
 )
+
+it('shows the published day instead of the query timestamp while paused', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zhCN', resources: { zhCN } })
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <UsageReportStatus report={{ ...report, paused: true }} />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('status')).toHaveTextContent('账单记录正在维护')
+  expect(screen.getByRole('status')).toHaveTextContent('数据截至 2026-11-09')
+  view.rerender(
+    <I18nextProvider i18n={i18n}>
+      <UsageReportStatus
+        report={{ ...report, paused: true, published_days: [] }}
+      />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('status')).not.toHaveTextContent('数据截至')
+})

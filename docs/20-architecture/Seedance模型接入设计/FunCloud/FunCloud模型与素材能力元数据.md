@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-12
 ---
 
 # FunCloud 模型与素材能力元数据
@@ -36,5 +36,6 @@ V3 公开视频创建、查询、本地列表和内容读取；删除操作标�
 
 能力由 `funcloud_modelark_v3` 的精确 Provider 模型表生成，不从客户模型名推断。
 公开元数据只描述客户模型和北向协议，不返回 Provider 模型、路径或账号。
-`asset://` 是不透明引用；不承诺状态、所有权或跨渠道兼容性，由 Provider 判断。
-普通素材代理保留既有单资源操作；本站托管图片按独立 `funcloud_material_hosted` 能力提供。
+已有上游素材引用原样提交，状态与兼容性由上游判定。本站引用按账号校验并签名。
+`funcloud_material` 选择上游素材库，`funcloud_material_hosted` 与 `none` 均选择本站托管素材库。
+素材库支持的媒体与视频输入合同分别判断，见[视频输入与素材库管理的职责](../../Link视频生成素材处理架构.md#1-统一术语与范围)。

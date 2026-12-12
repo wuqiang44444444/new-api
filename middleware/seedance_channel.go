@@ -104,6 +104,7 @@ func ResolveSeedanceChannel() gin.HandlerFunc {
 			return
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
+		defer taskseedance.FinishVideoImages(c)
 		c.Next()
 	}
 }

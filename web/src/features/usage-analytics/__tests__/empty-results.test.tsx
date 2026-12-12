@@ -14,6 +14,7 @@ import {
   getAdminUsageCustomerSummary,
   getAdminUsageUpstreamSummary,
   getUsageSelfSummary,
+  usageReportRebuildInterval,
 } from '../api'
 import { MyUsage } from '../index'
 
@@ -310,4 +311,9 @@ it('refreshes the upstream report and rank automatically after the rebuilt day i
     client.clear()
     vi.useRealTimers()
   }
+})
+
+it('does not poll for a rebuild while reporting is paused', () => {
+  const data = { paused: true, rebuilding_days: ['2026-09-22'] }
+  expect(usageReportRebuildInterval({ state: { data: { data } } })).toBe(false)
 })

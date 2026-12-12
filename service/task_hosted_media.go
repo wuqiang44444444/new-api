@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/QuantumNous/new-api/clienterrlog"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -28,6 +30,7 @@ const hostedVideoInputsKey = "hosted_video_inputs"
 type hostedVideoURL struct {
 	placeholder string
 	signed      string
+	expiresAt   time.Time
 }
 
 // HostedVideoProviderRequest supplies HTTPS placeholders to the normal adapter
@@ -57,9 +60,18 @@ func HostedVideoProviderRequest(c *gin.Context, request *dto.ModelArkVideoCreate
 // ResolveHostedVideoProviderBody replaces whole JSON string values, including
 // URLs in flattened adapter fields. An omitted reference fails before hold.
 func ResolveHostedVideoProviderBody(c *gin.Context, body []byte) ([]byte, error) {
+	return ResolveHostedVideoURLs(c, body, false)
+}
+
+// ResolveHostedVideoURLs keeps image placeholders intact when only the
+// internal asset POST may receive the signed image URL.
+func ResolveHostedVideoURLs(c *gin.Context, body []byte, deferImages bool) ([]byte, error) {
 	value, _ := c.Get(hostedVideoInputsKey)
 	urls, _ := value.(map[string]hostedVideoURL)
-	for _, prepared := range urls {
+	for ref, prepared := range urls {
+		if deferImages && GetFunCloudHostedMediaFacts(c)[ref].MediaType == "image" {
+			continue
+		}
 		placeholder, err := common.Marshal(prepared.placeholder)
 		if err != nil {
 			return nil, err
@@ -125,16 +137,19 @@ func ValidateFunCloudHostedVideoMedia(c *gin.Context, info *relaycommon.RelayInf
 			ref := strings.TrimSpace(media.URL)
 			if !strings.HasPrefix(ref, "asset://"+model.FunCloudHostedAssetIDPrefix) {
 				if (info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolViduModelArkV3) && strings.HasPrefix(ref, "asset://") {
+					clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "media_validation", Reason: "unsupported_asset_reference"})
 					return TaskErrorWrapperLocal(errors.New("this video protocol requires a platform-hosted asset or a media URL"), "invalid_video_parameter", http.StatusBadRequest)
 				}
 				continue
 			}
 			mediaType := [...]string{"image", "video", "audio"}[slot]
 			if item.Type != mediaType+"_url" {
+				clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "media_validation", Reason: "hosted_media_type_mismatch"})
 				return TaskErrorWrapperLocal(errors.New("hosted media type does not match its slot"), "invalid_video_parameter", http.StatusBadRequest)
 			}
 			if accepted, exists := facts[ref]; exists {
 				if accepted.MediaType != mediaType {
+					clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "media_validation", Reason: "hosted_media_type_mismatch"})
 					return TaskErrorWrapperLocal(errors.New("hosted media type does not match its slot"), "invalid_video_parameter", http.StatusBadRequest)
 				}
 				continue
@@ -145,6 +160,7 @@ func ValidateFunCloudHostedVideoMedia(c *gin.Context, info *relaycommon.RelayInf
 				return TaskErrorWrapperLocal(err, "internal_error", http.StatusInternalServerError)
 			}
 			if record == nil || record.MediaType != mediaType {
+				clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "media_validation", Reason: "hosted_reference_unavailable"})
 				return TaskErrorWrapperLocal(
 					errors.New("hosted media reference is not available"),
 					"invalid_video_parameter",
@@ -168,12 +184,13 @@ func ValidateFunCloudHostedVideoMedia(c *gin.Context, info *relaycommon.RelayInf
 				MimeType:        record.MimeType,
 				SizeBytes:       record.SizeBytes,
 			}
+			expiresAt := time.Now().Add(funCloudHostedMediaURLTTL)
 			url, err := SignFunCloudHostedAssetURL(storeCtx, fact)
 			if err != nil || url == "" {
 				return TaskErrorWrapperLocal(errors.New("hosted media signing is unavailable"), "hosted_media_unavailable", http.StatusServiceUnavailable)
 			}
 			facts[ref] = fact
-			prepared[ref] = hostedVideoURL{placeholder: "https://hosted-media.invalid/" + uuid.NewString(), signed: url}
+			prepared[ref] = hostedVideoURL{placeholder: "https://hosted-media.invalid/" + uuid.NewString(), signed: url, expiresAt: expiresAt}
 		}
 	}
 	if len(facts) > 0 {
@@ -203,4 +220,11 @@ func StageFunCloudHostedMediaSnapshot(c *gin.Context, task *model.Task) {
 	for _, ref := range refs {
 		task.PrivateData.HostedMedia = append(task.PrivateData.HostedMedia, facts[ref])
 	}
+}
+
+func HostedVideoImageSource(c *gin.Context, ref string) (string, time.Time) {
+	value, _ := c.Get(hostedVideoInputsKey)
+	urls, _ := value.(map[string]hostedVideoURL)
+	prepared := urls[ref]
+	return prepared.signed, prepared.expiresAt
 }

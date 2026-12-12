@@ -1005,6 +1005,7 @@ export const STATIC_I18N_KEYS = [
   'Feicai Videos V1 (URL Only, No Asset Library)',
   'FunCloud Async Image V2',
   'Synlink Video V1',
+  'JD Cloud Asset Library',
   'JD Cloud RY Asset Library',
   'Platform Hosted Asset Library',
   'Platform Hosted Image Library',

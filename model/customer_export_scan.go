@@ -223,9 +223,15 @@ func BuildCustomerExportRows(ctx context.Context, rows []customerExportScanRow, 
 	if err := resolveBillingExportTaskStreams(ctx, facts, parseds); err != nil {
 		return nil, err
 	}
-	// 7.3.13: 沿用页面退款分类语义，但只在当前有界批次内收集标识、批量取
-	// Task 事实并释放；退款引用唯一性可在单次导出内按来源修订复用。
-	evidence, err := buildBillingStatementRefundEvidence(ctx, refundFacts, refundParseds)
+	// A usage log export can report the booked refund without borrowing
+	// preauthorization facts whose cross-period uniqueness cannot be verified.
+	var evidence billingStatementRefundEvidence
+	var err error
+	if BillingStatementsPaused() {
+		evidence.modes, err = buildBillingStatementRefundModes(ctx, refundFacts, refundParseds)
+	} else {
+		evidence, err = buildBillingStatementRefundEvidence(ctx, refundFacts, refundParseds)
+	}
 	if err != nil {
 		return nil, err
 	}

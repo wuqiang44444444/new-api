@@ -157,7 +157,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks/task-public-id" \
 curl --fail "$VIDEO_URL" --output result.mp4
 ```
 
-`VIDEO_URL` 为本次查询返回的完整地址。普通结果由本站托管，地址自签发起有效 24 小时，文件仍保留且有授权时可重新查询续签。若实际文件来自已核验的方舟或 BytePlus 官方成片地址，请在该地址的剩余有效期内保存文件。本站没有直传文件副本，重新查询不续签。
+`VIDEO_URL` 为本次查询返回的完整地址。本站会在后台转存视频和实际返回的末帧。符合资格的文件在生成完成后前 24 小时返回官方原始地址，满 24 小时后重新查询可取得已就绪的本站副本。其他文件始终通过本站交付。本站地址自签发起有效 24 小时，文件仍保留且授权有效时可重新查询续签。
 既有 `/v1/videos/{task_id}/content` 入口仍需平台鉴权，就绪后返回 `302`；curl 使用
 `--location` 跟随跳转，不用 `--location-trusted`。完整错误处理见
 [标准下载合同](api-reference/videos/modelark#下载视频或末帧)。

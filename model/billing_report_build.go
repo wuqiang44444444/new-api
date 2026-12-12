@@ -16,6 +16,9 @@ import (
 type BillingReportExplain func(*Log, *CustomerExportRow)
 
 func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID string, gate func(context.Context) error, explain BillingReportExplain) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	buildTime := time.Now()
 	now := buildTime.Unix()

@@ -54,9 +54,9 @@ const (
 )
 
 var (
-	ErrBillingStatementMaintenanceActive = errors.New("billing statement maintenance is in progress")
-	ErrBillingStatementVersionTopology   = errors.New("billing statement version confirmation requires the same-database topology (LOG_DB == DB)")
-	ErrBillingStatementVersionConflict   = errors.New("billing statement version state conflict")
+	ErrBillingStatementMaintenanceActive error = common.NewMessage("Billing records are under maintenance. Try again when maintenance ends.")
+	ErrBillingStatementVersionTopology         = errors.New("billing statement version confirmation requires the same-database topology (LOG_DB == DB)")
+	ErrBillingStatementVersionConflict         = errors.New("billing statement version state conflict")
 )
 
 // BillingStatementMonth 月账单主记录：客户＋账期唯一，管理当前确认版与活动草稿指针。
@@ -336,6 +336,9 @@ func BeginBillingStatementMaintenance(ctx context.Context, reason string, actorI
 
 // EndBillingStatementMaintenance 退出维护：校验维护中、递增代际并清除维护标记。
 func EndBillingStatementMaintenance(ctx context.Context, expectedGeneration int64, evidence string, actorID int) (*BillingStatementMaintenance, error) {
+	if BillingStatementsPaused() {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	if strings.TrimSpace(evidence) == "" || actorID <= 0 {
 		return nil, ErrBillingStatementVersionConflict
 	}
@@ -445,6 +448,9 @@ type billingStatementDependencyVector struct {
 // snapshotBillingStatementDependencyVector 生成时读取并冻结各来源作用域的当前修订号。
 // 同时覆盖“未找到”的查询作用域（方案 10.2）：证据依赖作用域须按客户＋Key 预登记。
 func snapshotBillingStatementDependencyVector(ctx context.Context, userId int, periodStart int64, policies ...BillingStatementReadPolicy) (*billingStatementDependencyVector, error) {
+	if BillingStatementsPaused() {
+		return nil, ErrBillingStatementMaintenanceActive
+	}
 	vec := &billingStatementDependencyVector{
 		ScopeCustomerMonth: fmt.Sprintf("cm:%d:%d", userId, periodStart),
 		ScopeMaintenance:   "maintenance",
@@ -530,6 +536,17 @@ func snapshotBillingStatementDependencyVector(ctx context.Context, userId int, p
 // 在同一事务内：锁维护控制行 → 校验维护状态/代际 → 锁月记录 → 校验草稿状态/来源向量/完整性 →
 // 分配正式版本号 → 切换当前版指针 → 追加审计。返回是否本次提交（幂等重试返回同一结果）。
 func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, expectedBaseVersionId *int64, idempotencyKey string, acknowledgedQA string, publicReason string, confirmedBy int) (*BillingStatementVersion, bool, error) {
+	if BillingStatementsPaused() {
+		// Already confirmed requests remain idempotent even if the maintenance row is unavailable.
+		v, err := GetBillingStatementVersionByDraftPublicId(ctx, draftPublicId)
+		if err != nil {
+			return nil, false, err
+		}
+		if v.Status == BillingStatementVersionConfirmed {
+			return v, false, nil
+		}
+		return nil, false, ErrBillingStatementMaintenanceActive
+	}
 	var result *BillingStatementVersion
 	var committed bool
 	var parserChanged bool
@@ -692,6 +709,9 @@ func assertBillingStatementSourceUnchangedTx(ctx context.Context, tx *gorm.DB, v
 
 // AbandonBillingStatementDraft 放弃草稿（管理员）：仅活动草稿可放弃，释放月记录的活动草稿指针。
 func AbandonBillingStatementDraft(ctx context.Context, draftPublicId string, actorId int, reason string) error {
+	if BillingStatementsPaused() {
+		return ErrBillingStatementMaintenanceActive
+	}
 	var sourceJob string
 	var owner int
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -893,11 +913,14 @@ func naturalMonthStartAt(ts int64) int64 {
 
 // 跟踪由同库持久化钩子承担，不依赖功能开关。
 func ShouldTrackBillingStatementRevision() bool {
-	return BillingStatementVersionTopologyOK() && DB.Callback().Create().Get("billing_statement:created") != nil
+	return !BillingStatementsPaused() && DB != nil && BillingStatementVersionTopologyOK() && DB.Callback().Create().Get("billing_statement:created") != nil
 }
 
 // 精确固定本批 ID；清理范围保持原生行为，修订与保留标记由同一事务钩子写入。
 func DeleteBillingStatementSettlementLogsTx(ctx context.Context, tx *gorm.DB, targetTimestamp int64, limit int) (int64, error) {
+	if BillingStatementsPaused() {
+		return 0, ErrBillingStatementMaintenanceActive
+	}
 	var ids []int64
 	if err := tx.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Order("id asc").Limit(limit).Pluck("id", &ids).Error; err != nil {
 		return 0, err

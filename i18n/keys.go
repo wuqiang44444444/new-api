@@ -141,3 +141,9 @@ const (
 	MsgChannelUpstreamUpdateFailedChannels  = "channel.upstream_update_failed_channels"
 	MsgChannelUpstreamUpdateMoreOmitted     = "channel.upstream_update_more_omitted"
 )
+
+// Asset group verification
+const (
+	MsgAssetVerificationUnavailable = "asset.verification_session_unavailable"
+	MsgAssetVerificationLimited     = "asset.verification_rate_limited"
+)

@@ -67,6 +67,7 @@ func main() {
 		return
 	}
 
+	model.StartStatementPauseAudit(startTime.Unix())
 	common.SysLog(common.LogText("New API %s started", common.Version))
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)
@@ -330,6 +331,7 @@ func InjectGoogleAnalytics() {
 }
 
 func InitResources() error {
+	model.PauseBillingStatements()
 	// Initialize resources here if needed
 	// This is a placeholder function for future resource initialization
 	err := godotenv.Load(".env")

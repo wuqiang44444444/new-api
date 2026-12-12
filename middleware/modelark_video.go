@@ -241,6 +241,7 @@ func modelArkVideoValueAllowed(value string, allowed ...string) bool {
 }
 
 func abortModelArkVideo(c *gin.Context, status int, code, message string) {
+	service.AttachModelArkVideoError(c, code)
 	c.AbortWithStatusJSON(status, gin.H{"error": gin.H{
 		"code":       code,
 		"message":    message,
