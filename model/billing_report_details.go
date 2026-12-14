@@ -145,7 +145,11 @@ func (report *BillingReportManifest) customerDetails(ctx context.Context, filter
 			CustomerExportRow
 			InputTokenUsage bool `json:"input_token_usage"`
 		}{record.Export, record.Export.HasStatementInputTokenUsage()}
-		raw, err := common.Marshal(map[string]any{"billing_facts": facts, "completed_image_count": record.Export.CompletedImageCount, "cache_tokens": record.Export.CacheReadTokens, "cache_creation_tokens": record.Export.CacheWriteTokens})
+		other := map[string]any{"billing_facts": facts, "cache_tokens": record.Export.CacheReadTokens, "cache_creation_tokens": record.Export.CacheWriteTokens}
+		if record.Export.CompletedImageCount != nil {
+			other["completed_image_count"] = record.Export.CompletedImageCount
+		}
+		raw, err := common.Marshal(other)
 		if err != nil {
 			return result, err
 		}

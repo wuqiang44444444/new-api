@@ -132,12 +132,14 @@ func DeliverTaskBillingLog(ctx context.Context, id int64, build func(*Task, Task
 			if len(existing) > 1 {
 				return errors.New("duplicate task billing log")
 			}
-			// Compare pre-change deliveries in their original units on replay.
-			if event.Event == "complete" && task.settledPerImage() && (len(existing) == 0 || existing[0].PromptTokens == 0 && existing[0].CompletionTokens == 0) {
+			var old *Log
+			if len(existing) == 1 {
+				old = &existing[0]
+			}
+			if event.Event == "complete" && task.omitImageLogTokens(old) {
 				log.PromptTokens, log.CompletionTokens = 0, 0
 			}
-			if len(existing) == 1 {
-				old := existing[0]
+			if old != nil {
 				if old.UserId != log.UserId || old.TokenId != log.TokenId || old.ChannelId != log.ChannelId || old.Type != log.Type || old.Quota != log.Quota || old.CompletionTokens != log.CompletionTokens || old.PromptTokens != log.PromptTokens {
 					return errors.New("task billing log conflicts with frozen event")
 				}

@@ -10,7 +10,6 @@ import (
 // The native image handler may need synthetic usage during settlement. Do not
 // carry that usage into TPM, quota_data or the public log after pricing.
 func projectImageLogMeter(other *model.LogOther, info *relaycommon.RelayInfo, result *billingexpr.TieredResult, summary *textQuotaSummary, tokens billingexpr.TokenParams) *billingexpr.TokenParams {
-
 	if info.TieredBillingSnapshot != nil {
 		if result == nil || result.BillingUnit != billingexpr.BillingUnitRequest || result.ImageCount == nil ||
 			model.CustomerUsageFixedTierMeter(info.TieredBillingSnapshot.ExprString, result.MatchedTier) != model.BillingReconciliationModePerImage {

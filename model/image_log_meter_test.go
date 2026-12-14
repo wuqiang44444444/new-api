@@ -66,14 +66,16 @@ func TestImageDeliveryTokenStatisticsAndReplay(t *testing.T) {
 	t.Cleanup(func() { common.DataExportEnabled = previous })
 	require.NoError(t, db.Create(&User{Id: 7, Username: "fixture"}).Error)
 	for i, tc := range []struct {
-		name         string
-		unit         billingexpr.BillingUnit
-		legacy       bool
-		logged, stat int
+		name                string
+		unit                billingexpr.BillingUnit
+		legacy, initialOnly bool
+		logged, stat        int
 	}{
-		{"per image", billingexpr.BillingUnitRequest, false, 0, 0},
-		{"old per image", billingexpr.BillingUnitRequest, true, 11, 0},
-		{"token", billingexpr.BillingUnitToken, false, 11, 11},
+		{"per image", billingexpr.BillingUnitRequest, false, false, 0, 0},
+		{"old per image", billingexpr.BillingUnitRequest, true, false, 11, 0},
+		{"token", billingexpr.BillingUnitToken, false, false, 11, 11},
+		{"initial only retains usage on first delivery", billingexpr.BillingUnitRequest, false, true, 11, 0},
+		{"initial only resumes a zero-token delivery", billingexpr.BillingUnitRequest, true, true, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calc := &billingexpr.Calculation{BillingUnit: tc.unit}
@@ -83,6 +85,9 @@ func TestImageDeliveryTokenStatisticsAndReplay(t *testing.T) {
 			task := Task{TaskID: fmt.Sprintf("fixture%d", i), UserId: 7, ChannelId: i + 1, ClientProtocol: TaskClientProtocolImageOpenAIV1, Status: TaskStatusSuccess}
 			task.Properties.OriginModelName = "images"
 			task.PrivateData.BillingContext = &TaskBillingContext{SettlementCalculation: calc}
+			if tc.initialOnly {
+				task.PrivateData.BillingContext = &TaskBillingContext{InitialCalculation: calc}
+			}
 			task.PrivateData.ImageTask = &TaskImageExecutionData{Usage: &dto.Usage{PromptTokens: 5, CompletionTokens: 6}}
 			require.NoError(t, db.Create(&task).Error)
 			event := TaskBillingDelivery{TaskRowID: task.ID, Event: "complete", AfterQuota: 20000, CreatedAt: 3600}
@@ -96,6 +101,9 @@ func TestImageDeliveryTokenStatisticsAndReplay(t *testing.T) {
 			if tc.legacy {
 				old, err := build(&task, event)
 				require.NoError(t, err)
+				if tc.initialOnly {
+					old.PromptTokens, old.CompletionTokens = 0, 0
+				}
 				require.NoError(t, db.Create(old).Error)
 			}
 			require.NoError(t, DeliverTaskBillingLog(t.Context(), event.ID, build))
@@ -105,7 +113,11 @@ func TestImageDeliveryTokenStatisticsAndReplay(t *testing.T) {
 			require.Len(t, rows, 1)
 			assert.Equal(t, tc.logged, rows[0].PromptTokens+rows[0].CompletionTokens)
 			require.NoError(t, db.First(&event, event.ID).Error)
+			require.Positive(t, event.DeliveredAt)
 			assert.True(t, archiveDeliveryMatches(&task, event, rows[0]))
+			mismatch := rows[0]
+			mismatch.Quota++
+			assert.False(t, archiveDeliveryMatches(&task, event, mismatch))
 			var totals []QuotaData
 			require.NoError(t, db.Where("channel_id = ?", task.ChannelId).Find(&totals).Error)
 			require.Len(t, totals, 1)

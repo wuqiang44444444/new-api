@@ -46,7 +46,7 @@ func archiveDeliveryMatches(task *Task, e TaskBillingDelivery, l Log) bool {
 		event = "create" // Image completion is the only public consumption event.
 		if image := task.PrivateData.ImageTask; image != nil && image.Usage != nil {
 			prompt, completion = image.Usage.PromptTokens, image.Usage.CompletionTokens
-			if l.PromptTokens == 0 && l.CompletionTokens == 0 && task.settledPerImage() {
+			if task.omitImageLogTokens(&l) {
 				prompt, completion = 0, 0
 			}
 		}

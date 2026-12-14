@@ -35,13 +35,24 @@ func (m *UsageAnalyticsMetrics) clearImageTokenUsage() {
 	m.legacyImageInputAsOutput = 0
 }
 
-// The Task retains provider usage for audit. Only settled, per-image delivery
-// rows omit tokens; a token-priced tier of the same model keeps its usage.
-func (task *Task) settledPerImage() bool {
+// New deliveries require final pricing. For an existing zero-token log,
+// replay the original selection, which could use the initial calculation.
+// Neither path changes the frozen charge or the Task's provider usage.
+func (task *Task) omitImageLogTokens(existing *Log) bool {
 	if task.PrivateData.ImageTask == nil || task.Status != TaskStatusSuccess {
 		return false
 	}
-	calculation := task.AcceptedBillingCalculation()
+	var calculation *billingexpr.Calculation
+	if existing != nil {
+		if existing.PromptTokens != 0 || existing.CompletionTokens != 0 {
+			return false
+		}
+		calculation = task.AcceptedBillingCalculation()
+	} else if async := task.PrivateData.AsyncBilling; async != nil && async.CalculationSource == "settlement" && async.Calculation != nil {
+		calculation = async.Calculation
+	} else if bc := task.PrivateData.BillingContext; bc != nil {
+		calculation = bc.SettlementCalculation
+	}
 	return calculation != nil && calculation.BillingUnit == billingexpr.BillingUnitRequest &&
 		calculation.ImageCount != nil && *calculation.ImageCount > 0 && *calculation.ImageCount <= dto.MaxImageN
 }
