@@ -356,7 +356,9 @@ func compareBillingMonths(ctx context.Context, tx *gorm.DB, old, monthly string,
 	}
 	// Two independent whole-table counts are only used by the explicit
 	// maintenance command. No cutover lock is held during verification.
-	if err := tx.Exec("SET LOCAL statement_timeout='60s'").Error; err != nil {
+	// Each full scan can take minutes on a large store. Restore the short
+	// deadline below before acquiring the exclusive cutover lock.
+	if err := tx.Exec("SET LOCAL statement_timeout='2h'").Error; err != nil {
 		return err
 	}
 	for _, table := range []string{old, monthly} {
