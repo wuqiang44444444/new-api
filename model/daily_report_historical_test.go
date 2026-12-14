@@ -70,9 +70,22 @@ func TestHistoricalDailyReportMigratesEvidenceWithoutPublishingMissingDaysAsZero
 				assert.Empty(t, meta.PublishedDays)
 				assert.Equal(t, []string{day}, meta.SourceUnavailableDays)
 				require.ErrorIs(t, BuildBillingReportDay(ctx, start, "billing-test", "runner", nil, nil), errDailyReportCoverageDecreased)
+				f := restorationFixture{db: db, start: start, scopes: []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}}
+				_, _, err = f.prepare(t)
+				require.ErrorIs(t, err, errMissingReportSource)
+				require.True(t, IsDailyReportCoverageIssue(err))
+				var retry []dailyReportRetry
+				require.NoError(t, db.Find(&retry).Error)
+				require.Len(t, retry, 1)
+				assert.Equal(t, DailyReportBilling, retry[0].Kind)
+				assert.Equal(t, "missing_source", retry[0].FailureReason)
 				require.NoError(t, db.Create(&Log{UserId: 7, TokenId: 3, CreatedAt: start + 10, Type: LogTypeConsume, ModelName: "restored", Quota: 123}).Error)
-				require.NoError(t, BuildUsageReportDay(ctx, day, "billing-test", "runner", nil))
-				require.NoError(t, BuildBillingReportDay(ctx, start, "billing-test", "runner", nil, nil))
+				cleanup := SystemTask{Type: SystemTaskTypeLogCleanup, TaskID: "unknown-history", Status: SystemTaskStatusSucceeded, Payload: fmt.Sprintf(`{"target_timestamp":%d}`, start-86400)}
+				require.NoError(t, db.Create(&cleanup).Error)
+				_, _, err = f.prepare(t)
+				require.ErrorIs(t, err, errMissingReportSource)
+				require.NoError(t, db.Delete(&cleanup).Error)
+				runScheduledReportFixture(t, start, f.scopes, nil)
 				restored, meta, err := GetPublishedUsageCustomer(ctx, period, 7, "")
 				require.NoError(t, err)
 				assert.Empty(t, meta.SourceUnavailableDays)
@@ -173,6 +186,7 @@ func TestHistoricalUsageKeepsCoverageThroughMigrationAndPartialRestore(t *testin
 		{UserId: 7, CreatedAt: start + 2, Type: LogTypeConsume, ModelName: "demo", Quota: 30},
 	}
 	require.NoError(t, db.Create(&logs).Error)
+	require.NoError(t, BuildBillingReportDay(ctx, start, "billing-test", "runner", nil, nil))
 	require.NoError(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil))
 	require.NoError(t, db.Where("created_at >= ? AND created_at <= ?", start, end).Delete(&Log{}).Error)
 	scope := DailyReportScope{Start: start, Kind: DailyReportUsage}
@@ -183,6 +197,13 @@ func TestHistoricalUsageKeepsCoverageThroughMigrationAndPartialRestore(t *testin
 	done, err = MigrateHistoricalDailyReport(ctx, scope, "billing-test", "runner")
 	require.NoError(t, err)
 	require.True(t, done)
+	billScope := DailyReportScope{Start: start, Kind: DailyReportBilling}
+	require.NoError(t, db.Model(&billingReportGeneration{}).Where("start=?", start).Update("original_replay_version", CustomerOriginalReplayVersion-1).Error)
+	done, err = MigrateHistoricalDailyReport(ctx, billScope, "billing-test", "runner")
+	require.NoError(t, err)
+	require.True(t, done)
+	var frozen billingReportHead
+	require.NoError(t, db.First(&frozen).Error)
 	require.NoError(t, db.Create(&logs[1]).Error)
 	require.ErrorIs(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil), errDailyReportCoverageDecreased)
 	view, meta, err := GetPublishedUsageCustomer(ctx, period, 7, "")
@@ -195,11 +216,23 @@ func TestHistoricalUsageKeepsCoverageThroughMigrationAndPartialRestore(t *testin
 		Type: SystemTaskTypeLogCleanup, TaskID: "review-cleanup", Status: SystemTaskStatusSucceeded,
 		Payload: fmt.Sprintf(`{"target_timestamp":%d}`, end+1),
 	}).Error)
-	require.NoError(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil))
+	require.NoError(t, db.Model(&logs[0]).Update("quota", 200).Error)
+	require.ErrorIs(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil), errDailyReportCoverageDecreased)
+	require.NoError(t, db.Model(&logs[0]).Update("quota", 20).Error)
+	oldRefs := meta.References
+	require.Len(t, oldRefs, 1)
+	runScheduledReportFixture(t, start, []DailyReportScope{billScope, scope}, nil)
+	var current billingReportHead
+	require.NoError(t, db.First(&current).Error)
+	assert.Equal(t, frozen.Generation, current.Generation)
+	old, _, err := GetPublishedUsageCustomer(WithUsageReportReferences(ctx, oldRefs), period, 7, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 50, old.Total.NetQuota)
 	view, meta, err = GetPublishedUsageCustomer(ctx, period, 7, "")
 	require.NoError(t, err)
 	assert.EqualValues(t, 50, view.Total.NetQuota)
 	assert.Empty(t, meta.IncompleteDays)
+	assert.NotEqual(t, oldRefs, meta.References)
 }
 
 func TestHistoricalBillingReconstructsMissingCustomerSummaryFromFrozenLines(t *testing.T) {

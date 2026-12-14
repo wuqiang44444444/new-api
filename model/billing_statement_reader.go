@@ -60,18 +60,28 @@ func scanBillingStatementFacts(ctx context.Context, query *gorm.DB, policy Billi
 		return rows.Err()
 	}
 	// A finite upper boundary stops new arrivals extending a running export.
-	ctx = WithBillingStatementRefundReferenceCache(ctx)
-	defer func() {
-		if resultErr == nil {
-			resultErr = ValidateBillingStatementRefundReferenceCache(ctx)
+	var upper int64
+	if ctx.Value(billingComparisonSnapshotKey{}) != nil {
+		var err error
+		upper, err = dailyReportLogUpperBound(ctx)
+		if err != nil {
+			return err
 		}
-	}()
-	// This is a scan bound, not a data revision or a cache validity proof.
-	boundCtx, stopBound := context.WithTimeout(ctx, 5*time.Second)
-	upper, err := CustomerExportLogUpperBound(boundCtx)
-	stopBound()
-	if err != nil {
-		return err
+	} else {
+		ctx = WithBillingStatementRefundReferenceCache(ctx)
+		defer func() {
+			if resultErr == nil {
+				resultErr = ValidateBillingStatementRefundReferenceCache(ctx)
+			}
+		}()
+		// This is a scan bound, not a data revision or a cache validity proof.
+		boundCtx, stopBound := context.WithTimeout(ctx, 5*time.Second)
+		var err error
+		upper, err = CustomerExportLogUpperBound(boundCtx)
+		stopBound()
+		if err != nil {
+			return err
+		}
 	}
 	var cursor int64
 	for cursor < upper {

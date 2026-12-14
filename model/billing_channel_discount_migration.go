@@ -164,8 +164,25 @@ func legacyProviderChannelDiscountScopeConfirmed(periodStart int64, channelId in
 	end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, start.Location()).Unix() - 1
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if LOG_DB.Dialector.Name() == "postgres" {
+		// A cold or imminently detachable month cannot be inferred from the
+		// remaining online subset. Leave it for explicit channel review.
+		var catalog bool
+		if err := LOG_DB.WithContext(ctx).Raw("SELECT to_regclass('public.month_archive_routes') IS NOT NULL").Scan(&catalog).Error; err != nil {
+			return false, err
+		}
+		if catalog && periodStart < time.Unix(naturalMonthStartAt(time.Now().Unix()), 0).In(UsageAnalyticsZone()).AddDate(0, -3, 0).Unix() {
+			return false, nil
+		}
+	}
+	if DB.Migrator().HasTable(&BillingStatementRetention{}) {
+		var n int64
+		if err := DB.WithContext(ctx).Model(&BillingStatementRetention{}).Where("period_start=? AND status=?", periodStart, BillingStatementRetentionPartial).Count(&n).Error; err != nil || n != 0 {
+			return false, err
+		}
+	}
 	found, complete := false, true
-	err := scanUpstreamBillingFacts(ctx, UpstreamBillingDetailFilter{Start: periodStart, End: end, ChannelIds: []int{channelId}}, BillingStatementReadPolicy{}, func(_ Log, _ billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
+	consume := func(_ Log, _ billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
 		found = true
 		providerModel := strings.TrimSpace(parsed.providerModel)
 		key := providerBillingEntityKey(periodStart, channelId, providerModel, parsed.billingMode)
@@ -173,7 +190,15 @@ func legacyProviderChannelDiscountScopeConfirmed(periodStart int64, channelId in
 			complete = false
 		}
 		return nil
-	})
+	}
+	filter := UpstreamBillingDetailFilter{Start: periodStart, End: end, ChannelIds: []int{channelId}}
+	if BillingStatementsPaused() {
+		err := withBillingComparisonSnapshot(ctx, func(snapshot context.Context, _ *gorm.DB) error {
+			return scanUpstreamBillingFacts(snapshot, filter, BillingStatementReadPolicy{ReadOnlySource: true}, consume)
+		})
+		return found && complete, err
+	}
+	err := scanUpstreamBillingFacts(ctx, filter, BillingStatementReadPolicy{}, consume)
 	return found && complete, err
 }
 

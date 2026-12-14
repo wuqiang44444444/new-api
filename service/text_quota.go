@@ -521,8 +521,6 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
 	}
 
-	bookedQuota, funded := settleSynchronousUsage(ctx, relayInfo, summary.Quota, summary.hasBillableUsage())
-
 	logModel := summary.ModelName
 	if strings.HasPrefix(logModel, "gpt-4-gizmo") {
 		logModel = "gpt-4-gizmo-*"
@@ -603,21 +601,21 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	appendCustomerContractBillingInfo(other, relayInfo.ContractBillingFact)
 	if len(summary.ToolSurchargeItems) == 0 {
-		appendSynchronousStatementOriginal(other, funded && relayInfo.QuotaClamp == nil, summary.hasBillableUsage(), snap != nil, tieredResult, summary.OriginalQuota)
+		appendSynchronousStatementOriginal(other, relayInfo.QuotaClamp == nil, summary.hasBillableUsage(), snap != nil, tieredResult, summary.OriginalQuota)
 	}
-	appendBillingStatementSnapshot(relayInfo, other)
+	imageTierInputs := projectImageLogMeter(other, relayInfo, tieredResult, &summary, tieredTokens)
+	appendBillingStatementSnapshot(relayInfo, other, imageTierInputs)
 	appendTextStatementUsage(other, relayInfo, billingUsage, summary)
-	markUnsettledUsage(other, funded)
 
 	attachQuotaSaturation(ctx, relayInfo, other)
 
-	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+	recordSynchronousUsage(ctx, relayInfo, summary.hasBillableUsage(), model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     summary.PromptTokens,
 		CompletionTokens: summary.CompletionTokens,
 		ModelName:        logModel,
 		TokenName:        summary.TokenName,
-		Quota:            bookedQuota,
+		Quota:            summary.Quota,
 		Content:          extraContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(summary.UseTimeSeconds),

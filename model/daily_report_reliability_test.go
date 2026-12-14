@@ -151,7 +151,7 @@ func TestUsageOnlyUpgradeDoesNotWaitForSameDayBillingRetry(t *testing.T) {
 
 func TestDailyReportPruneKeepsPinnedUsageAndRejectsNewReadsBeforeDeletion(t *testing.T) {
 	db, start, _ := setupBillingReportTest(t)
-	require.NoError(t, db.AutoMigrate(&BatchJob{}, &CustomerExportJob{}, &CustomerExportSlot{}))
+	require.NoError(t, db.AutoMigrate(&BatchJob{}, &CustomerExportJob{}, &CustomerExportSlot{}, &ResourceAlertEpisode{}, &ResourceAlertDelivery{}))
 	ctx := context.Background()
 	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
 	period, err := ResolveUsageAnalyticsPeriod("day", date, common.GetTimestamp())
@@ -166,7 +166,7 @@ func TestDailyReportPruneKeepsPinnedUsageAndRejectsNewReadsBeforeDeletion(t *tes
 	require.True(t, created)
 	require.NoError(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil))
 	pinned := WithUsageReportReferences(ctx, refs)
-	now := common.GetTimestamp() + 9*86400
+	now := common.GetTimestamp()
 	pruned, err := PruneUsageReportRows(ctx, now)
 	require.NoError(t, err)
 	assert.False(t, pruned)
@@ -182,7 +182,10 @@ func TestDailyReportPruneKeepsPinnedUsageAndRejectsNewReadsBeforeDeletion(t *tes
 	require.Error(t, err)
 	_, _, err = CreateCustomerExportJob(7, 7, CustomerExportJobTypeUsageSummary, CustomerExportFilters{UsageReportDays: refs})
 	require.Error(t, err, "retired versions cannot be pinned by a new export")
-	pruned, err = PruneUsageReportRows(ctx, now+61)
+	pruned, err = PruneUsageReportRows(ctx, now+59)
+	require.NoError(t, err)
+	assert.False(t, pruned)
+	pruned, err = PruneUsageReportRows(ctx, now+60)
 	require.NoError(t, err)
 	assert.True(t, pruned)
 }

@@ -138,7 +138,12 @@ export function CommonLogMobileCard<TData>(props: {
   const facts = other?.billing_facts
   const statement = facts?.input_token_usage !== undefined ? facts : undefined
   const inputTokens = statement?.input_tokens ?? log.prompt_tokens
+  const imageUsage =
+    displayable &&
+    props.cells.has('prompt_tokens') &&
+    facts?.billing_mode === 'per_image'
   const showTokens =
+    !imageUsage &&
     displayable &&
     props.cells.has('prompt_tokens') &&
     (inputTokens > 0 ||
@@ -299,6 +304,15 @@ export function CommonLogMobileCard<TData>(props: {
         <div className='text-muted-foreground text-xs'>
           {t('Unit price')}
           <BillingUnitPriceValues prices={other?.billing_unit_prices} />
+        </div>
+      )}
+      {imageUsage && (
+        <div className='text-muted-foreground text-xs tabular-nums'>
+          {other?.completed_image_count == null
+            ? t('Image count unrecorded')
+            : t('Image count {{count}}', {
+                count: other.completed_image_count,
+              })}
         </div>
       )}
       {showTokens && (

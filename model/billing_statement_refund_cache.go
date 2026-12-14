@@ -2,31 +2,35 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/QuantumNous/new-api/common"
 )
 
 type billingRefundReferenceCacheKey struct{}
-type billingRefundReferenceStamp struct{ generation, revision int64 }
+type billingRefundReferenceStamp struct {
+	generation int64
+	digest     [32]byte
+}
 type billingRefundReferenceEntry struct {
-	userID int
-	stamp  billingRefundReferenceStamp
-	counts map[int64]int
+	userID, tokenID int
+	stamp           billingRefundReferenceStamp
+	counts          map[int64]int
 }
 type billingRefundReferenceCache struct {
 	mu       sync.Mutex
 	entries  map[string]billingRefundReferenceEntry
 	capacity int
 	used     int
+	invalid  bool
 }
 
 // WithBillingStatementRefundReferenceCache scopes reuse to one export/version
 // operation. No process/global cache or new source of truth is introduced.
-// Split databases use the uncached reader because they cannot certify revisions.
+// Split databases use the uncached reader because they cannot share a snapshot.
 func WithBillingStatementRefundReferenceCache(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(billingRefundReferenceCacheKey{}).(*billingRefundReferenceCache); ok {
 		return ctx
@@ -45,12 +49,17 @@ func ValidateBillingStatementRefundReferenceCache(ctx context.Context) error {
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	for scope, entry := range cache.entries {
-		stamp, err := billingRefundReferenceSourceStamp(ctx, entry.userID, scope)
+	if cache.invalid {
+		return ErrBillingStatementVersionConflict
+	}
+	for _, entry := range cache.entries {
+		stamp, err := billingRefundReferenceSourceStamp(ctx, entry.userID, entry.tokenID)
 		if err != nil {
+			cache.invalid = true
 			return err
 		}
 		if stamp != entry.stamp {
+			cache.invalid = true
 			return ErrBillingStatementVersionConflict
 		}
 	}
@@ -62,24 +71,28 @@ func (cache *billingRefundReferenceCache) count(ctx context.Context, userID, tok
 	defer cache.mu.Unlock()
 	scope := fmt.Sprintf("refund:%d:%d", userID, tokenID)
 	entry, found := cache.entries[scope]
-	if !found {
-		// Register under the same customer evidence lock as version generation.
-		// Writers then update this precise scope even while confirmation is off.
-		err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			registration := BillingStatementRevision{Scope: fmt.Sprintf("ev:%d:0", userID), Generation: 1}
-			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}}, DoNothing: true}).Create(&registration).Error; err != nil {
-				return err
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cache.invalid {
+		return nil, ErrBillingStatementVersionConflict
+	}
+	if found {
+		result := make(map[int64]int, len(ids))
+		complete := true
+		for _, id := range ids {
+			count, ok := entry.counts[id]
+			if !ok {
+				complete = false
+				break
 			}
-			if err := lockForUpdate(tx).Where("scope = ?", registration.Scope).Take(&registration).Error; err != nil {
-				return err
-			}
-			return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}}, DoNothing: true}).Create(&BillingStatementRevision{Scope: scope, Generation: 1}).Error
-		})
-		if err != nil {
-			return nil, err
+			result[id] = count
+		}
+		if complete {
+			return result, nil
 		}
 	}
-	stamp, err := billingRefundReferenceSourceStamp(ctx, userID, scope)
+	stamp, err := billingRefundReferenceSourceStamp(ctx, userID, tokenID)
 	if err != nil {
 		if !found && errors.Is(err, ErrBillingStatementSourceIncomplete) {
 			// Existing partial retention permits an unfrozen export, but cannot
@@ -93,72 +106,71 @@ func (cache *billingRefundReferenceCache) count(ctx context.Context, userID, tok
 			return nil, ErrBillingStatementVersionConflict
 		}
 	}
-	covered := found
-	for _, id := range ids {
-		if _, ok := entry.counts[id]; !ok {
-			covered = false
-		}
+	remaining := max(cache.capacity-cache.used-1, 0)
+	counts, err := scanBillingStatementRefundReferences(ctx, userID, tokenID, ids, remaining)
+	if err != nil {
+		return nil, err
 	}
-	if !covered {
-		remaining := max(cache.capacity-cache.used-1, 0)
-		counts, err := scanBillingStatementRefundReferences(ctx, userID, tokenID, ids, remaining)
-		if err != nil {
-			return nil, err
-		}
-		after, err := billingRefundReferenceSourceStamp(ctx, userID, scope)
-		if err != nil {
-			return nil, err
-		}
-		if stamp != after {
-			return nil, ErrBillingStatementVersionConflict
-		}
-		if !found && remaining > 0 {
-			entry = billingRefundReferenceEntry{userID: userID, stamp: stamp, counts: make(map[int64]int)}
-			cache.entries[scope] = entry
+	after, err := billingRefundReferenceSourceStamp(ctx, userID, tokenID)
+	if err != nil {
+		return nil, err
+	}
+	if stamp != after {
+		return nil, ErrBillingStatementVersionConflict
+	}
+	if !found && remaining > 0 {
+		entry = billingRefundReferenceEntry{userID: userID, tokenID: tokenID, stamp: stamp, counts: make(map[int64]int)}
+		cache.entries[scope] = entry
+		cache.used++
+	}
+	for id, count := range counts {
+		if _, exists := entry.counts[id]; !exists && cache.used < cache.capacity && entry.counts != nil {
+			entry.counts[id] = count
 			cache.used++
 		}
-		for id, count := range counts {
-			if _, exists := entry.counts[id]; !exists && cache.used < cache.capacity && entry.counts != nil {
-				entry.counts[id] = count
-				cache.used++
-			}
-		}
-		// The current batch always gets its fully verified counts, even when
-		// bounded cache space is exhausted. A later miss scans rather than guesses.
-		result := make(map[int64]int, len(ids))
-		for _, id := range ids {
-			result[id] = counts[id]
-		}
-		return result, nil
 	}
+	// The current batch always gets its fully verified counts, even when
+	// bounded cache space is exhausted. A later miss scans rather than guesses.
 	result := make(map[int64]int, len(ids))
 	for _, id := range ids {
-		result[id] = entry.counts[id]
+		result[id] = counts[id]
 	}
 	return result, nil
 }
 
-func billingRefundReferenceSourceStamp(ctx context.Context, userID int, scope string) (billingRefundReferenceStamp, error) {
-	var state struct {
-		Generation int64
-		Enabled    bool
-		Revision   int64
-		Partial    int64
+func billingRefundReferenceSourceStamp(ctx context.Context, userID, tokenID int) (billingRefundReferenceStamp, error) {
+	var stamp billingRefundReferenceStamp
+	var m BillingStatementMaintenance
+	if err := DB.WithContext(ctx).First(&m, billingStatementMaintenanceRowID).Error; err != nil {
+		return stamp, err
 	}
-	// One database statement observes maintenance, precise revision and failure
-	// fences together; never combine a pre-maintenance revision with a later era.
-	err := DB.WithContext(ctx).Table("billing_statement_maintenance AS m").
-		Select("m.generation, m.enabled, r.revision, (SELECT COUNT(*) FROM billing_statement_retentions WHERE user_id = ? AND status = ?) AS partial", userID, BillingStatementRetentionPartial).
-		Joins("JOIN billing_statement_revisions AS r ON r.scope = ?", scope).
-		Where("m.id = ?", billingStatementMaintenanceRowID).Take(&state).Error
+	if m.Enabled {
+		return stamp, ErrBillingStatementVersionConflict
+	}
+	stamp.generation = m.Generation
+	source, closeSource, err := archiveLogDB(ctx, LogFilter{Type: LogTypeRefund, TokenID: tokenID}, userID)
 	if err != nil {
-		return billingRefundReferenceStamp{}, err
+		return stamp, err
 	}
-	if state.Enabled {
-		return billingRefundReferenceStamp{}, ErrBillingStatementVersionConflict
+	defer closeSource()
+	rows, err := source.Model(&Log{}).Select("id,created_at,other").Where("user_id=? AND token_id=? AND type=?", userID, tokenID, LogTypeRefund).Order("id,created_at").Rows()
+	if err != nil {
+		return stamp, err
 	}
-	if state.Partial > 0 {
-		return billingRefundReferenceStamp{}, ErrBillingStatementSourceIncomplete
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		var id, at int64
+		var other *string
+		if err := rows.Scan(&id, &at, &other); err != nil {
+			return stamp, err
+		}
+		b, err := common.Marshal([]any{id, at, other})
+		if err != nil {
+			return stamp, err
+		}
+		h.Write(b)
 	}
-	return billingRefundReferenceStamp{generation: state.Generation, revision: state.Revision}, nil
+	copy(stamp.digest[:], h.Sum(nil))
+	return stamp, rows.Err()
 }

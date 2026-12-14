@@ -1,6 +1,8 @@
 package model
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -46,7 +49,6 @@ type BillingSourceIssue struct {
 	RelatedLogs        []BillingSourceRelatedLog `json:"related_logs"`
 }
 type billingSourceStamp struct {
-	Revision   int64 `json:"revision"`
 	Generation int64 `json:"generation"`
 	Parser     int   `json:"parser"`
 }
@@ -75,8 +77,8 @@ type BillingSourceReview struct {
 	RetentionUpdatedAt   int64                           `json:"retention_updated_at,omitempty"`
 	RetentionNeedsReview bool                            `json:"retention_needs_review,omitempty"`
 	stamp                billingSourceStamp
-	revisions            map[string]int64
-	historyBudget        int
+
+	historyBudget int
 }
 
 func billingSourceReviewStamp(ctx context.Context, db *gorm.DB, user int) (billingSourceStamp, error) {
@@ -89,17 +91,10 @@ func billingSourceReviewStamp(ctx context.Context, db *gorm.DB, user int) (billi
 		return s, ErrBillingStatementMaintenanceActive
 	}
 	s.Generation = m.Generation
-	var r []BillingStatementRevision
-	if err := db.WithContext(ctx).Where("scope = ?", fmt.Sprintf("ev:%d:0", user)).Find(&r).Error; err != nil {
-		return s, err
-	}
-	if len(r) > 0 {
-		s.Revision = r[0].Revision
-	}
 	return s, nil
 }
 
-// Reads all history of this user for cross-period task/refund evidence. Page
+// Read the period first and expand to history for task/refund evidence. Page
 // boundaries apply only to presentation. Cancellation never yields a report.
 func GetBillingSourceReview(ctx context.Context, user int, start, end int64) (*BillingSourceReview, error) {
 	return getBillingSourceReview(ctx, user, start, end, 64<<20)
@@ -115,7 +110,7 @@ func getBillingSourceReview(ctx context.Context, user int, start, end int64, byt
 	if user <= 0 || start != naturalMonthStartAt(start) || end != time.Unix(start, 0).In(time.FixedZone("Asia/Shanghai", 8*3600)).AddDate(0, 1, 0).Unix()-1 {
 		return nil, ErrBillingStatementVersionConflict
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
 	var maintenance BillingStatementMaintenance
 	if err := DB.WithContext(ctx).First(&maintenance, billingStatementMaintenanceRowID).Error; err != nil {
@@ -163,7 +158,6 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 		return nil, err
 	}
 	out := &BillingSourceReview{DecisionVersion: BillingSourceDecisionVersion, UserID: user, Start: start, End: end, CapturedAt: nowSeconds(), Issues: []BillingSourceIssue{}, stamp: before, Retention: BillingStatementRetentionUnknown}
-	out.revisions = map[string]int64{fmt.Sprintf("cm:%d:%d", user, start): 0, fmt.Sprintf("review-task-month:%d:%d", user, start): 0}
 	var retention []BillingStatementRetention
 	if err := tx.WithContext(ctx).Where("user_id = ? AND period_start = ?", user, start).Find(&retention).Error; err != nil {
 		return nil, err
@@ -184,7 +178,12 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 			}
 		}
 	}
-	query := tx.WithContext(ctx).Model(&Log{}).Scopes(customerSettlementLogs).Where("user_id = ? AND type IN ?", user, []int{LogTypeConsume, LogTypeRefund})
+	source, closeSource, err := archiveReadDB(ctx, tx, "logs", start, end, user, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	history := false
 	digest := sha256.New()
 	write := func(v any, taskEvidence hash.Hash) error {
 		b, e := common.Marshal(v)
@@ -201,15 +200,53 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 		return nil, err
 	}
 	// Keep only task-linked rows for reconciliation, not all text logs.
+	refs := map[[2]int]bool{}
+	taskRefs := map[string]bool{}
 	linked := map[string][]billingSourceRelatedEvidence{}
 	preauth := map[int][]billingSourceRelatedEvidence{}
 	for cursor := 0; ; {
+		if err := usageReportBeforeBatch(ctx); err != nil {
+			return nil, err
+		}
 		var logs []Log
-		if err := query.Session(&gorm.Session{}).Select([]string{"id", "user_id", "created_at", "token_id", "token_name", "channel_id", "model_name", "type", "quota", "prompt_tokens", "completion_tokens", "content", "other", "group"}).Where("id > ?", cursor).Order("id asc").Limit(500).Find(&logs).Error; err != nil {
+		if err := executeDailyReportBatch(ctx, func(batch context.Context) error {
+			read, cancel := context.WithTimeout(batch, 30*time.Second)
+			defer cancel()
+			query := source.WithContext(read).Model(&Log{}).Scopes(customerSettlementLogs).Where("user_id = ? AND type IN ?", user, []int{LogTypeConsume, LogTypeRefund})
+			if history {
+				query = query.Where("created_at IS NULL OR created_at < ? OR created_at > ?", start, end)
+			} else {
+				query = query.Where("created_at BETWEEN ? AND ?", start, end)
+			}
+			return query.Select([]string{"id", "user_id", "created_at", "token_id", "token_name", "channel_id", "model_name", "type", "quota", "prompt_tokens", "completion_tokens", "content", "other", "group", "request_id", "upstream_request_id"}).Where("id > ?", cursor).Order("id asc").Limit(500).Find(&logs).Error
+		}); err != nil {
 			return nil, err
 		}
 		if len(logs) == 0 {
-			break
+			if history {
+				break
+			}
+			// Even without a single log, a task created this month can be
+			// settled. Its preauthorization or refund may be in another month.
+			if len(taskRefs) == 0 && len(refs) == 0 {
+				var task Task
+				if err := executeDailyReportBatch(ctx, func(batch context.Context) error {
+					return tx.WithContext(batch).Select("id").Where("user_id = ? AND created_at BETWEEN ? AND ?", user, start, end).Limit(1).Find(&task).Error
+				}); err != nil {
+					return nil, err
+				}
+				if task.ID == 0 {
+					break
+				}
+			}
+			closeSource()
+			source, closeSource, err = archiveReadDB(ctx, tx, "logs", 0, 0, user, nil)
+			if err != nil {
+				return nil, err
+			}
+			defer closeSource()
+			history, cursor = true, 0
+			continue
 		}
 		// Bound retained evidence before parsing or building refund associations.
 		// Only this batch's monthly refunds need classification; uniqueness still
@@ -246,7 +283,10 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 			if common.UnmarshalJsonStr(l.Other, &relation) == nil {
 				badTask := len(relation.TaskID) > 0 && common.Unmarshal(relation.TaskID, &taskID) != nil
 				var admin map[string]common.RawMessage
-				badPreauth := len(relation.Admin) > 0 && common.Unmarshal(relation.Admin, &admin) != nil
+				// Refunds also need malformed-reference detection. Escaped JSON
+				// keys must always go through the decoder.
+				inspect := l.Type == LogTypeRefund || bytes.Contains(relation.Admin, []byte("original_preauth_log_id")) || bytes.IndexByte(relation.Admin, '\\') >= 0
+				badPreauth := inspect && len(relation.Admin) > 0 && common.Unmarshal(relation.Admin, &admin) != nil
 				if raw := admin["original_preauth_log_id"]; len(raw) > 0 {
 					badPreauth = common.Unmarshal(raw, &preauthID) != nil || preauthID < 0
 				}
@@ -269,17 +309,16 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 			if l.CreatedAt < start || l.CreatedAt > end {
 				continue
 			}
-			if err := write([]any{l.Id, l.CreatedAt, l.TokenId, l.ChannelId, l.ModelName, l.Type, l.Quota, l.PromptTokens, l.CompletionTokens, l.Other}, nil); err != nil {
+			if err := write(l, nil); err != nil {
 				return nil, err
 			}
-			out.revisions[fmt.Sprintf("refund:%d:%d", user, l.TokenId)] = 0
 			if preauthID > 0 {
-				out.revisions[fmt.Sprintf("log:%d", preauthID)] = 0
+				refs[[2]int{l.TokenId, preauthID}] = true
 			}
 			if taskID != "" {
-				out.revisions[billingStatementTaskScope(user, l.TokenId, taskID)] = 0
+				taskRefs[fmt.Sprintf("%d:%s", l.TokenId, taskID)] = true
 			}
-			if len(out.revisions) > billingSourceReviewMaxDependencies {
+			if len(refs)+len(taskRefs) > billingSourceReviewMaxDependencies {
 				return nil, ErrBillingSourceReviewBudget
 			}
 			out.Rows++
@@ -322,11 +361,57 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 		// remain retained. History length must not become a billing cutoff.
 		budget.remaining += batchBytes
 	}
+	// Preserve the previous ID order for fingerprints and decisions, even
+	// for backfilled rows whose IDs do not follow their accounting dates.
+	if history {
+		byID := func(a, b billingSourceRelatedEvidence) int { return cmp.Compare(a.ID, b.ID) }
+		for _, rows := range linked {
+			slices.SortFunc(rows, byID)
+		}
+		for _, rows := range preauth {
+			slices.SortFunc(rows, byID)
+		}
+	}
+	// Bind external preauthorizations and all matching refunds, even when a
+	// previously absent row appears later with a lower ID.
+	ids := make([]int, 0, len(refs))
+	for key := range refs {
+		ids = append(ids, key[1])
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	for i := 0; i < len(ids); i += 256 {
+		var originals []Log
+		if err := source.Where("user_id=? AND id IN ?", user, ids[i:min(i+256, len(ids))]).Order("id,created_at").Find(&originals).Error; err != nil {
+			return nil, err
+		}
+		for _, l := range originals {
+			if refs[[2]int{l.TokenId, l.Id}] {
+				if err := write(l, nil); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for _, id := range ids[i:min(i+256, len(ids))] {
+			for _, l := range preauth[id] {
+				if refs[[2]int{l.TokenID, id}] {
+					if err := write(l, nil); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
 	// A final task target and explicitly related log net are compared only as an
 	// investigation signal. Missing identity or manual refunds are never repaired.
-	for cursor := int64(0); ; {
+	for cursor := int64(0); history; {
+		if err := usageReportBeforeBatch(ctx); err != nil {
+			return nil, err
+		}
 		var tasks []Task
-		if err := tx.WithContext(ctx).Select("id,created_at,task_id,user_id,app_id,channel_id,quota,properties,private_data,billing_state,status").Where("user_id = ? AND id > ?", user, cursor).Order("id asc").Limit(200).Find(&tasks).Error; err != nil {
+		if err := executeDailyReportBatch(ctx, func(batch context.Context) error {
+			return tx.WithContext(batch).Select("id,created_at,task_id,user_id,app_id,channel_id,quota,properties,private_data,billing_state,status").Where("user_id = ? AND id > ?", user, cursor).Order("id asc").Limit(200).Find(&tasks).Error
+		}); err != nil {
 			return nil, err
 		}
 		if len(tasks) == 0 {
@@ -361,6 +446,11 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 				return nil, err
 			}
 			batchBytes += size
+			if taskRefs[fmt.Sprintf("%d:%s", task.AppID, task.TaskID)] {
+				if err := write([]any{task.ID, task.UserId, task.AppID, task.TaskID, task.ChannelId, task.Quota, task.PrivateData, task.Properties}, nil); err != nil {
+					return nil, err
+				}
+			}
 			a := task.PrivateData.AsyncBilling
 			if a == nil || a.State != TaskBillingStateSettled || a.TargetQuota == nil {
 				continue
@@ -430,18 +520,7 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 						return nil, err
 					}
 				}
-				out.revisions[billingStatementTaskScope(user, task.AppID, task.TaskID)] = 0
-				out.revisions[billingSourceTaskLogScope(user, task.PrivateData.TokenId, task.TaskID)] = 0
-				if len(out.revisions) > billingSourceReviewMaxDependencies {
-					return nil, ErrBillingSourceReviewBudget
-				}
-				for _, l := range rows {
-					out.revisions[fmt.Sprintf("log:%d", l.ID)] = 0
-					out.revisions[fmt.Sprintf("refund:%d:%d", user, l.TokenID)] = 0
-					if len(out.revisions) > billingSourceReviewMaxDependencies {
-						return nil, ErrBillingSourceReviewBudget
-					}
-				}
+
 			}
 			if !relevant || (net == int64(task.Quota) && !conflict && *a.TargetQuota == task.Quota) {
 				continue
@@ -469,9 +548,6 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 		cursor = tasks[len(tasks)-1].ID
 		budget.remaining += batchBytes
 	}
-	if err := readBillingSourceReviewRevisions(tx.WithContext(ctx), out.revisions); err != nil {
-		return nil, err
-	}
 	if err := write(out.Issues, nil); err != nil {
 		return nil, err
 	}
@@ -483,49 +559,27 @@ func scanBillingSourceReview(ctx context.Context, tx *gorm.DB, user int, start, 
 		return nil, err
 	}
 
+	if len(retention) > 0 && (out.Retention == BillingStatementRetentionIntact || out.Retention == BillingStatementRetentionNone) {
+		var a billingSourceAttestation
+		if common.UnmarshalJsonStr(string(retention[0].Detail), &a) != nil || a.Fingerprint != out.Fingerprint || out.Pending != 0 || out.Blockers != 0 {
+			out.RetentionNeedsReview = true
+			out.Retention = BillingStatementRetentionUnknown
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// The snapshot stamp is compared under the same per-user registration lock
-// used by every tracked log/task writer. No global process cache is authoritative.
+// Serialize only administrative changes. Source transactions never take this lock.
 func lockBillingSourceReview(ctx context.Context, tx *gorm.DB, r *BillingSourceReview) error {
 	m, err := lockBillingStatementMaintenanceTx(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if m.Enabled || m.Generation != r.stamp.Generation {
+	if m.Enabled || m.Generation != r.stamp.Generation || statementLogFailed(r.UserID, r.Start) {
 		return ErrBillingStatementVersionConflict
 	}
-	scope := fmt.Sprintf("ev:%d:0", r.UserID)
-	// Ensure and lock without incrementing the revision (review is not a source edit).
-	if err := tx.Model(&BillingStatementRevision{}).Where("scope = ?", scope).UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
-		return err
-	}
-	var revision BillingStatementRevision
-	err = lockForUpdate(tx).Where("scope = ?", scope).First(&revision).Error
-	if err != nil {
-		return ErrBillingStatementVersionConflict
-	}
-	current := billingSourceStamp{Revision: revision.Revision, Generation: m.Generation, Parser: BillingStatementParserVersion}
-	if current == r.stamp {
-		return nil
-	}
-
-	// The registration lock fences all tracked source writes. A changed
-	// customer revision can be unrelated to the reviewed month; compare the
-	// actual evidence under that lock before rejecting an otherwise valid save.
-	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	rechecked, err := scanBillingSourceReview(checkCtx, tx, r.UserID, r.Start, r.End, 64<<20)
-	if err != nil {
-		return err
-	}
-	if rechecked.Fingerprint != r.Fingerprint {
-		return ErrBillingStatementVersionConflict
-	}
-	r.stamp, r.revisions = rechecked.stamp, rechecked.revisions
 	return nil
 }

@@ -9,6 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const dailyReportWorkerReuseWindow = 48 * time.Hour
+
 // DailyReportStagesReady checks candidates for one rebuild date in scope order.
 // PostgreSQL candidates at the same upper boundary share a coverage snapshot.
 // Publication still samples its own boundary and rechecks every projection.
@@ -19,11 +21,21 @@ func DailyReportStagesReady(ctx context.Context, scopes []DailyReportScope, requ
 	positions := make([]int, 0, len(scopes))
 	keep := 2 * time.Hour
 	if lowPriorityDailyReport(ctx) {
-		keep = 48 * time.Hour
+		keep = dailyReportWorkerReuseWindow
 	}
 	for i, scope := range scopes {
 		var stage dailyReportStage
 		err := db.Where("start = ? AND kind = ?", scope.Start, scope.Kind).Take(&stage).Error
+		if _, retained := rechecksFor(ctx, scope.Start)[scope]; retained {
+			if err == nil {
+				err = discardDailyReportStage(ctx, db, stage)
+			}
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, err
+			}
+			ready[i] = true
+			continue
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			continue
 		}
@@ -35,13 +47,15 @@ func DailyReportStagesReady(ctx context.Context, scopes []DailyReportScope, requ
 		if stage.unfinished() {
 			expired = stage.Kind != DailyReportBilling && common.GetTimestamp()-stage.AsOf >= 8*billingReportDaySeconds
 		}
-		if !dailyReportStageVersionCurrent(stage) || stage.AsOf < stage.Start+billingReportDaySeconds+dailyReportCloseDelay || expired || superseded {
+		if !dailyReportStageVersionCurrent(stage) || stage.AsOf < stage.Start+billingReportDaySeconds+dailyReportCloseDelay || (expired && !stage.replayableBillingCheckpoint(ctx)) || superseded {
 			if err := discardDailyReportStage(ctx, db, stage); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if !stage.unfinished() {
+		// Expired completed checkpoints must replay the projected lines,
+		// including cross-period references, before publication.
+		if !stage.unfinished() && !expired {
 			stages = append(stages, stage)
 			positions = append(positions, i)
 		}

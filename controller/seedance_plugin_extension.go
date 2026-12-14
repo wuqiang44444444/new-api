@@ -88,7 +88,7 @@ func syncSeedanceExtensionPlugins(ctx context.Context, rows []model.TaskPlugin) 
 	// The caller's snapshot predates bundled-version promotion. Read the
 	// committed active row so the first sync publishes the new version.
 	rows = nil
-	active, err := model.GetTaskPluginVersion(key, "")
+	active, err := model.GetLinkPluginMetadata(key, "")
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		_ = taskseedance.SyncExtensionSnapshot(ctx, nil)
 		taskPluginSyncState.errors[key] = "cannot read active Seedance plugin"

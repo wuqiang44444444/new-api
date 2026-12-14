@@ -19,6 +19,9 @@ const (
 // an old date has insufficient primary logs. The stage tracks the current
 // scan separately from that original coverage so restoration can be rechecked.
 func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, taskID, runnerID string) (bool, error) {
+	if restorationFor(ctx, scope) != nil {
+		return false, nil
+	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	stage := dailyReportStage{
 		Start: scope.Start, Kind: scope.Kind, Generation: common.GetUUID(),
@@ -84,7 +87,7 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 				return false, err
 			}
 			readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := db.WithContext(readCtx).Model(&billingReportLine{}).Where("generation = ?", billing.ID).
+			err := billingLinesForDay(db.WithContext(readCtx), billing.Start).Model(&billingReportLine{}).Where("generation = ?", billing.ID).
 				Select("COUNT(*) AS rows, COALESCE(MAX(source_id), 0) AS upper").Scan(&boundary).Error
 			cancel()
 			if err != nil {
@@ -120,7 +123,7 @@ func MigrateHistoricalDailyReport(ctx context.Context, scope DailyReportScope, t
 		}
 		if crossDay {
 			day := time.Unix(scope.Start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
-			err := buildUsageReportDay(ctx, day, taskID, runnerID, nil, &usage)
+			err := buildUsageReportDay(ctx, day, taskID, runnerID, nil, &usage, nil)
 			if !errors.Is(err, errRetainedUsageEvidenceInsufficient) {
 				return err == nil, err
 			}

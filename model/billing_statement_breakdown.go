@@ -69,6 +69,7 @@ type BillingStatementBreakdownSummary struct {
 }
 
 type billingStatementBreakdownLog struct {
+	RequestId    string
 	TokenId      int
 	TokenName    string
 	ModelName    string
@@ -101,6 +102,7 @@ func GetUserBillingStatementBreakdown(
 			token_id,
 			COALESCE(token_name, '') AS token_name,
 			COALESCE(model_name, '') AS model_name,
+			COALESCE(request_id, '') AS request_id,
 			created_at,
 			prompt_tokens,
 			quota,
@@ -139,6 +141,7 @@ func GetUserBillingStatementBreakdown(
 			&log.TokenId,
 			&log.TokenName,
 			&log.ModelName,
+			&log.RequestId,
 			&log.CreatedAt,
 			&log.PromptTokens,
 			&log.Quota,
@@ -171,6 +174,10 @@ func GetUserBillingStatementBreakdown(
 		var decodeErr error
 		if log.Other != "" {
 			decodeErr = common.UnmarshalJsonStr(log.Other, &other)
+		}
+		// An hourly storage fee contributes quota but no inference or cache-hit request.
+		if decodeErr == nil && isArkStorageCharge(log.RequestId, log.CreatedAt, other) {
+			continue
 		}
 		if strings.Contains(log.Other, `"task_id"`) && billingBreakdownString(other["task_billing_event"]) != "create" {
 			addBillingStatementValue(&accumulator.item.UnallocatedAdjustmentQuota, quota)

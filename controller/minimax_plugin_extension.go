@@ -35,7 +35,7 @@ func syncMinimaxExtensionPlugins(ctx context.Context, rows []model.TaskPlugin) {
 	// Read the committed active row so the first sync publishes the stored
 	// version instead of the caller's pre-insert snapshot.
 	published := make([]model.TaskPlugin, 0)
-	active, err := model.GetTaskPluginVersion(key, "")
+	active, err := model.GetLinkPluginMetadata(key, "")
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		_ = minimaxplugin.Default.SyncSnapshot(ctx, nil)
 		taskPluginSyncState.errors[key] = "cannot read active MiniMax plugin"

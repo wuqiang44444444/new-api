@@ -49,7 +49,11 @@ func cleanupCustomerExportTemporaryFiles(ctx context.Context) {
 // One context owns the entire read/write/upload lifetime. The monitor is
 // joined before the caller releases the slot, including on cancellation.
 func monitorCustomerExport(parent context.Context, job *model.CustomerExportJob, executor string) (context.Context, func()) {
-	budget, stopBudget := context.WithTimeout(parent, customerExportJobBudget)
+	limit := customerExportJobBudget
+	if job.JobType == model.CustomerExportJobTypeStatementArchive {
+		limit = 2 * time.Hour
+	}
+	budget, stopBudget := context.WithTimeout(parent, limit)
 	ctx, cancel := context.WithCancelCause(budget)
 	done := make(chan struct{})
 	go func() {

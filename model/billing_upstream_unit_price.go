@@ -41,7 +41,7 @@ func frozenUpstreamUnitPrices(item *UpstreamBillingDetailItem, fact billingRecon
 	if parsed.billingMode == BillingReconciliationModeToken {
 		return frozenNativeTokenUnitPrices(facts, parsed)
 	}
-	if parsed.billingMode != BillingReconciliationModePerCall || (item.Event != "call" && item.Event != "channel_test") {
+	if (parsed.billingMode != BillingReconciliationModePerCall && parsed.billingMode != BillingReconciliationModePerImage) || (item.Event != "call" && item.Event != "channel_test") {
 		return nil
 	}
 	if item.TestPricing != nil && item.TestPricing.Mode != upstreamTestPricingModeFixedPrice {
@@ -54,6 +54,12 @@ func frozenUpstreamUnitPrices(item *UpstreamBillingDetailItem, fact billingRecon
 	denomination := facts.settlementDenomination()
 	if test := parsed.testPricing; test != nil && test.QuotaPerUnit > 0 {
 		denomination = test.QuotaPerUnit
+	}
+	if parsed.billingMode == BillingReconciliationModePerImage {
+		if item.BillableImageCount == nil || !unitPriceMatchesOriginal(price, *item.BillableImageCount, denomination, item.OriginalExactQuota) {
+			return nil
+		}
+		return []BillingUnitPrice{{"Image Generation", "image", price, 1}}
 	}
 	if !unitPriceMatchesOriginal(price, 1, denomination, item.OriginalExactQuota) {
 		return nil

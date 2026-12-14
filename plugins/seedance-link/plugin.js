@@ -562,7 +562,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.11.2",
+  version: "1.11.4",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -1226,6 +1226,15 @@ function buildJDCloudAssetRequest(input) {
 
 function parseJDCloudAssetResponse(input) {
   const raw = JSON.parse(input.body);
+  // JD may include a blank error record on an already active asset.
+  const itemError = raw?.Result?.Error;
+  if (
+    input.operation === "get_asset" && input.status === 200 &&
+    raw?.Result?.Status?.trim().toLowerCase() === "active" &&
+    itemError?.Code === "" && itemError.Message === "" && Object.keys(itemError).length === 2
+  ) {
+    delete raw.Result.Error;
+  }
   // Internal preparation has no client-visible asset. Preserve the business
   // error for the host without changing the public asset API response shape.
   if (input.request.videoImage) {
@@ -1296,7 +1305,8 @@ function parseJDCloudAssetResponse(input) {
   if (input.operation === "create_asset" || input.operation === "get_asset") {
     if (!input.request.videoImage) {
       const status = output.result.Status;
-      if (input.operation === "get_asset" && (id !== input.request.id || !trimSpace(strictOptionalString(item, "Status")))) throw new Error("invalid JD asset identity or status");
+      // The public lookup passes through JD’s returned ID, including a new ID on activation.
+      if (input.operation === "get_asset" && !trimSpace(strictOptionalString(item, "Status"))) throw new Error("missing JD asset status");
       if (!["active", "processing", "failed"].includes(status)) throw new Error("unknown JD asset status");
       if (status !== "failed" && (item.Error || output.result.ErrorCode || output.result.ErrorMessage)) throw new Error("conflicting JD asset result");
       if (status === "failed" && !output.result.ErrorCode) output.result.ErrorCode = strictOptionalString(item.Error, "Code");

@@ -93,3 +93,16 @@ func TestHistoricalCoverageCancellationKeepsSharedSlotReserved(t *testing.T) {
 		})
 	}
 }
+
+func TestComparisonDeferralLeavesOtherReportsRunnable(t *testing.T) {
+	task := &model.SystemTask{Type: model.BillingComparisonTaskType, UpdatedAt: 1000, Result: `{"outcome":"deferred"}`}
+	assert.True(t, comparisonCoolingDown(task, 1060))
+	assert.False(t, comparisonCoolingDown(task, 1300))
+	task.Type = model.UsageReportTaskType
+	assert.False(t, comparisonCoolingDown(task, 1060))
+	task.Type = model.BillingComparisonTaskType
+	task.Result = `{"outcome":"failed"}`
+	assert.True(t, comparisonCoolingDown(task, 1060))
+	task.Result = `{"outcome":"saved"}`
+	assert.False(t, comparisonCoolingDown(task, 1060))
+}

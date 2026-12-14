@@ -17,12 +17,14 @@ type billingReportHead struct {
 	Start      int64  `gorm:"primaryKey;autoIncrement:false"`
 	Generation string `gorm:"size:32;not null"`
 	AsOf       int64
+	CheckedAt  int64 `json:"-"`
 }
 
 // CustomerBillingDetailProjectionVersion versions frozen detail separately from monetary replay and CSV.
 const CustomerBillingDetailProjectionVersion = 3
 
 type billingReportGeneration struct {
+	MonthStart              int64 `json:"-" gorm:"->:false;<-:create"`
 	OriginalReplayVersion   int
 	DetailProjectionVersion int
 	ID                      string `gorm:"size:32;primaryKey"`
@@ -54,6 +56,7 @@ type billingReportUpstreamDay struct {
 }
 
 type billingReportLine struct {
+	MonthStart        int64  `json:"-" gorm:"->:false;<-:create"`
 	Generation        string `gorm:"size:32;primaryKey;index:idx_brl_customer,priority:1;index:idx_brl_channel,priority:1;index:idx_brl_fund,priority:1"`
 	SourceID          int64  `gorm:"primaryKey;autoIncrement:false;index:idx_brl_customer,priority:3;index:idx_brl_channel,priority:3;index:idx_brl_fund,priority:4"`
 	UserID            int    `gorm:"index:idx_brl_customer,priority:2;index:idx_brl_fund,priority:2"`
@@ -93,15 +96,16 @@ type BillingReportManifest struct {
 	Paused           bool   `json:"paused,omitempty"`
 	LastPublishedDay string `json:"last_published_day,omitempty"`
 	UsageReportRebuildStatus
-	Version        string   `json:"version"`
-	PublishedDays  int      `json:"published_days"`
-	IncompleteDays int      `json:"incomplete_days,omitempty"`
-	ExpectedDays   int      `json:"expected_days"`
-	MissingDays    []string `json:"missing_days,omitempty"`
-	AsOf           int64    `json:"as_of"`
-	EstimatedAt    int64    `json:"estimated_at,omitempty"`
-	Estimated      bool     `json:"estimated,omitempty"`
-	generations    []billingReportGeneration
+	Version         string   `json:"version"`
+	PublishedDays   int      `json:"published_days"`
+	IncompleteDays  int      `json:"incomplete_days,omitempty"`
+	IncompleteDates []string `json:"incomplete_dates,omitempty"`
+	ExpectedDays    int      `json:"expected_days"`
+	MissingDays     []string `json:"missing_days,omitempty"`
+	AsOf            int64    `json:"as_of"`
+	EstimatedAt     int64    `json:"estimated_at,omitempty"`
+	Estimated       bool     `json:"estimated,omitempty"`
+	generations     []billingReportGeneration
 }
 
 var ErrBillingReportChanged = common.NewMessage("This billing report has changed. Refresh the report and try again.")
@@ -258,5 +262,17 @@ func (report *BillingReportManifest) HasCurrentDetailProjection() bool {
 }
 
 func (report *BillingReportManifest) lines(ctx context.Context) *gorm.DB {
-	return DB.WithContext(ctx).Model(&billingReportLine{}).Where("generation IN ?", report.ids())
+	source, _ := ctx.Value(billingDetailReaderKey{}).(*gorm.DB)
+	if source == nil {
+		source = DB
+	}
+	db := source.WithContext(ctx).Model(&billingReportLine{}).Where("generation IN ?", report.ids())
+	if db.Dialector.Name() == "postgres" {
+		starts := make([]int64, 0, len(report.generations))
+		for _, day := range report.generations {
+			starts = append(starts, day.Start)
+		}
+		db = db.Where("(month_start IN ? OR month_start IS NULL)", billingLineMonths(starts))
+	}
+	return db
 }

@@ -1537,17 +1537,28 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 		return nil
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).
-			Where("id = ?", userSubscriptionId).
-			First(&sub).Error; err != nil {
-			return err
-		}
-		newUsed := max(sub.AmountUsed+delta, 0)
-		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-			return fmt.Errorf("%w, used=%d total=%d", ErrSubscriptionQuotaExceeded, newUsed, sub.AmountTotal)
-		}
-		sub.AmountUsed = newUsed
-		return tx.Save(&sub).Error
+		return postSubscriptionDeltaTx(tx, userSubscriptionId, 0, delta)
 	})
+}
+
+func postSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId, userID int, delta int64) error {
+	query := lockForUpdate(tx)
+	if userID > 0 {
+		query = query.Where("user_id = ?", userID)
+	}
+	var sub UserSubscription
+	if err := query.
+		Where("id = ?", userSubscriptionId).
+		First(&sub).Error; err != nil {
+		return err
+	}
+	if delta == 0 {
+		return nil
+	}
+	newUsed := max(sub.AmountUsed+delta, 0)
+	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+		return fmt.Errorf("%w, used=%d total=%d", ErrSubscriptionQuotaExceeded, newUsed, sub.AmountTotal)
+	}
+	sub.AmountUsed = newUsed
+	return tx.Save(&sub).Error
 }

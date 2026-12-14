@@ -24,6 +24,7 @@ def fixture(role, serve=False):
         Path(role + ".started").write_text(str(os.getpid()))
         if role == "backend":
             Path("backend.dsn").write_text(os.environ["SQL_DSN"])
+            Path("backend.months").write_text(os.environ.get("BILLING_MONTH_MIGRATION", ""))
             Path("backend.args").write_text(shlex.join(sys.argv[3:]))
         if mode == "fail":
             sys.exit(2)
@@ -253,6 +254,7 @@ class StartScriptTest(unittest.TestCase):
             "postgresql://yuan_gateway:test%40%3A%2F%25%20password@127.0.0.1:55432/"
             "yuan_gateway_dev?sslmode=disable&application_name=yuan-gateway-dev",
         )
+        self.assertEqual((self.root / "backend.months").read_text(), "1")
         self.assertEqual((self.root / "backend.args").read_text(), "run -tags yuan_gateway_local_dev .")
         self.assertNotIn("test@:/% password", (self.root / "output").read_text())
 
@@ -264,6 +266,7 @@ class StartScriptTest(unittest.TestCase):
             "postgresql://yuan_gateway:cn%40%3A%2F%25%20password@127.0.0.1:54331/"
             "yuan_gateway_dev_cn?sslmode=disable&application_name=yuan-gateway-dev-cn",
         )
+        self.assertEqual((self.root / "backend.months").read_text(), "1")
         self.assertEqual((self.root / "backend.args").read_text(), "run -tags yuan_gateway_local_dev .")
         self.assertNotIn("cn@:/% password", (self.root / "output").read_text())
 

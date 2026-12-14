@@ -36,7 +36,7 @@ func countDailyReportDiagnosticRows(ctx context.Context, generation string) (int
 			return 0, err
 		}
 		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		batch := db.WithContext(readCtx).Model(&billingReportLine{}).
+		batch := billingLinesForGeneration(db.WithContext(readCtx), generation).Model(&billingReportLine{}).
 			Select("source_id, CASE WHEN "+dailyReportDiagnosticIssuePredicate+" THEN 1 ELSE 0 END AS issue", true).
 			Where("generation = ?", generation).Order("source_id").Limit(1000)
 		if hasCursor {

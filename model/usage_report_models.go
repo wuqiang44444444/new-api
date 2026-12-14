@@ -30,6 +30,18 @@ type usageReportModelKey struct {
 }
 
 func writeUsageReportModels(ctx context.Context, db *gorm.DB, generation string, totals map[usageReportModelKey]*usageMetricsAcc) error {
+	raw, err := usageReportModelPayload(totals)
+	if err != nil {
+		return err
+	}
+	payload, err := writeDailyReportPayload(ctx, db, generation, reportUsagePayload, usageReportModelScope, raw)
+	if err != nil {
+		return err
+	}
+	return writeBillingReportProjection(ctx, db, len(payload), &usageReportDayRow{Generation: generation, UserID: usageReportModelScope, Payload: payload})
+}
+
+func usageReportModelPayload(totals map[usageReportModelKey]*usageMetricsAcc) ([]byte, error) {
 	models := make([]usageReportModelTotal, 0, len(totals))
 	for key, acc := range totals {
 		models = append(models, usageReportModelTotal{Model: key.name, BillingMode: key.mode, Metrics: makeUsageReportMetrics(acc)})
@@ -40,15 +52,7 @@ func writeUsageReportModels(ctx context.Context, db *gorm.DB, generation string,
 		}
 		return models[i].Model < models[j].Model
 	})
-	raw, err := common.Marshal(models)
-	if err != nil {
-		return err
-	}
-	payload, err := writeDailyReportPayload(ctx, db, generation, reportUsagePayload, usageReportModelScope, raw)
-	if err != nil {
-		return err
-	}
-	return writeBillingReportProjection(ctx, db, len(payload), &usageReportDayRow{Generation: generation, UserID: usageReportModelScope, Payload: payload})
+	return common.Marshal(models)
 }
 
 func mergeUsageReportModel(totals map[usageReportModelKey]*usageMetricsAcc, key usageReportModelKey, acc *usageMetricsAcc) {

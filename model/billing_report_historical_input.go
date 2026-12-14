@@ -17,7 +17,7 @@ func refreshHistoricalBillingInput(ctx context.Context, db *gorm.DB, stage *dail
 		}
 		var lines []billingReportLine
 		read, cancel := withDailyReportReadDeadline(ctx)
-		err := db.WithContext(read).Select("source_id", "user_id", "token_id", "channel_id", "created_at", "request_id", "customer_charge", "customer").
+		err := billingLinesForDay(db.WithContext(read), stage.Start).Select("source_id", "user_id", "token_id", "channel_id", "created_at", "request_id", "customer_charge", "customer").
 			Where("generation = ? AND source_id > ? AND log_type = ? AND customer <> ?",
 				stage.Generation, stage.HistoricalInputAfter, LogTypeConsume, "").
 			Order("source_id").Limit(size).Find(&lines).Error
@@ -118,7 +118,7 @@ func refreshHistoricalBillingInput(ctx context.Context, db *gorm.DB, stage *dail
 				return errDailyReportSourceChanged
 			}
 			for id, value := range changed {
-				if err := tx.Model(&billingReportLine{}).Where("generation = ? AND source_id = ?", stage.Generation, id).Update("customer", value).Error; err != nil {
+				if err := billingLinesForDay(tx, stage.Start).Model(&billingReportLine{}).Where("generation = ? AND source_id = ?", stage.Generation, id).Update("customer", value).Error; err != nil {
 					return err
 				}
 			}

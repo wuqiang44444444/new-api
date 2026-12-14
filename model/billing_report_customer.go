@@ -160,7 +160,16 @@ func (report *BillingReportManifest) loadCustomerSummary(ctx context.Context, ac
 			view = details.Channel
 		}
 		if !view.RecordedAmounts {
-			query := DB.Model(&billingReportLine{}).Where("generation = ? AND user_id = ? AND fund_group <> ?", row.Generation, userID, "")
+			if ctx.Value(billingDetailReaderKey{}) == nil {
+				var closeSource func()
+				var err error
+				ctx, closeSource, err = report.detailContext(ctx, userID)
+				if err != nil {
+					return err
+				}
+				defer closeSource()
+			}
+			query := report.lines(ctx).Where("generation = ? AND user_id = ? AND fund_group <> ?", row.Generation, userID, "")
 			if groupID > 0 {
 				if dimension == "channel" {
 					query = query.Where("channel_id = ?", groupID)
@@ -242,7 +251,16 @@ func (report *BillingReportManifest) loadCustomerOverview(ctx context.Context, f
 			}
 			if len(legacyUsers) > 0 {
 				amounts := make(map[int]billingReportOriginalEvidence, len(legacyUsers))
-				query := DB.Model(&billingReportLine{}).Where("generation = ? AND user_id IN ? AND fund_group <> ?", id, legacyUsers, "")
+				if ctx.Value(billingDetailReaderKey{}) == nil {
+					var closeSource func()
+					var err error
+					ctx, closeSource, err = report.detailContext(ctx, 0)
+					if err != nil {
+						return nil, err
+					}
+					defer closeSource()
+				}
+				query := report.lines(ctx).Where("generation = ? AND user_id IN ? AND fund_group <> ?", id, legacyUsers, "")
 				if err := scanBillingReportCustomerAmounts(ctx, query, func(line billingReportLine, row CustomerExportRow) {
 					e := amounts[line.UserID]
 					e.observe(row)

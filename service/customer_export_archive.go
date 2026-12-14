@@ -101,6 +101,9 @@ func (archive *CustomerExportArchive) writeZIP(ctx context.Context, destination 
 			return err
 		}
 		body, err := archive.store.ExportOpenObject(ctx, file.ObjectKey)
+		if errors.Is(err, ErrCustomerExportStorageUnavailable) {
+			return err
+		}
 		if err != nil {
 			return ErrCustomerExportArchiveUnavailable
 		}

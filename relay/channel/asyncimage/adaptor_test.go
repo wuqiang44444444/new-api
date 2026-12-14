@@ -287,6 +287,8 @@ func TestDoResponseDeliversAllValidImages(t *testing.T) {
 	var payload dto.ImageResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.Len(t, payload.Data, 2)
+	require.NotNil(t, info.ReportedImageCount)
+	assert.EqualValues(t, 2, *info.ReportedImageCount)
 	assert.Equal(t, "https://a/img1.png", payload.Data[0].Url)
 	assert.Equal(t, "https://a/img2.png", payload.Data[1].Url)
 }

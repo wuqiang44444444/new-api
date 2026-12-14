@@ -69,13 +69,21 @@ func publishedUsageLogBillingFacts(db *gorm.DB, log *Log) (CustomerExportRow, bo
 	day := time.Unix(log.CreatedAt, 0).In(UsageAnalyticsZone())
 	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location()).Unix()
 	var line billingReportLine
-	result := db.Table("billing_report_lines AS line").Select("line.customer, line.request_id, line.token_id, line.channel_id, line.group_name").
-		Joins("JOIN billing_report_heads AS head ON head.generation = line.generation AND head.start = ?", start).
-		Joins("JOIN billing_report_generations AS generation ON generation.id = head.generation AND generation.original_replay_version = ? AND generation.published = ?", CustomerOriginalReplayVersion, true).
-		Where("COALESCE(generation.historical_source, '') <> ?", dailyReportSourceMissing).
-		Where("line.source_id = ? AND line.user_id = ? AND line.created_at = ? AND line.log_type = ? AND line.customer_charge = ? AND line.fund_group <> ?",
-			log.Id, log.UserId, log.CreatedAt, log.Type, log.Quota, "").
-		Limit(1).Find(&line)
+	generation := db.Table("billing_report_heads AS head").Select("head.generation").
+		Joins("JOIN billing_report_generations AS g ON g.id=head.generation AND g.start=head.start").
+		Where("head.start=? AND g.original_replay_version=? AND g.published=? AND COALESCE(g.historical_source,'')<>?", start, CustomerOriginalReplayVersion, true, dailyReportSourceMissing)
+	var current []string
+	if err := generation.Limit(1).Scan(&current).Error; err != nil || len(current) == 0 {
+		return CustomerExportRow{}, false, err
+	}
+	source, closeSource, err := archiveReadDB(db.Statement.Context, db, "billing", log.CreatedAt, log.CreatedAt, log.UserId, current)
+	if err != nil {
+		return CustomerExportRow{}, false, err
+	}
+	defer closeSource()
+	result := billingLinesForDay(source, start).Model(&billingReportLine{}).Select("customer,request_id,token_id,channel_id,group_name").
+		Where("generation=? AND source_id=? AND user_id=? AND created_at=? AND log_type=? AND customer_charge=? AND fund_group<>''",
+			current[0], log.Id, log.UserId, log.CreatedAt, log.Type, log.Quota).Limit(1).Find(&line)
 	if result.Error != nil || result.RowsAffected == 0 {
 		return CustomerExportRow{}, false, result.Error
 	}

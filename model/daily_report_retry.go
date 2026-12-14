@@ -65,8 +65,14 @@ func dailyReportRetryPolicy(failure error) (string, time.Duration) {
 	switch {
 	case errors.Is(failure, ErrDailyReportResourcePressure):
 		return "resources", time.Minute
+	case errors.Is(failure, errBillingReviewConflict):
+		return "review_conflict", dailyReportCoverageRetryDelay
+	case errors.Is(failure, errDailyReportArchived):
+		return "archive_review", dailyReportCoverageRetryDelay
 	case errors.Is(failure, errDailyReportCoverageDecreased):
 		return "coverage", dailyReportCoverageRetryDelay
+	case errors.Is(failure, errMissingReportSource):
+		return "missing_source", dailyReportCoverageRetryDelay
 	case errors.Is(failure, ErrDailyReportDeferred):
 		return "related_day", 10 * time.Minute
 	case errors.Is(failure, context.DeadlineExceeded), errors.As(failure, &timeout) && timeout.Timeout():
@@ -92,12 +98,26 @@ func deferDailyReportDate(db *gorm.DB, start int64, kind string, failure error, 
 			return storeDailyReportRetry(tx, start, kind, failure, candidateRows, approval.RequestedAt)
 		})
 	}
+	if errors.Is(failure, errBillingReviewConflict) {
+		// A refresh that superseded the rejected stage must remain runnable.
+		revision := dailyReportRequestRevision(db.Statement.Context, start)
+		return db.Transaction(func(tx *gorm.DB) error {
+			var request billingReportRebuild
+			if err := lockForUpdate(tx).Where("start = ?", start).Limit(1).Find(&request).Error; err != nil {
+				return err
+			}
+			if request.RequestedAt != revision {
+				return nil
+			}
+			return storeDailyReportRetry(tx, start, kind, failure, candidateRows, 0)
+		})
+	}
 	return storeDailyReportRetry(db, start, kind, failure, candidateRows, 0)
 }
 
 func storeDailyReportRetry(db *gorm.DB, start int64, kind string, failure error, candidateRows *int64, repairRequestedAt int64) error {
 	reason, delay := dailyReportRetryPolicy(failure)
-	coverageIssue := errors.Is(failure, errDailyReportCoverageDecreased)
+	coverageIssue := errors.Is(failure, errMissingReportSource) || errors.Is(failure, errDailyReportCoverageDecreased) || errors.Is(failure, errDailyReportArchived)
 	row := dailyReportRetry{Start: start, Kind: kind, RetryAt: common.GetTimestamp() + int64(delay.Seconds()), CoverageIssue: coverageIssue, ReleaseVersion: dailyReportReleaseVersion(kind), CandidateRows: candidateRows, FailureReason: reason, RepairRequestedAt: repairRequestedAt}
 	if errors.Is(failure, ErrDailyReportResourcePressure) {
 		// A capacity decision must never replace a recorded coverage problem.
@@ -112,7 +132,7 @@ func storeDailyReportRetry(db *gorm.DB, start int64, kind string, failure error,
 		}).Create(&row).Error
 	}
 	columns := []string{"retry_at", "release_version", "coverage_issue", "candidate_rows", "failure_reason", "repair_requested_at"}
-	if coverageIssue && (row.ReleaseVersion == monthlySourceBillingRepairVersion && kind == DailyReportBilling ||
+	if reason == "coverage" && (row.ReleaseVersion == monthlySourceBillingRepairVersion && kind == DailyReportBilling ||
 		row.ReleaseVersion == legacyUsageCoverageRepairMeterVersion && kind == DailyReportUsage) {
 		row.CoverageRepairRevision = monthlySourceCoverageRepairRevision
 		columns = append(columns, "coverage_repair_revision")

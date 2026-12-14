@@ -13,6 +13,7 @@ import { expect, it, vi } from 'vitest'
 
 import zh from '@/i18n/locales/zh.json'
 
+import * as statements from '../../api'
 import { CustomerStatementsListView } from '../customer-statements-list'
 
 const exportsApi = vi.hoisted(() => ({
@@ -33,7 +34,8 @@ async function renderStatement(
   missingPrice = false,
   language = 'en',
   search = '',
-  total = 1
+  total = 1,
+  incompleteDates: string[] = []
 ) {
   const i18n = createInstance().use(initReactI18next)
   await i18n.init({
@@ -83,6 +85,8 @@ async function renderStatement(
       version: reportVersion,
       published_days: 1,
       expected_days: 1,
+      incomplete_days: incompleteDates.length,
+      incomplete_dates: incompleteDates,
       as_of: 1789061550,
     },
     result: {
@@ -492,5 +496,71 @@ it('preserves the monthly export tab when the billing period changes', async () 
     expect(screen.getByText('September 2026')).toBeVisible()
   } finally {
     view.cleanup()
+  }
+})
+
+it('keeps the monthly summary visible and loads incomplete entries only on demand', async () => {
+  const read = vi
+    .spyOn(statements, 'getIncompleteBillingDay')
+    .mockResolvedValue({
+      success: true,
+      message: '',
+      data: {
+        customer_rows: 272,
+        net_quota: 500000,
+        total: 1,
+        page: 1,
+        page_size: 50,
+        items: [
+          {
+            task_row_id: '9007199254740993',
+            user_id: 91,
+            event: 'adjustment',
+            created_at: 1790784050,
+            before_quota: 500,
+            after_quota: 300,
+          },
+        ],
+      },
+    })
+  const view = await renderStatement(false, 'en', '', 1, [
+    '2026-10-01',
+    '2026-10-14',
+  ])
+  try {
+    expect(screen.getAllByText('randy').length).toBeGreaterThan(0)
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View incomplete entries' })
+    )
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByText('9007199254740993')).toBeVisible()
+    expect(dialog.getByText(/272/)).toBeVisible()
+    expect(dialog.getByText('Adjustment')).toBeVisible()
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: '2026-10-01',
+        report_version: reportVersion,
+        page: 1,
+      })
+    )
+    read.mockResolvedValue({
+      success: true,
+      message: '',
+      data: {
+        customer_rows: 3,
+        net_quota: 200,
+        total: 0,
+        page: 1,
+        page_size: 50,
+        items: [],
+      },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: '2026-10-14' }))
+    expect(await dialog.findByText(/No unmatched deliveries/)).toBeVisible()
+    expect(dialog.queryByText('9007199254740993')).toBeNull()
+  } finally {
+    view.cleanup()
+    read.mockRestore()
   }
 })

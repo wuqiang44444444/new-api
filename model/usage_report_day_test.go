@@ -202,7 +202,7 @@ func TestUsageReportHonorsShanghaiPublicationWindow(t *testing.T) {
 	before, _, due, _, err := NextDailyReportDay(ctx, today, today+3*3600-1)
 	require.NoError(t, err)
 	assert.True(t, due)
-	assert.Equal(t, today-2*86400, before)
+	assert.Equal(t, today-dailyReportLookbackSeconds, before)
 	after, _, due, _, err := NextDailyReportDay(ctx, today, today+3*3600)
 	require.NoError(t, err)
 	assert.True(t, due)
@@ -226,7 +226,7 @@ func TestUsageReportLeavesOpenDayAloneAfterHistoryIsCurrent(t *testing.T) {
 	next, _, due, _, err := NextDailyReportDay(ctx, today, now)
 	require.NoError(t, err)
 	require.True(t, due)
-	assert.Equal(t, today-2*86400, next)
+	assert.Equal(t, today-dailyReportLookbackSeconds, next)
 
 	usage := make([]usageReportDay, 0, 89)
 	billing := make([]billingReportHead, 0, 89)

@@ -197,22 +197,22 @@ func TestSystemTaskCreateAndActiveLifecycle(t *testing.T) {
 
 	payload := testSystemTaskPayload{TargetTimestamp: 1000, BatchSize: 100}
 	state := testSystemTaskState{}
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, payload, state)
+	task, err := CreateSystemTask("test_maintenance_worker", payload, state)
 	require.NoError(t, err)
 	require.NotNil(t, task.ActiveKey)
-	assert.Equal(t, SystemTaskTypeLogCleanup, *task.ActiveKey)
+	assert.Equal(t, "test_maintenance_worker", *task.ActiveKey)
 
 	var decodedPayload testSystemTaskPayload
 	require.NoError(t, task.DecodePayload(&decodedPayload))
 	assert.Equal(t, payload, decodedPayload)
 
-	activeTask, err := GetActiveSystemTask(SystemTaskTypeLogCleanup)
+	activeTask, err := GetActiveSystemTask("test_maintenance_worker")
 	require.NoError(t, err)
 	require.NotNil(t, activeTask)
 	assert.Equal(t, task.TaskID, activeTask.TaskID)
 
 	runnerID := "runner-a"
-	claimedTask, claimed, err := ClaimSystemTask(task.ID, SystemTaskTypeLogCleanup, runnerID, common.GetTimestamp()+60)
+	claimedTask, claimed, err := ClaimSystemTask(task.ID, "test_maintenance_worker", runnerID, common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -224,11 +224,11 @@ func TestSystemTaskCreateAndActiveLifecycle(t *testing.T) {
 	require.NotNil(t, finishedTask)
 	assert.Nil(t, finishedTask.ActiveKey)
 
-	activeTask, err = GetActiveSystemTask(SystemTaskTypeLogCleanup)
+	activeTask, err = GetActiveSystemTask("test_maintenance_worker")
 	require.NoError(t, err)
 	require.Nil(t, activeTask)
 
-	_, err = CreateSystemTask(SystemTaskTypeLogCleanup, payload, state)
+	_, err = CreateSystemTask("test_maintenance_worker", payload, state)
 	require.NoError(t, err)
 }
 
@@ -236,12 +236,12 @@ func TestSystemTaskActiveKeyPreventsDuplicateActiveRun(t *testing.T) {
 	truncateTables(t)
 
 	payload := testSystemTaskPayload{TargetTimestamp: 1000, BatchSize: 100}
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, payload, testSystemTaskState{})
+	task, err := CreateSystemTask("test_maintenance_worker", payload, testSystemTaskState{})
 	require.NoError(t, err)
-	_, err = CreateSystemTask(SystemTaskTypeLogCleanup, payload, testSystemTaskState{})
+	_, err = CreateSystemTask("test_maintenance_worker", payload, testSystemTaskState{})
 	require.Error(t, err)
 
-	activeTask, err := GetActiveSystemTask(SystemTaskTypeLogCleanup)
+	activeTask, err := GetActiveSystemTask("test_maintenance_worker")
 	require.NoError(t, err)
 	require.NotNil(t, activeTask)
 	assert.Equal(t, task.TaskID, activeTask.TaskID)
@@ -251,15 +251,15 @@ func TestSystemTaskLockPreventsConcurrentClaim(t *testing.T) {
 	truncateTables(t)
 
 	payload := testSystemTaskPayload{TargetTimestamp: 1000, BatchSize: 100}
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, payload, testSystemTaskState{})
+	task, err := CreateSystemTask("test_maintenance_worker", payload, testSystemTaskState{})
 	require.NoError(t, err)
-	secondTask := createLegacyPendingSystemTask(t, SystemTaskTypeLogCleanup)
+	secondTask := createLegacyPendingSystemTask(t, "test_maintenance_worker")
 
-	claimedTask, claimed, err := ClaimSystemTask(task.ID, SystemTaskTypeLogCleanup, "runner-a", common.GetTimestamp()+60)
+	claimedTask, claimed, err := ClaimSystemTask(task.ID, "test_maintenance_worker", "runner-a", common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
-	_, claimed, err = ClaimSystemTask(secondTask.ID, SystemTaskTypeLogCleanup, "runner-b", common.GetTimestamp()+60)
+	_, claimed, err = ClaimSystemTask(secondTask.ID, "test_maintenance_worker", "runner-b", common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.False(t, claimed)
 
@@ -274,9 +274,9 @@ func TestSystemTaskLockPreventsConcurrentClaim(t *testing.T) {
 func TestExpiredSystemTaskLockFailsOldRunAndClaimsLegacyPendingRun(t *testing.T) {
 	truncateTables(t)
 
-	first, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	first, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
-	_, claimed, err := ClaimSystemTask(first.ID, SystemTaskTypeLogCleanup, "runner-a", common.GetTimestamp()+60)
+	_, claimed, err := ClaimSystemTask(first.ID, "test_maintenance_worker", "runner-a", common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -284,8 +284,8 @@ func TestExpiredSystemTaskLockFailsOldRunAndClaimsLegacyPendingRun(t *testing.T)
 		Where("task_id = ?", first.TaskID).
 		Update("locked_until", common.GetTimestamp()-1).Error)
 
-	second := createLegacyPendingSystemTask(t, SystemTaskTypeLogCleanup)
-	claimedTask, claimed, err := ClaimSystemTask(second.ID, SystemTaskTypeLogCleanup, "runner-b", common.GetTimestamp()+60)
+	second := createLegacyPendingSystemTask(t, "test_maintenance_worker")
+	claimedTask, claimed, err := ClaimSystemTask(second.ID, "test_maintenance_worker", "runner-b", common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 	assert.Equal(t, second.TaskID, claimedTask.TaskID)
@@ -302,9 +302,9 @@ func TestExpiredSystemTaskLockFailsOldRunAndClaimsLegacyPendingRun(t *testing.T)
 func TestExpireStaleSystemTaskLockFailsOldRunAndAllowsNewRun(t *testing.T) {
 	truncateTables(t)
 
-	first, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	first, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
-	_, claimed, err := ClaimSystemTask(first.ID, SystemTaskTypeLogCleanup, "runner-a", common.GetTimestamp()+60)
+	_, claimed, err := ClaimSystemTask(first.ID, "test_maintenance_worker", "runner-a", common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -325,7 +325,7 @@ func TestExpireStaleSystemTaskLockFailsOldRunAndAllowsNewRun(t *testing.T) {
 	require.NoError(t, DB.Model(&SystemTaskLock{}).Where("task_id = ?", first.TaskID).Count(&lockCount).Error)
 	assert.Equal(t, int64(0), lockCount)
 
-	second, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	second, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
 	require.NotEqual(t, first.TaskID, second.TaskID)
 }
@@ -418,11 +418,11 @@ func TestGetLatestSystemTasks(t *testing.T) {
 func TestRenewSystemTaskLock(t *testing.T) {
 	truncateTables(t)
 
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	task, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
 
 	runnerID := "runner-a"
-	_, claimed, err := ClaimSystemTask(task.ID, SystemTaskTypeLogCleanup, runnerID, common.GetTimestamp()+60)
+	_, claimed, err := ClaimSystemTask(task.ID, "test_maintenance_worker", runnerID, common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -444,11 +444,11 @@ func TestRenewSystemTaskLock(t *testing.T) {
 func TestFinishSystemTaskRetainsExecutor(t *testing.T) {
 	truncateTables(t)
 
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	task, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
 
 	runnerID := "node-1-abc123"
-	_, claimed, err := ClaimSystemTask(task.ID, SystemTaskTypeLogCleanup, runnerID, common.GetTimestamp()+60)
+	_, claimed, err := ClaimSystemTask(task.ID, "test_maintenance_worker", runnerID, common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -468,11 +468,11 @@ func TestFinishSystemTaskRetainsExecutor(t *testing.T) {
 func TestSystemTaskUpdatesRequireCurrentLock(t *testing.T) {
 	truncateTables(t)
 
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	task, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
 
 	runnerID := "runner-a"
-	_, claimed, err := ClaimSystemTask(task.ID, SystemTaskTypeLogCleanup, runnerID, common.GetTimestamp()+60)
+	_, claimed, err := ClaimSystemTask(task.ID, "test_maintenance_worker", runnerID, common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -487,11 +487,11 @@ func TestSystemTaskUpdatesRequireCurrentLock(t *testing.T) {
 func TestSystemTaskUpdatesRequireUnexpiredLock(t *testing.T) {
 	truncateTables(t)
 
-	task, err := CreateSystemTask(SystemTaskTypeLogCleanup, nil, nil)
+	task, err := CreateSystemTask("test_maintenance_worker", nil, nil)
 	require.NoError(t, err)
 
 	runnerID := "runner-a"
-	_, claimed, err := ClaimSystemTask(task.ID, SystemTaskTypeLogCleanup, runnerID, common.GetTimestamp()+60)
+	_, claimed, err := ClaimSystemTask(task.ID, "test_maintenance_worker", runnerID, common.GetTimestamp()+60)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
@@ -514,7 +514,7 @@ func TestUpdateSystemTaskStateIdenticalPayloadDoesNotLoseLock(t *testing.T) {
 	// even before the fix. The MySQL regression is covered by
 	// TestUpdateSystemTaskStateIdenticalPayloadDoesNotLoseLockConfiguredDatabases.
 	truncateTables(t)
-	runUpdateSystemTaskStateIdenticalPayloadKeepsLock(t, SystemTaskTypeLogCleanup)
+	runUpdateSystemTaskStateIdenticalPayloadKeepsLock(t, "test_maintenance_worker")
 }
 
 func runUpdateSystemTaskStateIdenticalPayloadKeepsLock(t *testing.T, taskType string) {

@@ -122,7 +122,7 @@ func BillingReportDiagnosticDays(ctx context.Context, start, end int64) ([]Billi
 
 func BillingReportDiagnosticLines(ctx context.Context, start, after int64) ([]BillingReportDiagnosticLine, error) {
 	var lines []billingReportLine
-	err := DB.WithContext(ctx).Table("billing_report_lines AS l").Select("l.*").
+	err := DB.WithContext(ctx).Table("billing_report_lines AS l").Select("l.*").Where("(l.month_start = ? OR l.month_start IS NULL OR l.month_start = 0)", naturalMonthStartAt(start)).
 		Joins("JOIN billing_report_heads AS h ON h.generation = l.generation").
 		Joins("JOIN billing_report_generations AS g ON g.id = h.generation").
 		Where("h.start = ? AND g.original_replay_version = ? AND l.source_id > ?", start, CustomerOriginalReplayVersion, after).
@@ -218,7 +218,7 @@ func attachPreviousBillingOriginals(db *gorm.DB, previous string, rows []billing
 		return nil
 	}
 	var prior []billingReportLine
-	if err := db.Select("source_id", "customer", "previous_original", "previous_original_missing").Where("generation = ? AND source_id IN ?", previous, ids).Find(&prior).Error; err != nil {
+	if err := billingLinesForGeneration(db, previous).Select("source_id", "customer", "previous_original", "previous_original_missing").Where("generation = ? AND source_id IN ?", previous, ids).Find(&prior).Error; err != nil {
 		return err
 	}
 	byID := make(map[int64]billingReportLine, len(prior))

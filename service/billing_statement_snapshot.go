@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
 
@@ -14,7 +15,7 @@ import (
 // that were true at settlement time. It never evaluates or changes pricing.
 // The snapshot lives under admin_info so ordinary user log responses remove it
 // together with the other administrator-only fields.
-func appendBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
+func appendBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, other *model.LogOther, imageTierInputs ...*billingexpr.TokenParams) {
 	if relayInfo == nil {
 		return
 	}
@@ -22,7 +23,13 @@ func appendBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, other *mod
 	if relayInfo.UsesArkAudioBilling() {
 		denomination = relayInfo.TieredBillingSnapshot.QuotaPerUnit
 	}
-	appendBillingStatementIdentitySnapshotWithMode(other, relayInfo.OriginModelName, relayInfo.GetUpstreamModelName(), "", denomination)
+	snapshot := appendBillingStatementIdentitySnapshotWithMode(other, relayInfo.OriginModelName, relayInfo.GetUpstreamModelName(), "", denomination)
+	// A fixed image tier can be selected by token predicates. Preserve the
+	// normalized evaluation inputs privately for replay, outside usage totals.
+	if snapshot != nil && len(imageTierInputs) > 0 && imageTierInputs[0] != nil {
+		t := imageTierInputs[0]
+		snapshot["billing_tokens"] = map[string]float64{"p": t.P, "c": t.C, "len": t.Len, "cr": t.CR, "cc": t.CC, "cc1h": t.CC1h, "cc12h": t.CC12h, "img": t.Img, "img_cr": t.ImgCR, "img_o": t.ImgO, "ai": t.AI, "ai_cr": t.AICR, "ao": t.AO}
+	}
 }
 
 func appendPerCallBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
@@ -36,16 +43,16 @@ func appendBillingStatementIdentitySnapshot(other *model.LogOther, originModel s
 	appendBillingStatementIdentitySnapshotWithMode(other, originModel, upstreamModel, "")
 }
 
-func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, originModel string, upstreamModel string, explicitMode string, frozenDenomination ...float64) {
+func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, originModel string, upstreamModel string, explicitMode string, frozenDenomination ...float64) map[string]any {
 	if other == nil {
-		return
+		return nil
 	}
 	providerModel := strings.TrimSpace(upstreamModel)
 	if providerModel == "" {
 		providerModel = strings.TrimSpace(originModel)
 	}
 	if providerModel == "" {
-		return
+		return nil
 	}
 	billingMode := "token"
 	if explicitMode == model.BillingReconciliationModePerCall || explicitMode == model.BillingReconciliationModeToken {
@@ -88,4 +95,5 @@ func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, origi
 		}
 	}
 	other.SetAdmin("statement_snapshot", snapshot)
+	return snapshot
 }

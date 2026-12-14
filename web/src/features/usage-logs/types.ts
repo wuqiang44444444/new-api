@@ -327,6 +327,7 @@ export interface LogOtherData {
   billing_mode?: string
   billing_unit?: 'token' | 'request'
   fixed_price?: number
+  completed_image_count?: number
   image_count?: number
   expr_b64?: string
   matched_tier?: string
@@ -453,8 +454,16 @@ export interface LogOtherData {
  */
 export interface LogStatistics {
   quota: number
+  total?: number
+  rpm?: number
+  tpm?: number
+}
+
+export interface UsageLogRate {
   rpm: number
   tpm: number
+  start_timestamp: number
+  end_timestamp: number
 }
 
 // ============================================================================
@@ -680,6 +689,7 @@ export interface GetLogsResponse {
 }
 
 export interface GetLogStatsParams {
+  mode?: 'summary'
   range_count?: boolean
   resolved_log_range?: boolean
   billing_statement?: boolean

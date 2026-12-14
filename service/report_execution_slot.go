@@ -89,9 +89,25 @@ func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Conte
 
 func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run func(context.Context) error) error {
 	resumable, _ := ctx.Value(dailyReportResumableWorkKey{}).(bool)
-	if allowPark && resumable {
+	pages, comparison := model.BillingComparisonRead(ctx)
+	if (allowPark && resumable) || comparison {
 		if err := waitDailyReportBudget(ctx, time.Until(b.nextBatchAt)); err != nil {
 			return b.pressureContextError(err)
+		}
+	}
+	if comparison {
+		// Yield outside the shared slot while online settlement or log writes
+		// are still in flight. Cap the wait even under a continuous write stream.
+		// In a snapshot the normal page spacing already uses up to three
+		// minutes. Bound additional yielding to one minute across both scans.
+		extra := 20 * time.Millisecond
+		if !allowPark && pages > 0 {
+			extra = min(extra, time.Minute/time.Duration(pages))
+		}
+		for ; extra >= 2*time.Millisecond && common.ReportWriteActive(); extra -= 2 * time.Millisecond {
+			if err := waitDailyReportBudget(ctx, 2*time.Millisecond); err != nil {
+				return b.pressureContextError(err)
+			}
 		}
 	}
 	limit := model.DailyReportBatchLimit(ctx)
@@ -110,7 +126,11 @@ func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run fun
 		err := executeSharedReportBatchWithin(ctx, b.validationGate, limit, func(ctx context.Context) error {
 			started := time.Now()
 			err := run(ctx)
-			if allowPark && resumable {
+			if comparison {
+				// Release the slot before the next read waits. The snapshot
+				// deadline still bounds the entire comparison.
+				b.nextBatchAt = time.Now().Add(b.comparisonInterval)
+			} else if allowPark && resumable {
 				// Yield in proportion to database occupancy. Reads and wide
 				// writes both slow down when the foreground budget shrinks.
 				elapsed := time.Since(started)
@@ -121,6 +141,21 @@ func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run fun
 		})
 		if !errors.Is(err, errReportBatchDeferred) {
 			return err
+		}
+		// Periodic calibration can start during the pacing delay, after
+		// the pre-read gate. Guard reads own no snapshot. Wait outside
+		// the slot, then retry admission for the same unread page.
+		if resume := model.BillingReviewResume(ctx); allowPark && resume != nil {
+			if err := b.waitForReview(ctx, resume); err != nil {
+				return err
+			}
+			continue
+		}
+		if comparison && allowPark && b.calibrating {
+			if err := b.gate(ctx); err != nil {
+				return err
+			}
+			continue
 		}
 		if !allowPark || !resumable {
 			if billing, _ := ctx.Value(billingReportCleanupWorkKey{}).(bool); billing && !b.calibrating && !b.pressure {

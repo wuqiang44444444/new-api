@@ -142,6 +142,11 @@ func executeUpstreamExport(ctx context.Context, job *model.CustomerExportJob, fi
 		}
 		cacheCells, cacheNote := csvCacheWrites(language, row.CacheWrites, row.CacheWriteTokens)
 		csvCacheWriteValues(values, cacheCells)
+		if row.BillingMode == model.BillingReconciliationModePerImage {
+			values["input"], values["output"], values["cache_read"] = "", "", ""
+			csvCacheWriteValues(values, [4]string{})
+			cacheNote = ""
+		}
 		var providerNote, replayNote, testNote string
 		if row.ProviderModelFallback {
 			providerNote = csvText(language, "Upstream model not recorded", "上游模型未记录")

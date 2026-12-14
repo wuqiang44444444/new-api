@@ -48,6 +48,10 @@ func TestJDCloudAssetManagement(t *testing.T) {
 	} {
 		t.Run(tc.model+"/"+tc.project, func(t *testing.T) {
 			project := tc.project
+			detailID := assetID
+			if tc.provider == "vy" {
+				detailID = "activated-asset"
+			}
 			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, tc.model)
 			var calls []string
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +61,7 @@ func TestJDCloudAssetManagement(t *testing.T) {
 					var sent dto.ModelArkVideoCreateRequest
 					if assert.NoError(t, common.DecodeJson(r.Body, &sent)) && assert.Len(t, sent.Content, 1) && assert.NotNil(t, sent.Content[0].ImageURL) {
 						assert.Equal(t, tc.model, sent.Model)
-						assert.Equal(t, "asset://"+assetID, sent.Content[0].ImageURL.URL)
+						assert.Equal(t, "asset://"+detailID, sent.Content[0].ImageURL.URL)
 					}
 					_, _ = w.Write([]byte(`{"id":"cgt-round-trip"}`))
 					return
@@ -89,7 +93,7 @@ func TestJDCloudAssetManagement(t *testing.T) {
 					result = map[string]string{"Id": assetID}
 				case "/v1/asset/GetAsset":
 					assert.Equal(t, assetID, body["Id"])
-					result = map[string]string{"Id": assetID, "GroupId": detailGroupID, "Status": "Active"}
+					result = map[string]string{"Id": detailID, "GroupId": detailGroupID, "Status": "Active"}
 				default:
 					t.Errorf("unexpected asset operation %s", r.URL.Path)
 					w.WriteHeader(http.StatusBadRequest)
@@ -140,9 +144,9 @@ func TestJDCloudAssetManagement(t *testing.T) {
 			call(http.MethodPost, "/v1/assets", assetRequest, http.StatusCreated, &asset)
 			require.Equal(t, assetID, asset.ID)
 			call(http.MethodGet, "/v1/assets/"+url.PathEscape(asset.ID)+"?model=customer-video", nil, http.StatusOK, &detail)
-			require.Equal(t, assetID, detail.ID)
+			require.Equal(t, detailID, detail.ID)
 			assert.Equal(t, detailGroupID, detail.AssetGroupID)
-			require.Equal(t, "asset://"+assetID, detail.Reference)
+			require.Equal(t, "asset://"+detailID, detail.Reference)
 			body, err := common.Marshal(map[string]any{"model": "customer-video", "duration": 4, "content": []dto.ModelArkVideoContent{{Type: "image_url", Role: common.GetPointer("reference_image"), ImageURL: &dto.VideoMediaURL{URL: detail.Reference}}}})
 			require.NoError(t, err)
 			require.Contains(t, fx.submitCreateBody(string(body)), "cgt-round-trip")

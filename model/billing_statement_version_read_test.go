@@ -23,30 +23,30 @@ func TestAcquireCorrectionDraftRequiresCurrentBase(t *testing.T) {
 	ctx := context.Background()
 
 	// 未确认任何版本时不能发起更正。
-	_, _, err := AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 999, "r", "n", 7)
+	_, _, err := AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 999, "r", "n", 7)
 	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
 
 	// 确认 v1。
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	markDraftPendingWithVector(t, ctx, 1001, 1756608000, draft)
-	v1, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-c1", "qa", "", 7)
+	markDraftPendingWithVector(t, ctx, 1001, 1756656000, draft)
+	v1, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-c1", "qa", "", 7,confirmationFixture(t,draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.True(t, committed)
 
 	// 基准不是当前确认版：拒绝。
-	_, _, err = AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756608000, "Asia/Shanghai", v1.ID+100, "r", "n", 7)
+	_, _, err = AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756656000, "Asia/Shanghai", v1.ID+100, "r", "n", 7)
 	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
 
 	maintenance, err := BeginBillingStatementMaintenance(ctx, "verify source", 7)
 	require.NoError(t, err)
-	_, _, err = AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756608000, "Asia/Shanghai", v1.ID, "r", "n", 7)
+	_, _, err = AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756656000, "Asia/Shanghai", v1.ID, "r", "n", 7)
 	require.ErrorIs(t, err, ErrBillingStatementMaintenanceActive)
 	_, err = EndBillingStatementMaintenance(ctx, maintenance.Generation, "source verified", 7)
 	require.NoError(t, err)
 
 	// 正确基准：占用成功，原因与备注冻结在草稿上。
-	_, correction, err := AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756608000, "Asia/Shanghai", v1.ID, "补入漏记记录", "内部说明", 7)
+	_, correction, err := AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756656000, "Asia/Shanghai", v1.ID, "补入漏记记录", "内部说明", 7)
 	require.NoError(t, err)
 	require.NotNil(t, correction.CorrectsVersionId)
 	assert.Equal(t, v1.ID, *correction.CorrectsVersionId)
@@ -54,7 +54,7 @@ func TestAcquireCorrectionDraftRequiresCurrentBase(t *testing.T) {
 	assert.Equal(t, "内部说明", correction.InternalNote)
 
 	// 活动草稿存在时不能再次占用。
-	_, _, err = AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756608000, "Asia/Shanghai", v1.ID, "r", "n", 7)
+	_, _, err = AcquireBillingStatementCorrectionDraft(ctx, 1001, 1756656000, "Asia/Shanghai", v1.ID, "r", "n", 7)
 	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
 }
 
@@ -65,9 +65,9 @@ func TestCleanupDraftGuardsAndDeletes(t *testing.T) {
 	ctx := context.Background()
 
 	// 待确认草稿不可清理。
-	_, pending, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, pending, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	markDraftPendingWithVector(t, ctx, 1001, 1756608000, pending)
+	markDraftPendingWithVector(t, ctx, 1001, 1756656000, pending)
 	marked, err := MarkBillingStatementDraftCleaning(ctx, pending.DraftPublicId, 7)
 	require.NoError(t, err)
 	assert.False(t, marked)
@@ -76,7 +76,7 @@ func TestCleanupDraftGuardsAndDeletes(t *testing.T) {
 	assert.Equal(t, BillingStatementVersionPending, still.Status)
 
 	// 失效草稿可清理：标记后事实删除。
-	_, invalid, err := AcquireBillingStatementDraft(ctx, 1002, 1756608000, "Asia/Shanghai", 7)
+	_, invalid, err := AcquireBillingStatementDraft(ctx, 1002, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	require.NoError(t, AbandonBillingStatementDraft(ctx, invalid.DraftPublicId, 7, "test"))
 	marked, err = MarkBillingStatementDraftCleaning(ctx, invalid.DraftPublicId, 7)
@@ -90,7 +90,7 @@ func TestCleanupDraftGuardsAndDeletes(t *testing.T) {
 	assert.Error(t, err) // 已删除
 
 	// 月记录活动草稿指针已释放（放弃时），可重新占用。
-	_, again, err := AcquireBillingStatementDraft(ctx, 1002, 1756608000, "Asia/Shanghai", 7)
+	_, again, err := AcquireBillingStatementDraft(ctx, 1002, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	assert.NotEqual(t, invalid.ID, again.ID)
 }
@@ -100,7 +100,7 @@ func TestVersionStatementReconstruction(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	snapshot, err := FreezeBillingStatementProjection(BillingCustomerStatement{Summary: BillingReconciliationUsage{Requests: 3, GrossQuota: 500, RefundQuota: 100, NetQuota: 400}, Groups: []BillingReconciliationGroupSummary{{Id: 7, Name: "key-7"}}})
 	require.NoError(t, err)

@@ -682,3 +682,107 @@ it('freezes only paused work and retains existing downloads', async () => {
   expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1)
   expect(screen.getByText('Queued')).toBeVisible()
 })
+
+it.each([86400, 30 * 86400])(
+  'downloads a prepared ZIP with a short link for a %s second statement',
+  async (duration) => {
+    const source = jobView({ prepared_archive: true })
+    source.filters.end_timestamp = source.filters.start_timestamp + duration
+    if (!source.artifact) throw new Error('Missing source artifact')
+    const part = source.artifact.files[0]
+    source.artifact.files.push({ ...part, file_name: 'part2.csv' })
+    const ready = jobView({
+      job_id: 'cex_ready',
+      job_type: 'statement_archive',
+      artifact: {
+        ...source.artifact,
+        files: [{ ...part, file_name: 'details.zip' }],
+      },
+    })
+    const url = 'https://downloads.example/details.zip'
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        expect(this.href).toBe(url)
+      })
+    vi.mocked(api.get).mockImplementation(async (path) => {
+      if (path === '/api/billing/exports/cex_ready/download') {
+        return { data: { success: true, data: { files: [{ ...part, url }] } } }
+      }
+      if (path === '/api/billing/exports/cex_ready') {
+        return { data: { success: true, data: ready } }
+      }
+      return { data: { success: true, data: { items: [source] } } }
+    })
+    vi.mocked(api.post).mockResolvedValue({
+      data: {
+        success: true,
+        data: { ...ready, status: 'queued', artifact: undefined },
+      },
+    })
+    await mountDrawer(true)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Download all (ZIP)' })
+    )
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.post).mock.calls[0][0]).toBe(
+      '/api/billing/exports/cex_a/share-archive'
+    )
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/billing/exports/cex_ready/share-link',
+      expect.anything()
+    )
+  }
+)
+
+it('prepares a resumable ZIP without starting a parallel native download', async () => {
+  vi.stubGlobal('showSaveFilePicker', vi.fn())
+  vi.stubGlobal('showOpenFilePicker', vi.fn())
+  try {
+    const source = jobView({ prepared_archive: true })
+    if (!source.artifact) throw new Error('Missing source artifact')
+    const part = source.artifact.files[0]
+    source.artifact.files.push({ ...part, file_name: 'part2.csv' })
+    const ready = jobView({
+      job_id: 'cex_ready',
+      job_type: 'statement_archive',
+      artifact: {
+        ...source.artifact,
+        files: [{ ...part, file_name: 'details.zip' }],
+      },
+    })
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    vi.mocked(api.get).mockImplementation(async (path) => ({
+      data: {
+        success: true,
+        data:
+          path === '/api/billing/exports/cex_ready'
+            ? ready
+            : { items: [source] },
+      },
+    }))
+    vi.mocked(api.post).mockResolvedValue({
+      data: { success: true, data: ready },
+    })
+    await mountDrawer(true)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Prepare ZIP for resumable download',
+      })
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Segmented download' })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Resume from file' })
+    ).toBeEnabled()
+    expect(click).not.toHaveBeenCalled()
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/billing/exports/cex_ready/download'
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

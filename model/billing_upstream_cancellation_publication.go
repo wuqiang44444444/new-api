@@ -60,6 +60,7 @@ func UpstreamCancellationReceiptStates(ctx context.Context, rows []UpstreamCance
 			Where("gen.published = ? AND gen.original_replay_version = ? AND gen.detail_projection_version = ? AND COALESCE(gen.historical_source, '') <> ?",
 				true, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion, dailyReportSourceMissing).
 			Where("head.start >= ? OR head.as_of >= head.start + ?", upstreamCancellationDay(common.GetTimestamp()), billingReportDaySeconds+dailyReportCloseDelay).
+			Where("(line.month_start IN ? OR line.month_start IS NULL)", billingLineMonths(starts)).
 			Where("head.start IN ? AND line.source_id IN ? AND line.upstream LIKE ?", starts, ids, `%"source":"sub2api"%`).
 			Find(&lines).Error; err != nil {
 			return nil, err

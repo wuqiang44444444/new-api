@@ -209,7 +209,7 @@ func InitDB() (err error) {
 			return err
 		}
 		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
+		sqlDB.SetMaxOpenConns(sqlPoolLimit(db))
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
@@ -247,7 +247,10 @@ func InitLogDB() (err error) {
 			if err := MigrateErrorEvents(); err != nil {
 				return err
 			}
-			return migrateBillingStatementLogIndex(LOG_DB)
+			if err := migrateBillingStatementLogIndex(LOG_DB); err != nil {
+				return err
+			}
+			return prepareLocalReportMonths()
 		}
 		return
 	}
@@ -270,7 +273,7 @@ func InitLogDB() (err error) {
 			return err
 		}
 		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
+		sqlDB.SetMaxOpenConns(sqlPoolLimit(db))
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {

@@ -143,7 +143,13 @@ func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
-	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	ctx := context.WithValue(context.Background(), archiveLogScopeKey{}, archiveLogScope{filter: LogFilter{TokenID: tokenId}, limit: common.MaxRecentItems, byID: true})
+	source, closeSource, err := archiveReadDB(ctx, LOG_DB, "logs", 0, 0, 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	err = source.Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
 	formatUserLogs(logs, 0)
 	return logs, err
 }
@@ -347,6 +353,15 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		return
 	}
 	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
+	log := prepareConsumeLog(c, userId, params)
+	err := createLog(log)
+	if err != nil {
+		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
+	}
+	exportConsumeQuota(log, params)
+}
+
+func prepareConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) *Log {
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
@@ -361,7 +376,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			needRecordIp = true
 		}
 	}
-	log := &Log{
+	return &Log{
 		UserId:           userId,
 		Username:         username,
 		CreatedAt:        createdAt,
@@ -387,11 +402,11 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
-	err := createLog(log)
-	if err != nil {
-		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
-	}
+}
+
+func exportConsumeQuota(log *Log, params RecordConsumeLogParams) {
 	if common.DataExportEnabled {
+		other := params.Other
 		var cacheReadTokens, cacheCreationTokens int
 		if other != nil {
 			cacheReadTokens, _ = other.public["cache_tokens"].(int)
@@ -400,11 +415,11 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			cacheCreationTokens, _ = other.public["cache_write_tokens"].(int)
 		}
 		LogQuotaData(QuotaDataLogParams{
-			UserID:              userId,
-			Username:            username,
+			UserID:              log.UserId,
+			Username:            log.Username,
 			ModelName:           params.ModelName,
 			Quota:               params.Quota,
-			CreatedAt:           createdAt,
+			CreatedAt:           log.CreatedAt,
 			TokenUsed:           params.PromptTokens + params.CompletionTokens,
 			CacheReadTokens:     int64(cacheReadTokens),
 			CacheCreationTokens: int64(cacheCreationTokens),
@@ -520,7 +535,12 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 }
 
 func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := filter.apply(LOG_DB)
+	source, closeSource, err := archiveLogDB(context.Background(), filter, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer closeSource()
+	tx, err := filter.apply(source)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -536,6 +556,7 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 	if err != nil {
 		return nil, 0, err
 	}
+	closeSource()
 	if err := attachUsageLogPageBillingFacts(logs); err != nil {
 		return nil, 0, err
 	}
@@ -589,7 +610,12 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 const logSearchCountLimit = 10000
 
 func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := filter.apply(LOG_DB.Where("logs.user_id = ?", userId))
+	source, closeSource, err := archiveLogDB(context.Background(), filter, userId)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer closeSource()
+	tx, err := filter.apply(source.Where("logs.user_id = ?", userId))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -608,6 +634,7 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 		return nil, 0, common.NewMessage("Failed to query logs")
 	}
 
+	closeSource()
 	if err := attachUsageLogPageBillingFacts(logs); err != nil {
 		return nil, 0, err
 	}
@@ -619,7 +646,16 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 // administrator with role sees it. Rows are read one at a time, so an export
 // never holds the whole result in memory.
 func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	channelNames, err := logExportChannelNames(ctx)
+	if err != nil {
+		return err
+	}
+	source, closeSource, err := archiveLogDB(ctx, filter, 0)
+	if err != nil {
+		return err
+	}
+	defer closeSource()
+	tx, err := filter.apply(source)
 	if err != nil {
 		return err
 	}
@@ -627,18 +663,8 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 	if role >= common.RoleRootUser {
 		visibility = logOtherVisibilityRoot
 	}
-	channelNames := make(map[int]string)
 	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
-		if log.ChannelId != 0 {
-			name, ok := channelNames[log.ChannelId]
-			if !ok {
-				if channel, err := CacheGetChannel(log.ChannelId); err == nil {
-					name = channel.Name
-				}
-				channelNames[log.ChannelId] = name
-			}
-			log.ChannelName = name
-		}
+		log.ChannelName = channelNames[log.ChannelId]
 		log.Other = formatLogOtherJSON(log.Other, visibility)
 		return fn(log)
 	})
@@ -647,7 +673,12 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 // StreamUserLogs is StreamAllLogs for one user's own logs, shaped like the
 // user log list.
 func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
-	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
+	source, closeSource, err := archiveLogDB(ctx, filter, userId)
+	if err != nil {
+		return err
+	}
+	defer closeSource()
+	tx, err := filter.apply(source.Where("logs.user_id = ?", userId))
 	if err != nil {
 		return err
 	}
@@ -688,7 +719,12 @@ type Stat struct {
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, tokenId int, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
+	source, closeSource, err := archiveLogDB(context.Background(), LogFilter{StartTimestamp: startTimestamp, EndTimestamp: endTimestamp}, 0)
+	if err != nil {
+		return stat, err
+	}
+	defer closeSource()
+	tx := source.Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
@@ -739,6 +775,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
 		return stat, common.NewMessage("Failed to query statistics")
 	}
+	closeSource()
 	var rateStat struct {
 		Rpm int
 		Tpm int
@@ -786,48 +823,6 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 	if BillingStatementsPaused() {
 		return 0, ErrBillingStatementMaintenanceActive
 	}
-	if limit <= 0 {
-		limit = 100
-	}
-	if nil != ctx.Err() {
-		return 0, ctx.Err()
-	}
-
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		// ClickHouse DELETE is a heavy mutation that rewrites data parts, so
-		// per-batch mutations would be pathologically slow. Remove all matching
-		// rows in a single synchronous mutation regardless of limit; the reported
-		// count lets the caller's progress loop complete in one pass.
-		total, err := CountOldLog(ctx, targetTimestamp)
-		if err != nil {
-			return 0, err
-		}
-		if total == 0 {
-			return 0, nil
-		}
-		if err := LOG_DB.WithContext(ctx).Exec(
-			"ALTER TABLE logs DELETE WHERE created_at < ? SETTINGS mutations_sync = 1",
-			targetTimestamp,
-		).Error; err != nil {
-			return 0, err
-		}
-		return total, nil
-	}
-
-	// 账单版本固化保留接线（docs/80-dev/2026-09-17 方案 10.6）：同库来源跟踪已接线时（不受功能开关影响），
-	// 在删除同一集合的同事务标记受影响客户月的来源保留状态并递增修订；其余情况保持原有直删。
-	if ShouldTrackBillingStatementRevision() {
-		var affected int64
-		err := DB.Transaction(func(tx *gorm.DB) error {
-			var err error
-			affected, err = DeleteBillingStatementSettlementLogsTx(ctx, tx, targetTimestamp, limit)
-			return err
-		})
-		return affected, err
-	}
-	result := LOG_DB.WithContext(ctx).Where("created_at < ?", targetTimestamp).Limit(limit).Delete(&Log{})
-	if nil != result.Error {
-		return 0, result.Error
-	}
-	return result.RowsAffected, nil
+	// Only verified archive retirement may reclaim a closed partition.
+	return 0, ErrBillingStatementSourceIncomplete
 }

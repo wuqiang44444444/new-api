@@ -10,10 +10,15 @@ import (
 // Pagination bounds memory, not the amount of business history we can explain.
 // Any failed/cancelled read fails the caller instead of certifying a partial scan.
 func countBillingStatementRefundReferences(ctx context.Context, userID, tokenID int, ids []int64) (map[int64]int, error) {
+	// Only the background comparison has a private read-only transaction.
+	// Its repeatable snapshot replaces the live cache and revision counters.
+	if snapshot, ok := ctx.Value(billingComparisonSnapshotKey{}).(*billingComparisonSnapshot); ok {
+		return snapshot.countRefunds(ctx, userID, tokenID, ids)
+	}
 	if BillingStatementsPaused() {
 		return nil, ErrBillingStatementMaintenanceActive
 	}
-	if cache, ok := ctx.Value(billingRefundReferenceCacheKey{}).(*billingRefundReferenceCache); ok && DB != nil && ShouldTrackBillingStatementRevision() {
+	if cache, ok := ctx.Value(billingRefundReferenceCacheKey{}).(*billingRefundReferenceCache); ok && billingRetentionReadable() {
 		return cache.count(ctx, userID, tokenID, ids)
 	}
 	return scanBillingStatementRefundReferences(ctx, userID, tokenID, ids, 0)
@@ -27,7 +32,12 @@ func scanBillingStatementRefundReferences(ctx context.Context, userID, tokenID i
 	for _, id := range ids {
 		counts[id] = 0
 	}
-	query := usageReportLogDB(ctx).WithContext(ctx).Model(&Log{}).
+	source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: LogFilter{TokenID: tokenID, Type: LogTypeRefund}}), usageReportLogDB(ctx), "logs", 0, 0, userID, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	query := source.Model(&Log{}).
 		Where("user_id = ? AND type = ? AND token_id = ?", userID, LogTypeRefund, tokenID)
 	var upperIDs []int64
 	if err := query.Order("id desc").Limit(1).Pluck("id", &upperIDs).Error; err != nil {
@@ -44,7 +54,7 @@ func scanBillingStatementRefundReferences(ctx context.Context, userID, tokenID i
 		}
 		// Start a fresh query so the upper-bound ORDER/LIMIT cannot leak into
 		// forward pagination (GORM chain methods share their statement).
-		if err := usageReportLogDB(ctx).WithContext(ctx).Model(&Log{}).Select("id, other").
+		if err := source.Model(&Log{}).Select("id, other").
 			Where("user_id = ? AND type = ? AND token_id = ? AND id > ? AND id <= ?", userID, LogTypeRefund, tokenID, cursor, upperIDs[0]).
 			Order("id asc").Limit(500).Scan(&batch).Error; err != nil {
 			return nil, err

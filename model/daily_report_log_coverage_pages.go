@@ -55,8 +55,14 @@ func readPostgresDailyReportCoveragePages(ctx context.Context, window dailyRepor
 	var coverage dailyReportDateLogCoverage
 	var billingRevision, usageRevision int64
 	var tx *gorm.DB
+	// A restoration already owns the repeatable-read snapshot for both
+	// projections. The outer comparison owns its commit and rollback.
+	_, shared := ctx.Value(billingComparisonSnapshotKey{}).(*billingComparisonSnapshot)
+	if shared {
+		tx = usageReportLogDB(ctx)
+	}
 	defer func() {
-		if tx != nil {
+		if tx != nil && !shared {
 			tx.Rollback()
 		}
 	}()
@@ -100,6 +106,9 @@ func readPostgresDailyReportCoveragePages(ctx context.Context, window dailyRepor
 			usageRevision += page.UsageRevision
 			coverage.UsagePreviousRows += page.UsagePreviousRows
 			if page.PageRows < dailyReportCoveragePageRows {
+				if shared {
+					return nil
+				}
 				err := tx.Commit().Error
 				tx = nil
 				return err

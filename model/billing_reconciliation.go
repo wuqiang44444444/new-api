@@ -455,19 +455,14 @@ func parseBillingReconciliationLog(log billingReconciliationLog) parsedBillingRe
 		parsed.unavailable = true
 		return parsed
 	}
-	if log.Type == LogTypeConsume && billingBreakdownString(other["billing_event"]) == ArkCacheBillingMode {
-		hour, hourKnown := billingBreakdownNonNegativeInt(other["hour_start"])
-		end, endKnown := billingBreakdownNonNegativeInt(other["hour_end"])
-		if (strings.HasPrefix(log.RequestId, "ark-storage:") || log.RequestId == "") && hourKnown && endKnown &&
-			hour == log.CreatedAt && hour%3600 == 0 && end-hour == 3600 && billingBreakdownString(other["storage_unit"]) == "token_hour" {
-			parsed.isRequest = false
-			parsed.billingMode = ArkCacheBillingMode
-			parsed.cacheWrite.known = true
-			parsed.contractApplicableKnown = true
-			quota := int64(log.Quota)
-			parsed.recordedOriginalQuota = &quota
-			return parsed
-		}
+	if log.Type == LogTypeConsume && isArkStorageCharge(log.RequestId, log.CreatedAt, other) {
+		parsed.isRequest = false
+		parsed.billingMode = ArkCacheBillingMode
+		parsed.cacheWrite.known = true
+		parsed.contractApplicableKnown = true
+		quota := int64(log.Quota)
+		parsed.recordedOriginalQuota = &quota
+		return parsed
 	}
 	cacheReadTokens, cacheReadKnown := billingBreakdownNonNegativeInt(other["cache_tokens"])
 	parsed.cacheReadTokens = cacheReadTokens
@@ -994,6 +989,9 @@ func accumulateProviderBillingLog(target *ProviderBillingUsage, log billingRecon
 		}
 	}
 	target.BillingImageTotals.observe(parsed.billableImageCount, parsed.billableImageApplicable, parsed.isChannelTest)
+	if parsed.billingMode == BillingReconciliationModePerImage {
+		return missing, unitKnown
+	}
 	target.InputTokens += parsed.recordedInputTokens
 	target.OutputTokens += parsed.outputTokens
 	target.CacheReadTokens += parsed.cacheReadTokens

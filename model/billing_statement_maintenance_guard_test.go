@@ -20,12 +20,12 @@ func TestBillingStatementOfflineRepairInvalidatesPendingAndExportReuse(t *testin
 	filters := CustomerExportFilters{StartTimestamp: period, EndTimestamp: period + 100}
 	before, err := CustomerStatementExportSourceVersion(ctx, 11, CustomerExportJobTypeStatementSummary, filters)
 	require.NoError(t, err)
-	require.NotEmpty(t, before)
+	require.Empty(t, before)
 	maintenance, err := BeginBillingStatementMaintenance(ctx, "approved offline correction", 7)
 	require.NoError(t, err)
 	_, _, err = AcquireBillingStatementDraft(ctx, 12, period, "Asia/Shanghai", 7)
 	require.ErrorIs(t, err, ErrBillingStatementMaintenanceActive)
-	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "during", "", "", 7)
+	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "during", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.ErrorIs(t, err, ErrBillingStatementMaintenanceActive)
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 		return RequireBillingStatementMaintenanceTx(tx, maintenance.Generation)
@@ -40,10 +40,10 @@ func TestBillingStatementOfflineRepairInvalidatesPendingAndExportReuse(t *testin
 	}))
 	_, _, err = AcquireBillingStatementDraft(ctx, 12, period, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "after", "", "", 7)
-	require.ErrorIs(t, err, ErrBillingStatementVersionConflict)
+	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "after", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
+	require.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
 	assert.False(t, committed)
 	after, err := CustomerStatementExportSourceVersion(ctx, 11, CustomerExportJobTypeStatementSummary, filters)
 	require.NoError(t, err)
-	assert.NotEqual(t, before, after)
+	assert.Empty(t, after)
 }

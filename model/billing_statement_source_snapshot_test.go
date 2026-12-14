@@ -29,7 +29,7 @@ func setupBillingSourceSnapshotTestDB(t *testing.T) *gorm.DB {
 		t.Cleanup(func() { require.NoError(t, pool.Close()) })
 		DB, LOG_DB = db, db
 		require.NoError(t, migrateBillingStatementVersionDB())
-		require.NoError(t, InitBillingStatementSourceTracking())
+
 		require.NoError(t, db.AutoMigrate(&Log{}))
 	}
 	require.NoError(t, db.AutoMigrate(&Task{}))
@@ -210,7 +210,8 @@ func TestBillingSourceReviewSaveIgnoresOnlyUnrelatedConcurrentFunding(t *testing
 			require.True(t, wrote)
 			require.NoError(t, writeErr)
 			if inMonth {
-				assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
+				require.NoError(t, err)
+				assert.ErrorIs(t, VerifyBillingStatementRetention(ctx, 91, start), ErrBillingStatementSourceIncomplete)
 			} else {
 				require.NoError(t, err)
 				assert.NoError(t, VerifyBillingStatementRetention(ctx, 91, start))

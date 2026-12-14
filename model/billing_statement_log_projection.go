@@ -31,6 +31,9 @@ func setBillingLogFacts(log *Log, row CustomerExportRow) error {
 	if common.UnmarshalJsonStr(log.Other, &other) != nil || other == nil {
 		other = make(map[string]json.RawMessage)
 	}
+	if row.BillingMode == BillingReconciliationModePerImage {
+		log.PromptTokens, log.CompletionTokens = 0, 0
+	}
 	raw, err := common.Marshal(row)
 	if err != nil {
 		return err

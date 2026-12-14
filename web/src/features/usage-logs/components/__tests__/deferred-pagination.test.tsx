@@ -60,7 +60,15 @@ async function renderLogs(
     if (url.startsWith('/api/log/console/stat?')) {
       requests.push(new URL(url, 'http://localhost').searchParams)
       if (behavior === 'legacy-stat') return { status: 404, data: {} }
-      data = { quota: 0, rpm: 0, tpm: 0, total: 41 }
+      data =
+        requests.at(-1)?.get('mode') === 'rate'
+          ? {
+              rpm: 18,
+              tpm: 427,
+              start_timestamp: 1788840100,
+              end_timestamp: 1788840160,
+            }
+          : { quota: 0, total: 41 }
     } else if (
       url.startsWith('/api/log/console/page?') ||
       url.startsWith('/api/log?')
@@ -194,10 +202,11 @@ it('uses the displayed range for range statistics even when the route has no dat
     screen.getByRole('button', { name: 'View range statistics' })
   )
   await screen.findByText('Total Count')
-  const stats = requests.find((params) => params.get('range_count') === 'true')
+  const stats = requests.find((params) => params.get('mode') === 'summary')
   expect(stats?.get('start_timestamp')).toBe('1788700000')
   expect(stats?.get('end_timestamp')).toBe('1788840000')
   expect(stats?.get('resolved_log_range')).toBe('true')
+  expect(stats?.has('range_count')).toBe(false)
 })
 
 it('restarts at the first page after reopening an expired count snapshot', async () => {
@@ -294,7 +303,7 @@ it('does not try the old statistics endpoint after the new route returns 404', a
     'Range statistics are temporarily unavailable.'
   )
   expect(screen.queryByText('Total Count')).toBeNull()
-  const stats = requests.find((params) => params.get('range_count') === 'true')
+  const stats = requests.find((params) => params.get('mode') === 'summary')
   expect(stats?.get('start_timestamp')).toBe('1788700000')
   expect(stats?.get('end_timestamp')).toBe('1788840000')
   expect(
@@ -322,8 +331,29 @@ it('sends a pasted Request ID without implicit dates and displays the searched r
     screen.getByRole('button', { name: 'View range statistics' })
   )
   await screen.findByText('Total Count')
-  const stats = requests.find((params) => params.get('range_count') === 'true')
+  const stats = requests.find((params) => params.get('mode') === 'summary')
   expect(stats?.get('request_id')).toBe('old-request')
   expect(stats?.get('start_timestamp')).toBe('1788700000')
   expect(stats?.get('end_timestamp')).toBe('1788840000')
+})
+
+it('keeps the admin rate reading across paging and range statistics without refreshing it', async () => {
+  const user = userEvent.setup()
+  const requests = await renderLogs()
+  await user.click(await screen.findByRole('button', { name: 'Refresh rates' }))
+  expect(await screen.findByText('427')).toBeVisible()
+  await user.click(
+    await screen.findByRole('button', { name: 'Go to next page' })
+  )
+  await screen.findByText('Page 2')
+  await user.click(
+    screen.getByRole('button', { name: 'View range statistics' })
+  )
+  await screen.findByText('Total Count')
+  expect(screen.getByText('427')).toBeVisible()
+  expect(
+    requests
+      .filter((params) => params.has('mode'))
+      .map((params) => params.get('mode'))
+  ).toEqual(['rate', 'summary'])
 })

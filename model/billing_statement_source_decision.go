@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -201,12 +200,6 @@ func RecordBillingSourceReviewDecision(ctx context.Context, user int, start, end
 
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Same lock order as source verification and formal confirmation.
-		if _, err := lockBillingStatementMaintenanceTx(ctx, tx); err != nil {
-			return err
-		}
-		if err := lockBillingSourceUser(tx, user); err != nil {
-			return err
-		}
 		if err := lockBillingSourceReview(ctx, tx, r); err != nil {
 			return err
 		}
@@ -295,7 +288,7 @@ func RecordBillingSourceReviewDecision(ctx context.Context, user int, start, end
 		}
 		// Changed decisions revoke prior completeness and unconfirmed drafts, but do
 		// not pretend that the underlying log/task evidence changed.
-		if err := IncrementBillingStatementRevisionTx(tx, fmt.Sprintf("cm:%d:%d", user, start)); err != nil {
+		if err := tx.Model(&BillingStatementRetention{}).Where("user_id=? AND period_start=? AND status IN ?", user, start, []BillingStatementRetentionStatus{BillingStatementRetentionIntact, BillingStatementRetentionNone}).Update("status", BillingStatementRetentionUnknown).Error; err != nil {
 			return err
 		}
 		return tx.Create(&BillingStatementAudit{Action: "review_source_issue", ActorId: actor, IdempotencyKey: billingSourceReviewKey(user, start), Reason: string(raw), Result: recorded.Status, CreatedAt: recorded.CreatedAt}).Error

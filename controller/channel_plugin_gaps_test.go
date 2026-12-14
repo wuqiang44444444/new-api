@@ -387,7 +387,7 @@ func TestGapsUpdateAllBalancesRunsAsASystemTask(t *testing.T) {
 	assert.Equal(t, "failed", lost.Status, "a run that loses its lease fails")
 	assert.Equal(t, context.Canceled.Error(), lost.Error)
 
-	other, err := model.CreateSystemTask(model.SystemTaskTypeLogCleanup, nil, nil)
+	other, err := model.CreateSystemTask(model.SystemTaskTypeChannelTest, nil, nil)
 	require.NoError(t, err)
 	response, _ = progress(t, other.TaskID)
 	assert.False(t, response.Success)

@@ -346,6 +346,14 @@ function BillingBreakdown(props: {
         })
       }
     }
+  } else if (facts?.billing_mode === 'per_image') {
+    rows.push({ label: t('Billing Mode'), value: t('Per image') })
+    if (other.model_price != null) {
+      rows.push({
+        label: t('Price per image'),
+        value: fmtPrice(other.model_price),
+      })
+    }
   } else if (isPerCall) {
     rows.push({ label: t('Billing Mode'), value: t('Per-call') })
     if (other.model_price != null) {
@@ -438,6 +446,7 @@ function BillingBreakdown(props: {
   if (
     !explanation?.lines.length &&
     !isTieredExpr &&
+    facts?.billing_mode !== 'per_image' &&
     (isClaude || hasCacheWrite12h) &&
     hasAnyCacheTokens(other)
   ) {
@@ -539,6 +548,17 @@ function BillingBreakdown(props: {
     })
   }
 
+  if (facts?.billing_mode === 'per_image') {
+    rows.push({
+      label: t('Images generated'),
+      value: other.completed_image_count ?? t('Not recorded'),
+    })
+    rows.push({
+      label: t('Billable image count'),
+      value: facts.billable_image_count ?? t('Not recorded'),
+    })
+  }
+
   if (isAdmin && other.admin_info) {
     rows.push({
       label: t('Billing Path'),
@@ -556,6 +576,7 @@ function BillingBreakdown(props: {
   return (
     <DetailSection label={t('Billing Details')}>
       {isTieredExpr &&
+        other.billing_facts?.billing_mode !== 'per_image' &&
         !other.usage_facts &&
         !taskCost &&
         other.billing_unit !== 'request' && (
@@ -1673,9 +1694,11 @@ function FullLogDetailsDialog(props: DetailsDialogProps) {
           )}
 
         {/* Token breakdown (for consume/error types with token data) */}
-        {isDisplayableType(props.log.type) && other && (
-          <TokenBreakdown log={props.log} other={other} />
-        )}
+        {isDisplayableType(props.log.type) &&
+          other &&
+          other.billing_facts?.billing_mode !== 'per_image' && (
+            <TokenBreakdown log={props.log} other={other} />
+          )}
 
         {/* Billing breakdown (consume type) */}
         {isConsume && !isViolation && (
@@ -1689,12 +1712,13 @@ function FullLogDetailsDialog(props: DetailsDialogProps) {
         {/* Tiered pricing breakdown (when billing_mode is tiered_expr) */}
         {isTieredBilling && other?.expr_b64 && (
           <DetailSection label={t('Dynamic Pricing')}>
-            {other.image_count !== undefined && (
-              <DetailRow
-                label={t('Billable image count')}
-                value={other.image_count}
-              />
-            )}
+            {other.billing_facts?.billing_mode !== 'per_image' &&
+              other.image_count !== undefined && (
+                <DetailRow
+                  label={t('Billable image count')}
+                  value={other.image_count}
+                />
+              )}
             <DynamicPricingBreakdown
               imageGeneration={
                 other.request_path === '/v1/images/generations' ||

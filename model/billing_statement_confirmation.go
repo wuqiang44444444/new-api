@@ -18,7 +18,18 @@ type BillingStatementIntegrity struct {
 
 // 核验只接受已建立的来源保留事实，不把“现在的明细与汇总相等”当作历史完整证明。
 func VerifyBillingStatementRetention(ctx context.Context, userId int, periodStart int64) error {
-	return verifyBillingStatementRetentionTx(ctx, DB, userId, periodStart)
+	r, err := GetBillingStatementRetention(ctx, userId, periodStart)
+	if err != nil {
+		return err
+	}
+	status, err := BillingStatementEffectiveRetention(ctx, r)
+	if err != nil {
+		return err
+	}
+	if status != BillingStatementRetentionIntact && status != BillingStatementRetentionNone {
+		return ErrBillingStatementSourceIncomplete
+	}
+	return nil
 }
 func verifyBillingStatementRetentionTx(ctx context.Context, tx *gorm.DB, userId int, periodStart int64) error {
 	var retention BillingStatementRetention
@@ -36,9 +47,6 @@ func verifyBillingStatementRetentionTx(ctx context.Context, tx *gorm.DB, userId 
 }
 
 func verifyBillingStatementConfirmationTx(ctx context.Context, tx *gorm.DB, v *BillingStatementVersion, acknowledged string) error {
-	if err := verifyArkCacheStatementSource(tx.WithContext(ctx), v.UserId, v.PeriodStart, v.PeriodEndExclusive); err != nil {
-		return err
-	}
 	if err := verifyBillingStatementRetentionTx(ctx, tx, v.UserId, v.PeriodStart); err != nil {
 		return err
 	}

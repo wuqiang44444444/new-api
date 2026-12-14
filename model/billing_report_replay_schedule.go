@@ -24,13 +24,36 @@ func DiscoverCustomerOriginalReplayDays(ctx context.Context, today, now int64) (
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	var ready []int64
 	if err := db.Model(&billingReportRebuild{}).
-		Where("start < ?", today).
+		Where("start < ? AND COALESCE(check_after,0)<=?", today, now).
 		Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = billing_report_rebuilds.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now).
 		Limit(1).Pluck("start", &ready).Error; err != nil || len(ready) > 0 {
 		return len(ready) > 0, err
 	}
+	// A surviving head or observation is durable evidence of a
+	// missing projection even if its logs were removed after discovery.
+	var gap int64
+	err := db.Table("(SELECT start FROM billing_report_heads UNION SELECT start FROM usage_report_days UNION SELECT start FROM billing_report_observations) d").
+		Select("d.start").Joins("LEFT JOIN billing_report_heads h ON h.start=d.start").Joins("LEFT JOIN usage_report_days u ON u.start=d.start").
+		Where("d.start<? AND (h.start IS NULL OR u.start IS NULL)", today-dailyReportLookbackSeconds).
+		Where("u.start IS NULL OR u.meter_version=?", usageReportMeterVersion).
+		Where("h.start IS NULL OR EXISTS (SELECT 1 FROM billing_report_generations g WHERE g.id=h.generation AND g.original_replay_version=? AND g.detail_projection_version=?)", CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion).
+		Where("NOT EXISTS (SELECT 1 FROM billing_report_rebuilds r WHERE r.start=d.start)").
+		Where("NOT EXISTS (SELECT 1 FROM daily_report_stages s WHERE s.start=d.start)").
+		Where("NOT EXISTS (SELECT 1 FROM daily_report_retries r WHERE r.start=d.start AND "+currentDailyReportRetry+" AND r.retry_at>?)", usageReportMeterVersion, billingReportReleaseVersion, now).
+		Order("d.start").Limit(1).Scan(&gap).Error
+	if err != nil {
+		return false, err
+	}
+	if gap != 0 {
+		return true, db.Transaction(func(tx *gorm.DB) error {
+			if err := lockReportHeads(tx, []int64{gap}); err != nil {
+				return err
+			}
+			return queueMissingReportDay(tx, gap)
+		})
+	}
 	cursor := billingReportSourceCursor{ID: billingReportReplayCursorID}
-	err := db.Where("id = ?", cursor.ID).Take(&cursor).Error
+	err = db.Where("id = ?", cursor.ID).Take(&cursor).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		cursor.OriginalReplayVersion, cursor.DetailProjectionVersion, cursor.ReplayBefore =
 			CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion, today
@@ -50,7 +73,13 @@ func DiscoverCustomerOriginalReplayDays(ctx context.Context, today, now int64) (
 		before = today
 	}
 	if before == 0 {
-		return discoverRestoredReportDay(ctx, db, cursor, today, now)
+		found, err := discoverRestoredReportDay(ctx, db, cursor, today, now)
+		if err != nil || found || cursor.HistoryReviewAt > now {
+			return found, err
+		}
+		// Revisit retained source dates even after version discovery completed.
+		// Only date keys are scanned; a complete day never enters the build queue.
+		before = today - dailyReportLookbackSeconds + 86400
 	}
 	var candidate int64
 	if err := db.Table("billing_report_heads AS h").Select("h.start").
@@ -85,6 +114,11 @@ func DiscoverCustomerOriginalReplayDays(ctx context.Context, today, now int64) (
 			before = candidate
 			break
 		}
+		// Yesterday's missing projections belong to the joint initial run.
+		// Version replay must never turn a first publication into a forced refresh.
+		if before == today-billingReportDaySeconds {
+			continue
+		}
 		var current int64
 		if err := db.Table("billing_report_heads AS h").
 			Joins("JOIN billing_report_generations g ON g.id = h.generation").
@@ -106,18 +140,38 @@ func DiscoverCustomerOriginalReplayDays(ctx context.Context, today, now int64) (
 	if before != candidate {
 		candidate = 0 // The bounded scan will resume above the old head next cycle.
 	}
+	reviewAt := cursor.HistoryReviewAt
+	if before == 0 {
+		reviewAt = today + 86400
+	}
 	err = db.Transaction(func(tx *gorm.DB) error {
+		if candidate > 0 {
+			if err := lockReportHeads(tx, []int64{candidate}); err != nil {
+				return err
+			}
+		}
 		result := tx.Model(&cursor).
 			Where("COALESCE(original_replay_version, 0) = ? AND COALESCE(detail_projection_version, 0) = ? AND replay_before = ?",
 				cursor.OriginalReplayVersion, cursor.DetailProjectionVersion, cursor.ReplayBefore).
 			Updates(map[string]any{"original_replay_version": CustomerOriginalReplayVersion,
 				"detail_projection_version": CustomerBillingDetailProjectionVersion, "replay_before": before,
-				"restoration_before": 0, "restoration_review_at": 0})
+				"history_review_at": reviewAt})
 		if result.Error != nil || result.RowsAffected != 1 || candidate == 0 {
 			return result.Error
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&billingReportRebuild{Start: candidate, RequestedAt: time.Now().UnixNano(), OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion}).Error
+		return queueMissingReportDay(tx, candidate)
 	})
 	return before != 0, err
+}
+
+func queueMissingReportDay(tx *gorm.DB, start int64) error {
+	// An existing checkpoint retains its revision until takeover.
+	var stages int64
+	if err := tx.Model(&dailyReportStage{}).Where("start=?", start).Count(&stages).Error; err != nil {
+		return err
+	}
+	if stages > 0 {
+		return nil
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&billingReportRebuild{Start: start, RequestedAt: time.Now().UnixNano(), OriginalReplayVersion: CustomerOriginalReplayVersion, DetailProjectionVersion: CustomerBillingDetailProjectionVersion}).Error
 }

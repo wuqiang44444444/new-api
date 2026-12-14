@@ -139,6 +139,8 @@ func TestBillingSourceReviewReleasesProcessedHistoryPages(t *testing.T) {
 	db := setupBillingStatementVersionTestDB(t)
 	require.NoError(t, db.AutoMigrate(&Task{}))
 	const start, end = int64(1785513600), int64(1788191999)
+	// The task keeps cross-period evidence relevant even without a monthly log.
+	require.NoError(t, db.Create(&Task{UserId: 91, AppID: 40, TaskID: "history", CreatedAt: start + 1}).Error)
 	rows := make([]Log, 501)
 	for i := range rows {
 		rows[i] = Log{UserId: 91, TokenId: 40, CreatedAt: start - 1, Type: LogTypeConsume, Quota: 1, PromptTokens: 1}

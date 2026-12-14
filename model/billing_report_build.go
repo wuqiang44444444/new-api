@@ -15,10 +15,47 @@ import (
 
 type BillingReportExplain func(*Log, *CustomerExportRow)
 
+var errDailyReportArchived = fmt.Errorf("daily report month archived: %w", errArchiveIntegrity)
+
+func checkDailyReportArchive(db *gorm.DB, start int64) error {
+	// Do not publish a replacement computed only from unsealed late events.
+	if db.Dialector.Name() == "postgres" && start < time.Unix(naturalMonthStartAt(time.Now().Unix()), 0).In(UsageAnalyticsZone()).AddDate(0, -3, 0).Unix() {
+		var installed bool
+		if err := db.Raw("SELECT to_regclass('public.month_archive_routes') IS NOT NULL").Scan(&installed).Error; err != nil {
+			return err
+		}
+		if installed {
+			var cold bool
+			if err := db.Raw("SELECT EXISTS(SELECT FROM month_archive_routes WHERE month=? AND state IN ('detached','released'))", naturalMonthStartAt(start)).Scan(&cold).Error; err != nil {
+				return err
+			}
+			if cold {
+				return errDailyReportArchived
+			}
+		}
+	}
+	return nil
+}
+
 func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID string, gate func(context.Context) error, explain BillingReportExplain) error {
 	if BillingStatementsPaused() {
 		return ErrBillingStatementMaintenanceActive
 	}
+	if check := restorationFor(ctx, DailyReportScope{Start: start, Kind: DailyReportBilling}); check != nil {
+		if check.observed.Generation != "" {
+			return nil
+		}
+		return projectBillingReportDay(ctx, start, taskID, runnerID, gate, explain, nil)
+	}
+	if same, err := recheckBillingDay(ctx, start, gate, explain); err != nil || same {
+		return err
+	}
+	return projectBillingReportDay(ctx, start, taskID, runnerID, gate, explain, nil)
+}
+
+// A comparison consumes the very same projected lines as the publisher. It
+// never allocates a stage or writes a generation, checkpoint or summary.
+func projectBillingReportDay(ctx context.Context, start int64, taskID, runnerID string, gate func(context.Context) error, explain BillingReportExplain, comparison *billingDayComparison) error {
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	buildTime := time.Now()
 	now := buildTime.Unix()
@@ -26,6 +63,9 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	day := time.Unix(start, 0).In(UsageAnalyticsZone())
 	if day.Hour() != 0 || day.Minute() != 0 || day.Second() != 0 || start > now {
 		return errors.New("invalid billing report date")
+	}
+	if err := checkDailyReportArchive(db, start); err != nil {
+		return err
 	}
 	if gate == nil {
 		gate = usageReportBeforeBatch
@@ -74,7 +114,14 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	detailStarted := attemptStarted
 	var prefixRows int64
 	var checkpoint *billingReportCheckpoint
-	if lowPriorityDailyReport(ctx) {
+	if comparison != nil {
+		if err := comparison.baseline(ctx, db, prior, generation); err != nil {
+			return err
+		}
+		if comparison.target != nil {
+			comparison.Previous, comparison.previousRows = comparison.target.Generation, comparison.target.SourceRows
+		}
+	} else if lowPriorityDailyReport(ctx) {
 		checkpoint, err = beginBillingReportCheckpoint(ctx, db, &generation, prior.Generation, dependencies, taskID, runnerID, buildTime)
 		if err != nil {
 			return err
@@ -106,7 +153,10 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 		projections[row.ChannelID] = &p
 	}
 
-	pending := make(map[int64]billingReportLine)
+	// The upstream evidence buffer drains the entire batch in order.
+	// Reuse its companion rows instead of boxing a wide line per log.
+	pending := make(map[int64]int)
+	var buffered []billingReportLine
 	var writes []billingReportLine
 	var issueRows int64
 	if checkpoint != nil && checkpoint.stage.IssueRows != nil {
@@ -115,9 +165,24 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	writeBytes := 0
 	const detailBatchBytes = 128 * 1024
 	writeBatchSize := dailyReportWriteBatchSize(ctx, 100)
+	if comparison != nil {
+		// Keep comparison reads independent of the 25-row write budget.
+		// Only isolated tests override the measured foreground-safe size.
+		writeBatchSize = 128
+		if limit, _ := ctx.Value(comparisonLimitKey{}).(int); limit > 0 && limit <= 256 {
+			writeBatchSize = limit
+		}
+	}
 	flushWrites := func() error {
 		if len(writes) == 0 {
 			return nil
+		}
+		if comparison != nil {
+			err := comparison.compare(ctx, db, writes)
+			clear(writes)
+			writes = writes[:0]
+			writeBytes = 0
+			return err
 		}
 		if err := beforeDailyReportWrite(ctx, len(writes)); err != nil {
 			return err
@@ -136,6 +201,7 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 			}
 		}
 		for i := range writes {
+			writes[i].MonthStart = month
 			if writes[i].hasDiagnosticIssue() {
 				issueRows++
 			}
@@ -154,11 +220,16 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 		return err
 	}
 	upstream.coverage.onRow = func(detail UpstreamBillingDetailItem, key providerBillingSummaryKey) error {
-		line, found := pending[detail.RowId]
+		index, found := pending[detail.RowId]
 		if !found {
 			return errors.New("billing report detail has no matching source")
 		}
 		delete(pending, detail.RowId)
+		line := buffered[index]
+		buffered[index] = billingReportLine{}
+		if len(pending) == 0 {
+			buffered = buffered[:0]
+		}
 		detail.ChannelName = projections[key.channelId].ChannelName
 		line.OriginalExact = detail.OriginalExactQuota
 		line.EvidenceTags = billingReportEvidenceTags(detail)
@@ -187,7 +258,20 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 			}
 			writeBytes += size
 		}
-		if rootTask != "" {
+		if comparison != nil {
+			// The comparison is in memory only, before randomized encryption.
+			line.RootTaskRef = rootTask
+			// Bound variable-width candidate data independently of checkpoint
+			// writes. A single oversized event must still be compared in full.
+			const comparisonBytes = 1 << 20
+			size := len(line.Customer) + len(line.Upstream) + len(line.Username) + len(line.TokenName) + len(line.GroupName) + len(line.URLKey) + len(line.RootTaskRef) + len(line.EvidenceTags) + len(line.OriginalExact) + len(line.RequestID) + len(line.CustomerRequestID) + len(line.UpstreamRequestID) + len(line.CustomerModel) + len(line.ProviderModel) + len(line.BillingMode) + len(line.FundGroup) + len(line.ReplayIssue) + len(line.PriceIssue) + 256
+			if len(writes) > 0 && writeBytes+size > comparisonBytes {
+				if err := flushWrites(); err != nil {
+					return err
+				}
+			}
+			writeBytes += size
+		} else if rootTask != "" {
 			line.RootTaskRef, err = common.EncryptShortLivedSecretForScope("billing-report-upstream-task", rootTask)
 			if err != nil {
 				return err
@@ -204,6 +288,11 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	var sourceRevision int64
 	policy := BillingStatementReadPolicy{UpperLogID: &upper, ReadOnlySource: true, BeforeBatch: gate, BatchTimeout: dailyReportBatchTimeout(ctx),
 		ObserveLogRevision: func(revision int64) { sourceRevision += revision }}
+	if comparison != nil && comparison.recheck == nil {
+		// Independent evidence never publishes coverage or price summaries.
+		policy.ObserveLogRevision = nil
+		upstream.observeBasis = nil
+	}
 	err = scanUpstreamBillingFacts(withDailyReportLogOrder(ctx), UpstreamBillingDetailFilter{Start: start, End: end}, policy, func(log Log, fact billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
 		p := projections[log.ChannelId]
 		if p == nil {
@@ -266,7 +355,11 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 			}
 			line.BillableRequests, line.InputTokens, line.OutputTokens = export.RequestCount, export.InputTokens, export.OutputTokens
 		}
-		pending[line.SourceID] = line
+		if _, duplicate := pending[line.SourceID]; duplicate {
+			return errors.New("duplicate billing source")
+		}
+		pending[line.SourceID] = len(buffered)
+		buffered = append(buffered, line)
 		generation.Rows++
 		return upstream.observe(ctx, log, fact, parsed)
 	})
@@ -281,6 +374,11 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	}
 	if err := flushWrites(); err != nil {
 		return err
+	}
+	if comparison != nil {
+		if err := comparison.finish(ctx, generation.Rows); err != nil || comparison.recheck == nil {
+			return err
+		}
 	}
 	logDailyReportPhase(ctx, start, "detail_build", detailStarted, generation.Rows-prefixRows)
 	coverage := dailyReportLogScanCoverage(ctx, generation.Rows, sourceRevision)
@@ -304,6 +402,23 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	for key, recovery := range upstream.coverage.recovered {
 		p := projections[key.item.channelId]
 		p.Tasks = append(p.Tasks, billingReportUpstreamTask{Model: key.item.model, Mode: key.item.mode, Fallback: key.item.fallback, UserID: key.task.userID, TaskID: key.task.taskID, Recovered: &recovery})
+	}
+	if comparison != nil {
+		if comparison.target != nil && comparison.Previous != prior.Generation {
+			previousRows = nil
+			if err := db.Where("generation=?", comparison.Previous).Find(&previousRows).Error; err != nil {
+				return err
+			}
+		}
+		same, err := comparison.sameSummaries(ctx, db, customers, projections, previousRows)
+		if err != nil {
+			return err
+		}
+		*comparison.recheck = dailyReportStage{Start: start, Kind: DailyReportBilling, Previous: prior.Generation, AsOf: now, UpperLogID: upper, SourceRows: coverage.Rows, SourceRevision: coverage.Revision, Dependencies: dependencies, OriginalReplayVersion: generation.OriginalReplayVersion, DetailProjectionVersion: generation.DetailProjectionVersion}
+		if same {
+			comparison.recheck.Generation = comparison.Previous
+		}
+		return nil
 	}
 	for id, p := range projections {
 		if len(p.Leaves) == 0 {
@@ -350,6 +465,13 @@ func BuildBillingReportDay(ctx context.Context, start int64, taskID, runnerID st
 	stage := dailyReportStage{OriginalReplayVersion: generation.OriginalReplayVersion, DetailProjectionVersion: generation.DetailProjectionVersion, Start: start, Kind: DailyReportBilling, Generation: generation.ID,
 		Previous: prior.Generation, AsOf: now, UpperLogID: upper, SourceRows: coverage.Rows, SourceRevision: coverage.Revision, Dependencies: dependencies,
 		IssueRows: &issueRows, IssueRowsGeneration: generation.ID, Incomplete: generation.Incomplete}
+	if checkpoint != nil {
+		stage.BillingBuildVersion, stage.BillingBuildSummaries = checkpoint.stage.BillingBuildVersion, checkpoint.stage.BillingBuildSummaries
+		stage.BillingBuildRows, stage.BillingBuildDigest = checkpoint.stage.BillingBuildRows, checkpoint.stage.BillingBuildDigest
+		stage.CopyingStartedAt = checkpoint.stage.CopyingStartedAt
+		// The funding comparison validates its own boundary and generation.
+		stage.ComparisonKey, stage.ComparisonAfter, stage.ComparisonRows = checkpoint.stage.ComparisonKey, checkpoint.stage.ComparisonAfter, checkpoint.stage.ComparisonRows
+	}
 	if prior.Generation == "" && generation.Incomplete && coverage.Rows == 0 {
 		stage.HistoricalSource = dailyReportSourceMissing
 	}

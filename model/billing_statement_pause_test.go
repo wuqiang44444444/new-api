@@ -20,12 +20,13 @@ func setupPausedBilling(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { statementPause.Store(original) })
 	PauseBillingStatements()
 	db := setupBillingStatementVersionTestDB(t)
-	require.False(t, ShouldTrackBillingStatementRevision())
+	require.False(t, statementCallbacksRegistered(db))
 	return db
 }
 
 func TestStatementPauseWriterDoesNotWaitForBilling(t *testing.T) {
 	db := setupPausedBilling(t)
+	require.NoError(t, db.AutoMigrate(&BillingStatementRevision{}))
 	require.NoError(t, db.AutoMigrate(&Task{}, &TaskBillingDelivery{}, &User{}, &Channel{}))
 	oldExport := common.DataExportEnabled
 	common.DataExportEnabled = false
@@ -286,3 +287,14 @@ func TestStatementPauseStartupAndManualRefund(t *testing.T) {
 	assert.Empty(t, rows[0].OriginalEstimate)
 	assert.Empty(t, recorder.statements, "manual refund must not trigger a historical scan")
 }
+
+// Legacy fixture only. Production never creates or updates this table.
+type BillingStatementRevision struct {
+	ID         int64  `json:"id" gorm:"primary_key"`
+	Scope      string `json:"scope" gorm:"type:varchar(128);uniqueIndex"`
+	Revision   int64  `json:"revision" gorm:"bigint;default:0"`
+	Generation int64  `json:"generation" gorm:"bigint;default:1"` // 代际：备份恢复/维护后递增，防止旧草稿误通过
+	UpdatedAt  int64  `json:"updated_at" gorm:"bigint"`
+}
+
+func (BillingStatementRevision) TableName() string { return "billing_statement_revisions" }

@@ -369,16 +369,20 @@ function DetailRow(props: { item: UpstreamDetailItem; isRoot: boolean }) {
         <BillingUnitPriceValues prices={item.unit_prices} />
       </TableCell>
       <TableCell className='text-right tabular-nums'>
-        {formatStatementUsage(
-          item.recorded_input_tokens,
-          document.documentElement.lang || 'en'
-        )}
+        {item.billing_mode === 'per_image'
+          ? '—'
+          : formatStatementUsage(
+              item.recorded_input_tokens,
+              document.documentElement.lang || 'en'
+            )}
       </TableCell>
       <TableCell className='text-right tabular-nums'>
-        {formatStatementUsage(
-          item.output_tokens,
-          document.documentElement.lang || 'en'
-        )}
+        {item.billing_mode === 'per_image'
+          ? '—'
+          : formatStatementUsage(
+              item.output_tokens,
+              document.documentElement.lang || 'en'
+            )}
         {item.cancellation && (
           <UpstreamConfirmedUsage
             final={item.cancellation.confirmed}

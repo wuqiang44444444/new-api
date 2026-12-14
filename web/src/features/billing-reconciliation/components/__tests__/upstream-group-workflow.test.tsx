@@ -138,7 +138,12 @@ beforeEach(() => {
         model_count: 2,
         data_quality: {
           status: 'partial',
-          evidence_coverage: { rows: 12, gap_rows: 3, amount_gap_rows: 2, usage_gap_rows: 1 },
+          evidence_coverage: {
+            rows: 12,
+            gap_rows: 3,
+            amount_gap_rows: 2,
+            usage_gap_rows: 1,
+          },
         },
       },
     },
@@ -471,7 +476,16 @@ it('opens the original-amount gap and queries only the selected records', async 
       result: {
         items: [
           { ...detail, event: 'call' },
-          { ...detail, row_id: 2, event: 'task_adjustment' },
+          {
+            ...detail,
+            row_id: 2,
+            event: 'task_adjustment',
+            billing_mode: 'per_image',
+            recorded_input_tokens: 892,
+            output_tokens: 468,
+            completed_image_count: 17,
+            billable_image_count: 13,
+          },
         ],
         total: 2,
       },
@@ -502,6 +516,9 @@ it('opens the original-amount gap and queries only the selected records', async 
   expect(
     await details.findByRole('cell', { name: 'Not applicable' })
   ).toBeVisible()
+  expect(details.queryByRole('cell', { name: '892' })).toBeNull()
+  expect(details.queryByRole('cell', { name: '468' })).toBeNull()
+  expect(details.getByRole('cell', { name: '17' })).toBeVisible()
   expect(details.getByRole('cell', { name: 'Not recorded' })).toBeVisible()
   expect(
     details.queryByRole('columnheader', { name: 'Upstream task ID' })

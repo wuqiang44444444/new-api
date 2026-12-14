@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"github.com/QuantumNous/new-api/common"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -75,6 +76,13 @@ func scanUpstreamBillingFacts(ctx context.Context, filter UpstreamBillingDetailF
 	if err != nil {
 		return err
 	}
+	var logs []struct {
+		Log           `gorm:"embedded"`
+		GroupName     string
+		TupleRevision int64
+	}
+	var facts []billingReconciliationLog
+	var parsed []parsedBillingReconciliationLog
 	for cursor.more(upper) {
 		if err := cursor.pace(ctx); err != nil {
 			return err
@@ -88,11 +96,8 @@ func scanUpstreamBillingFacts(ctx context.Context, filter UpstreamBillingDetailF
 		if timeout <= 0 {
 			timeout = 5 * time.Second
 		}
-		var logs []struct {
-			Log           `gorm:"embedded"`
-			GroupName     string
-			TupleRevision int64
-		}
+		clear(logs)
+		logs = logs[:0]
 		columns := "id, user_id, token_id, token_name, channel_id, model_name, type, created_at, prompt_tokens, completion_tokens, quota, content, other, request_id, upstream_request_id, is_stream, " + billingStatementGroupSelect()
 		if policy.ReadOnlySource {
 			columns += ", username, use_time"
@@ -100,8 +105,6 @@ func scanUpstreamBillingFacts(ctx context.Context, filter UpstreamBillingDetailF
 		if policy.ObserveLogRevision != nil && db.Dialector.Name() == "postgres" {
 			columns += ", " + dailyReportTupleRevision + " AS tuple_revision"
 		}
-		var facts []billingReconciliationLog
-		var parsed []parsedBillingReconciliationLog
 		var evidence billingStatementRefundEvidence
 		err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
 			batchCtx, stop := context.WithTimeout(ctx, timeout)
@@ -109,8 +112,8 @@ func scanUpstreamBillingFacts(ctx context.Context, filter UpstreamBillingDetailF
 			if err := cursor.batch(query.Session(&gorm.Session{}).WithContext(batchCtx).Select(columns), upper).Find(&logs).Error; err != nil {
 				return err
 			}
-			facts = make([]billingReconciliationLog, len(logs))
-			parsed = make([]parsedBillingReconciliationLog, len(logs))
+			facts = slices.Grow(facts[:0], len(logs))[:len(logs)]
+			parsed = slices.Grow(parsed[:0], len(logs))[:len(logs)]
 			var refunds []billingReconciliationLog
 			var refundParsed []parsedBillingReconciliationLog
 			for i, log := range logs {

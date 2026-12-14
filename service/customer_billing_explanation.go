@@ -205,6 +205,13 @@ func customerBillingLines(log *model.Log, other map[string]any, row model.Custom
 		}
 		return lines
 	}
+	if row.BillingMode == model.BillingReconciliationModePerImage {
+		if price, ok := customerBillingNumber(other, "model_price"); ok && row.BillableImageCount != nil {
+			count := float64(*row.BillableImageCount)
+			lines = append(lines, customerBillingLine{"Image Generation", count, "image", price, price * count})
+		}
+		return reconciledCustomerBillingLines(lines, row, quotaPerUnit)
+	}
 	if row.BillingMode == model.BillingReconciliationModePerCall {
 		if price, ok := customerBillingNumber(other, "model_price"); ok {
 			lines = append(lines, customerBillingLine{"Model Price", float64(row.RequestCount), "request", price, price * float64(row.RequestCount)})

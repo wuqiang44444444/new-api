@@ -335,10 +335,16 @@ func buildBillingStatementRefundPreauthFacts(ctx context.Context, refunds []bill
 		}
 		end := min(start+200, len(ids))
 		var originals []billingStatementPreauthOriginal
-		query := usageReportLogDB(ctx).WithContext(ctx).Model(&Log{}).
+		source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{sourceIDs: ids[start:end]}), usageReportLogDB(ctx), "logs", 0, 0, 0, nil)
+		if err != nil {
+			return nil, err
+		}
+		query := source.Model(&Log{}).
 			Select("id, user_id, token_id, channel_id, COALESCE(model_name, '') AS model_name, COALESCE(request_id, '') AS request_id, is_stream, type, quota, prompt_tokens, completion_tokens, COALESCE(other, '') AS other, "+billingStatementGroupSelect()).
 			Where("id IN ?", ids[start:end])
-		if err := query.Scan(&originals).Error; err != nil {
+		err = query.Scan(&originals).Error
+		closeSource()
+		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}

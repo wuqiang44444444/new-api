@@ -34,6 +34,7 @@ import type {
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
   TaskArtifactsResponse,
+  UsageLogRate,
   UserInfo,
 } from './types'
 
@@ -45,7 +46,9 @@ function buildApiPath(endpoint: string, isAdmin: boolean): string {
   return isAdmin ? endpoint : `${endpoint}/self`
 }
 
-function usageLogConsoleConfig(signal?: AbortSignal): Pick<ApiRequestConfig, 'signal' | 'disableDuplicate' | 'validateStatus'> {
+function usageLogConsoleConfig(
+  signal?: AbortSignal
+): Pick<ApiRequestConfig, 'signal' | 'disableDuplicate' | 'validateStatus'> {
   return {
     signal,
     disableDuplicate: true,
@@ -85,6 +88,38 @@ async function fetchLogs<T>(
     }))
   }
   return response
+}
+
+export async function getUsageLogRate(
+  params: GetLogsParams,
+  isAdmin: boolean,
+  signal: AbortSignal
+): Promise<UsageLogRate> {
+  const {
+    p: _page,
+    page_size: _size,
+    start_timestamp: _start,
+    end_timestamp: _end,
+    ...filters
+  } = params
+  const path = buildApiPath('/api/log', isAdmin)
+  const query = buildQueryParams({ ...filters, mode: 'rate' })
+  const response = await api.get<{ success: boolean; data?: UsageLogRate }>(
+    `${path}/console/stat?${query}`,
+    usageLogConsoleConfig(signal)
+  )
+  const rate = response.data?.data
+  if (
+    response.status === 404 ||
+    !response.data?.success ||
+    !rate ||
+    !Number.isFinite(rate.rpm) ||
+    !Number.isFinite(rate.tpm) ||
+    rate.end_timestamp - rate.start_timestamp !== 60
+  ) {
+    throw createServerError(response.data, 'Could not refresh rates.')
+  }
+  return rate
 }
 
 async function fetchLogStats(

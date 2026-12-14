@@ -83,3 +83,88 @@ it('waits for a manual retry after a failed statistics request', async () => {
   expect(await screen.findByText('Total Count')).toBeVisible()
   expect(request).toHaveBeenCalledTimes(2)
 })
+
+it('refreshes the current minute without a list window and keeps the last reading on error', async () => {
+  const request = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { rpm: 17, tpm: 321, start_timestamp: 100, end_timestamp: 160 },
+      },
+    })
+    .mockResolvedValueOnce({ data: { success: false } })
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { rpm: 0, tpm: 0, start_timestamp: 101, end_timestamp: 161 },
+      },
+    })
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <UsageLogsProvider>
+        <CommonLogsStats windowPending />
+      </UsageLogsProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view())
+  const refresh = screen.getByRole('button', { name: 'Refresh rates' })
+  expect(screen.getAllByText('—')).toHaveLength(2)
+  expect(request).not.toHaveBeenCalled()
+  fireEvent.click(refresh)
+  expect(await screen.findByText('321')).toBeVisible()
+  expect(screen.getByText('17')).toBeVisible()
+  const time = screen.getByText(/Last 60 seconds/).textContent
+  const url = new URL(request.mock.calls[0][0], 'http://localhost')
+  expect(url.pathname).toBe('/api/log/self/console/stat')
+  expect(url.searchParams.get('model_name')).toBe('first')
+  expect(url.searchParams.get('mode')).toBe('rate')
+  for (const key of [
+    'start_timestamp',
+    'end_timestamp',
+    'range_count',
+    'resolved_log_range',
+  ]) {
+    expect(url.searchParams.has(key)).toBe(false)
+  }
+  fireEvent.click(refresh)
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Could not refresh rates.'
+  )
+  expect(screen.getByText('321')).toBeVisible()
+  expect(screen.getByText(/Last 60 seconds/).textContent).toBe(time)
+  fireEvent.click(refresh)
+  expect(await screen.findAllByText('0')).toHaveLength(2)
+  expect(screen.queryByRole('alert')).toBeNull()
+  route.search = { model: 'second' }
+  rerender(view())
+  expect(screen.getAllByText('—')).toHaveLength(2)
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('cancels an in-flight rate refresh on filter change without starting a new one', async () => {
+  let signal: AbortSignal | undefined
+  const request = vi.spyOn(api, 'get').mockImplementation(async (_, config) => {
+    signal = config?.signal as AbortSignal
+    await new Promise<void>((resolve) =>
+      signal?.addEventListener('abort', () => resolve(), { once: true })
+    )
+    return { data: { success: false } }
+  })
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <UsageLogsProvider>
+        <CommonLogsStats window={{ start: 100, end: 200 }} />
+      </UsageLogsProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view())
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh rates' }))
+  expect(
+    await screen.findByRole('button', { name: 'Refresh rates', busy: true })
+  ).toBeDisabled()
+  route.search = { model: 'second' }
+  rerender(view())
+  expect(signal?.aborted).toBe(true)
+  expect(request).toHaveBeenCalledTimes(1)
+})

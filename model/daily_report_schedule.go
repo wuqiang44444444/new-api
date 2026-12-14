@@ -3,11 +3,17 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 )
 
 const dailyReportLookbackSeconds = 90 * billingReportDaySeconds
+
+// Only internal SQL aliases are used. A verification does not change published AsOf.
+func reportCheckedThrough(alias string) string {
+	return fmt.Sprintf("(CASE WHEN %[1]s.checked_at > %[1]s.as_of THEN %[1]s.checked_at ELSE %[1]s.as_of END)", alias)
+}
 
 func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, requestedAt int64, due bool, usageOnly bool, err error) {
 	db := usageReportMainDB(ctx).WithContext(ctx)
@@ -26,11 +32,11 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 
 	usageAsOf := make(map[int64]int64, len(usage))
 	for _, head := range usage {
-		usageAsOf[head.Start] = head.AsOf
+		usageAsOf[head.Start] = max(head.AsOf, head.CheckedAt)
 	}
 	published := make(map[int64]int64, len(billing))
 	for _, head := range billing {
-		published[head.Start] = min(usageAsOf[head.Start], head.AsOf)
+		published[head.Start] = min(usageAsOf[head.Start], max(head.AsOf, head.CheckedAt))
 	}
 	yesterday, window := today-86400, today+dailyReportCloseDelay
 	if now >= window && !retry[yesterday] && published[yesterday] < window {
@@ -38,8 +44,15 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 		err := db.Where("start = ?", yesterday).Limit(1).Find(&queued).Error
 		return yesterday, queued.RequestedAt, true, false, err
 	}
+	// Do not let a long history of missing dates postpone the scheduled review.
+	reviewDay := today - 2*86400
+	if now >= window && !retry[reviewDay] && published[reviewDay] >= reviewDay+86400+dailyReportCloseDelay && published[reviewDay] < window {
+		var queued billingReportRebuild
+		err := db.Where("start=?", reviewDay).Limit(1).Find(&queued).Error
+		return reviewDay, queued.RequestedAt, true, false, err
+	}
 	var request billingReportRebuild
-	runnable := db.Where("start < ?", today).Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = billing_report_rebuilds.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now)
+	runnable := db.Where("start < ? AND COALESCE(check_after,0)<=?", today, now).Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = billing_report_rebuilds.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now)
 	if now < window {
 		runnable = runnable.Where("start <> ?", yesterday)
 	}
@@ -76,26 +89,51 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 		return retryDay.Start, queued.RequestedAt, true, retryDay.NeedsBilling == 0 && queued.RequestedAt == 0, err
 	}
 
-	for _, source := range []struct {
+	// Delivery timestamps have second precision. Recheck the boundary second
+	// until checked_at advances, even after a prolonged worker outage.
+	// A delivery bypasses the request queue. Only ordinary same-day charges
+	// on a complete pair of projections can join the deferred window.
+	var deferDays []int64
+	for _, day := range []int64{yesterday, yesterday - 86400} {
+		if now >= reportReviewAt(day) || published[day] < day+86400+dailyReportCloseDelay {
+			continue
+		}
+		eligible, err := ordinaryReportDay(db, day)
+		if err != nil {
+			return 0, 0, false, false, err
+		}
+		if eligible {
+			deferDays = append(deferDays, day)
+		}
+	}
+	for index, source := range []struct {
 		from, join, predicate string
 		args                  []any
+		hintOnly              bool
 	}{
-		{"task_billing_deliveries delivery", "JOIN billing_report_heads report ON delivery.created_at >= report.start AND delivery.created_at < report.start + 86400", "delivery.delivered_at >= ? AND delivery.delivered_at > report.as_of", []any{now - 2*86400}},
-		{"task_billing_deliveries delivery JOIN tasks task ON task.id = delivery.task_row_id", "JOIN usage_report_days report ON task.finish_time >= report.start AND task.finish_time < report.start + 86400", "delivery.delivered_at >= ? AND delivery.delivered_at > report.as_of", []any{now - 2*86400}},
-		{"tasks task", "JOIN usage_report_days report ON task.finish_time >= report.start AND task.finish_time < report.start + 86400", "task.video_refund_state = ? AND task.video_refund_requested_at > 0 AND task.video_refund_requested_at < ? AND report.as_of <= task.video_refund_requested_at + ?", []any{"pending", now - overdueBillingRefundSeconds, overdueBillingRefundSeconds}},
-		{"tasks task", "JOIN usage_report_days report ON task.finish_time >= report.start AND task.finish_time < report.start + 86400", "task.video_refund_state = ? AND task.video_refund_completed_at >= ? AND task.video_refund_completed_at > report.as_of", []any{"refunded", now - 2*86400}},
+		{"task_billing_deliveries delivery LEFT JOIN tasks task ON task.id=delivery.task_row_id", "JOIN billing_report_heads report ON delivery.created_at >= report.start AND delivery.created_at < report.start + 86400", "delivery.delivered_at > 0 AND delivery.delivered_at >= " + reportCheckedThrough("report"), nil, false},
+		{"task_billing_deliveries delivery JOIN tasks task ON task.id = delivery.task_row_id", "JOIN usage_report_days report ON task.finish_time >= report.start AND task.finish_time < report.start + 86400", "delivery.delivered_at > 0 AND delivery.delivered_at >= " + reportCheckedThrough("report"), nil, false},
+		// A completed refund must win over a pending hint on the same day.
+		{"tasks task", "JOIN usage_report_days report ON task.finish_time >= report.start AND task.finish_time < report.start + 86400", "task.video_refund_state = ? AND task.video_refund_completed_at > 0 AND task.video_refund_completed_at >= " + reportCheckedThrough("report"), []any{"refunded"}, false},
+		{"tasks task", "JOIN usage_report_days report ON task.finish_time >= report.start AND task.finish_time < report.start + 86400", "task.video_refund_state = ? AND task.video_refund_requested_at > 0 AND task.video_refund_requested_at < ? AND " + reportCheckedThrough("report") + " <= task.video_refund_requested_at + ?", []any{"pending", now - overdueBillingRefundSeconds, overdueBillingRefundSeconds}, true},
 	} {
 		var found struct{ Start int64 }
 		query := db.Table(source.from).Select("report.start").Joins(source.join).Where("report.start < ?", today)
 		if now < window {
 			query = query.Where("report.start <> ?", yesterday)
 		}
+		if index < 2 && len(deferDays) > 0 {
+			query = query.Where("report.start NOT IN ? OR task.finish_time IS NULL OR task.finish_time < report.start OR task.finish_time >= report.start+86400 OR delivery.created_at < report.start OR delivery.created_at >= report.start+86400 OR delivery.event IS NULL OR delivery.event NOT IN ? OR delivery.after_quota < delivery.before_quota", deferDays, []string{"create", "complete", "adjustment"})
+		}
 		err := query.Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start = report.start AND "+currentDailyReportRetry+" AND retry.retry_at > ?)", usageReportMeterVersion, billingReportReleaseVersion, now).
 			Where(source.predicate, source.args...).Limit(1).Take(&found).Error
 		if err == nil {
 			var queued billingReportRebuild
 			err := db.Where("start = ?", found.Start).Limit(1).Find(&queued).Error
-			return found.Start, queued.RequestedAt, true, false, err
+			if source.hintOnly && queued.CheckAfter > now {
+				return found.Start, queued.RequestedAt, true, true, err
+			}
+			return found.Start, queued.RequestedAt, true, source.hintOnly && queued.RequestedAt == 0, err
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, 0, false, false, err
@@ -131,17 +169,37 @@ func NextDailyReportDay(ctx context.Context, today, now int64) (start int64, req
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, 0, false, false, err
 	}
-	for day := yesterday - 86400; day >= today-dailyReportLookbackSeconds; day -= 86400 {
+	// A checkpoint can outlive both the discovery window and the lease.
+	var abandoned dailyReportStage
+	err = db.Select("start").Where("start<?", today-dailyReportLookbackSeconds).
+		Where("NOT EXISTS (SELECT 1 FROM daily_report_retries r WHERE r.start=daily_report_stages.start AND "+currentDailyReportRetry+" AND r.retry_at>?)", usageReportMeterVersion, billingReportReleaseVersion, now).
+		Where("NOT EXISTS (SELECT 1 FROM billing_report_rebuilds r WHERE r.start=daily_report_stages.start)").Order("start").Limit(1).Find(&abandoned).Error
+	if err != nil || abandoned.Start != 0 {
+		return abandoned.Start, 0, abandoned.Start != 0, false, err
+	}
+	for day := today - dailyReportLookbackSeconds; day < yesterday; day += 86400 {
 		if !retry[day] && published[day] < day+billingReportDaySeconds+dailyReportCloseDelay {
 			return day, 0, true, false, nil
 		}
 	}
-	// Keep the existing one-time closed-day reconciliation for sources
-	// without an append or delivery cursor, such as late task/batch updates.
-	for day := yesterday - 86400; day >= today-7*86400; day -= 86400 {
-		if !retry[day] && now-published[day] >= 86400 && published[day] < day+2*86400 {
+	// A late initial publication does not restart the observation period.
+	for day := yesterday - 86400; day >= today-dailyReportLookbackSeconds; day -= 86400 {
+		if !retry[day] && now >= reportReviewAt(day) && published[day] < reportReviewAt(day) {
 			return day, 0, true, false, nil
 		}
 	}
-	return 0, 0, false, false, nil
+	// A published historical day can still be missing its independent
+	// review prerequisite, even when the original append cursor is exhausted.
+	var old billingReportHead
+	online, err := onlineReviewHeads(db)
+	if err != nil {
+		return 0, 0, false, false, err
+	}
+	err = online.Select("h.start").
+		Joins("JOIN billing_report_generations g ON g.id=h.generation AND g.start=h.start").
+		Where("h.start<? AND "+reportCheckedThrough("h")+" < h.start+? AND g.published=? AND g.incomplete=? AND COALESCE(g.historical_source,'')=''", today-dailyReportLookbackSeconds, 2*86400+dailyReportCloseDelay, true, false).
+		Where("NOT EXISTS (SELECT 1 FROM daily_report_retries retry WHERE retry.start=h.start AND "+currentDailyReportRetry+" AND retry.retry_at>?)", usageReportMeterVersion, billingReportReleaseVersion, now).
+		Where("NOT EXISTS (SELECT 1 FROM billing_report_rebuilds r WHERE r.start=h.start)").
+		Order("h.start").Limit(1).Scan(&old).Error
+	return old.Start, 0, old.Start > 0, false, err
 }

@@ -65,6 +65,9 @@ func frozenObservationPlugin(ctx context.Context, task *model.Task) (*pluginrunt
 		return nil, &relaycommon.UpstreamContractViolation{Reason: "task has no frozen minimax-link plugin snapshot"}
 	}
 	plugin, err := minimaxplugin.Default.ResolveVersion(ctx, snapshot.Version, string(task.PrivateData.VideoUpstreamProtocol))
+	if errors.Is(err, model.ErrLinkPluginReadUnavailable) {
+		return nil, relaycommon.ErrUpstreamObservationUnavailable
+	}
 	if err != nil {
 		return nil, &relaycommon.UpstreamContractViolation{Reason: fmt.Sprintf("minimax-link plugin version %q is unavailable for the frozen protocol", snapshot.Version)}
 	}

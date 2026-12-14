@@ -10,6 +10,7 @@ func init() {
 		"GET /api/billing/admin/customer-exports/:job_id/download":                     accessTokenScopeRule("billing:read"),
 		"GET /api/billing/admin/customer-logs":                                         accessTokenScopeRule("billing:read"),
 		"GET /api/billing/admin/customer-logs/stat":                                    accessTokenScopeRule("billing:read"),
+		"GET /api/billing/admin/customer-statement-incomplete-day":                     accessTokenScopeRule("billing:read"),
 		"GET /api/billing/admin/customer-statement-export-days":                        accessTokenScopeRule("billing:read"),
 		"GET /api/billing/admin/customer-detail-export-days":                           accessTokenScopeRule("billing:read"),
 		"GET /api/billing/admin/customer-statement-source-review":                      accessTokenScopeRule("billing:read"),

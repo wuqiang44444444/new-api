@@ -90,7 +90,7 @@ export function AdminBillingReconciliation(
           userId={props.search.userId}
           reportVersion={props.search.reportVersion}
           onViewLatest={() =>
-            props.onSearchChange({ reportVersion: undefined })
+            props.onSearchChange({ reportVersion: undefined }, true)
           }
           dimension={dimension}
           toolbar={monthPicker}

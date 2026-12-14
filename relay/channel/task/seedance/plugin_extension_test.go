@@ -398,10 +398,9 @@ func TestSeedanceExtensionSyncLeavesNativeRegistryUntouched(t *testing.T) {
 	generationBefore := pluginruntime.DefaultRegistry.Generation()
 
 	source := plugins.SeedanceSource()
-	hash := func() string { return string(common.Sha256Raw([]byte(source))) }
 	rows := []model.TaskPlugin{{
 		Key: SeedanceExtensionPluginKey, Version: plugins.SeedanceVersion(), Source: model.LongText(source),
-		SourceHash: hash(), Enabled: true, Active: true,
+		SourceHash: sourceHashOf(source), Enabled: true, Active: true,
 	}}
 	require.NoError(t, seedanceplugin.Default.SyncSnapshot(context.Background(), rows))
 
@@ -415,7 +414,7 @@ func TestSeedanceExtensionPinBehavior(t *testing.T) {
 	source := plugins.SeedanceSource()
 	rows := []model.TaskPlugin{{
 		Key: SeedanceExtensionPluginKey, Version: plugins.SeedanceVersion(), Source: model.LongText(source),
-		SourceHash: string(common.Sha256Raw([]byte(source))), Enabled: true, Active: true,
+		SourceHash: sourceHashOf(source), Enabled: true, Active: true,
 	}}
 	require.NoError(t, seedanceplugin.Default.SyncSnapshot(context.Background(), rows))
 
@@ -661,7 +660,7 @@ func TestSeedanceExtensionActiveForRequiresProtocolCoverage(t *testing.T) {
 	entrySource := source
 	rows := []model.TaskPlugin{{
 		Key: SeedanceExtensionPluginKey, Version: plugins.SeedanceVersion(), Source: model.LongText(entrySource),
-		SourceHash: string(common.Sha256Raw([]byte(entrySource))), Enabled: true, Active: true,
+		SourceHash: sourceHashOf(entrySource), Enabled: true, Active: true,
 	}}
 	require.NoError(t, seedanceplugin.Default.SyncSnapshot(context.Background(), rows))
 

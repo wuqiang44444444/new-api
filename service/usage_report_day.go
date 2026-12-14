@@ -100,7 +100,7 @@ func runScheduledDailyReportPass(sourceCtx context.Context, task *model.SystemTa
 	reportErr := runDailyReportAt(sourceCtx, task, runnerID, gate, selectionTime)
 	if err := gate(cleanupSource); err == nil {
 		pruneCtx, stopPrune := context.WithTimeout(cleanupSource, 3*time.Second)
-		_, err := model.PruneUsageReportRows(pruneCtx, now)
+		_, err := model.PruneUsageReportRows(pruneCtx, common.GetTimestamp())
 		stopPrune()
 		if err != nil && !errors.Is(err, model.ErrDailyReportResourcePressure) {
 			common.SysError("daily report cleanup failed: usage: " + err.Error())

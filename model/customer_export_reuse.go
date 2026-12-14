@@ -19,10 +19,7 @@ type CustomerExportReuse struct {
 	RequireExactActiveFilters bool
 }
 
-// CustomerStatementExportSourceVersion uses the existing transactional billing
-// revisions, including cross-month refund evidence. A log ID or timestamp alone
-// cannot prove that historical rows were not corrected. Without this tracking
-// (notably split main/log databases), completed exports cannot be auto-reused.
+// Reuse is restricted to pinned statement or daily manifests.
 func CustomerStatementExportSourceVersion(ctx context.Context, userID int, jobType string, filters CustomerExportFilters) (string, error) {
 	if StatementExportPaused(jobType) {
 		return "", nil
@@ -36,52 +33,7 @@ func CustomerStatementExportSourceVersion(ctx context.Context, userID int, jobTy
 	if filters.BillingReportVersion != "" {
 		return fmt.Sprintf("daily:%x", sha256.Sum256([]byte(filters.BillingReportVersion))), nil
 	}
-	if !ShouldTrackBillingStatementRevision() {
-		return "", nil
-	}
-	for _, logType := range filters.LogTypes {
-		if logType != LogTypeConsume && logType != LogTypeRefund {
-			return "", nil
-		}
-	}
-	var source struct {
-		ParserVersion int
-		Revisions     []BillingStatementRevision
-		Maintenance   BillingStatementMaintenance
-		Users         []struct {
-			Id       int
-			Username string
-		}
-	}
-	source.ParserVersion = BillingStatementParserVersion
-	query := DB.WithContext(ctx)
-	if err := query.Select("scope, revision, generation").Where("scope = ?", fmt.Sprintf("ev:%d:0", userID)).Find(&source.Revisions).Error; err != nil {
-		return "", err
-	}
-	if err := query.First(&source.Maintenance, billingStatementMaintenanceRowID).Error; err != nil {
-		return "", err
-	}
-	if source.Maintenance.Enabled {
-		return "", nil
-	}
-	// Revision-write failures fence the affected customer's retention records.
-	var partial int64
-	if err := query.Model(&BillingStatementRetention{}).Where("user_id = ? AND status = ?", userID, BillingStatementRetentionPartial).Count(&partial).Error; err != nil {
-		return "", err
-	}
-	if partial > 0 {
-		return "", nil
-	}
-	if err := query.Model(&User{}).Select("id, username").Where("id = ?", userID).Find(&source.Users).Error; err != nil {
-		return "", err
-	}
-	// Only the maintenance generation is a dependency, not its audit timestamps.
-	source.Maintenance = BillingStatementMaintenance{Generation: source.Maintenance.Generation}
-	raw, err := common.Marshal(source)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("v1:%x", sha256.Sum256(raw)), nil
+	return "", nil
 }
 
 func findReusableCustomerExport(tx *gorm.DB, userID, targetID int, jobType string, filters CustomerExportFilters, filtersText string, reuse CustomerExportReuse) (*CustomerExportJob, error) {

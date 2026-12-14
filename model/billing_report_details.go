@@ -95,6 +95,11 @@ func billingReportLineFilters(query *gorm.DB, filters map[string]string) *gorm.D
 }
 
 func (report *BillingReportManifest) customerDetails(ctx context.Context, filter BillingStatementLogFilter, result BillingStatementLogs, role int) (BillingStatementLogs, error) {
+	ctx, closeSource, err := report.detailContext(ctx, filter.UserId)
+	if err != nil {
+		return result, err
+	}
+	defer closeSource()
 	query := report.customerLines(ctx, filter)
 	var totals struct{ Quota, Requests, Tokens, RowCount int64 }
 	if err := query.Session(&gorm.Session{}).Select("COALESCE(SUM(customer_charge),0) AS quota, COALESCE(SUM(billable_requests),0) AS requests, COALESCE(SUM(CASE WHEN billing_mode = ? THEN 0 ELSE COALESCE(input_tokens,0) + COALESCE(output_tokens,0) END),0) AS tokens, COUNT(*) AS row_count", customerUsagePerImage).Scan(&totals).Error; err != nil {
@@ -140,7 +145,7 @@ func (report *BillingReportManifest) customerDetails(ctx context.Context, filter
 			CustomerExportRow
 			InputTokenUsage bool `json:"input_token_usage"`
 		}{record.Export, record.Export.HasStatementInputTokenUsage()}
-		raw, err := common.Marshal(map[string]any{"billing_facts": facts, "cache_tokens": record.Export.CacheReadTokens, "cache_creation_tokens": record.Export.CacheWriteTokens})
+		raw, err := common.Marshal(map[string]any{"billing_facts": facts, "completed_image_count": record.Export.CompletedImageCount, "cache_tokens": record.Export.CacheReadTokens, "cache_creation_tokens": record.Export.CacheWriteTokens})
 		if err != nil {
 			return result, err
 		}
@@ -148,6 +153,9 @@ func (report *BillingReportManifest) customerDetails(ctx context.Context, filter
 			TokenId: row.TokenID, ChannelId: row.ChannelID, ModelName: row.CustomerModel, Group: record.Export.GroupName, Quota: int(record.Export.Quota),
 			PromptTokens: int(record.RecordedInput), CompletionTokens: int(record.Export.OutputTokens), UseTime: record.UseTime, IsStream: record.IsStream,
 			RequestId: record.Export.RequestId, Other: string(raw)}
+		if record.Export.BillingMode == BillingReconciliationModePerImage {
+			log.PromptTokens, log.CompletionTokens = 0, 0
+		}
 		if role >= common.RoleAdminUser {
 			log.UpstreamRequestId = row.UpstreamRequestID
 		} else {
@@ -179,6 +187,11 @@ func (report *BillingReportManifest) upstreamLines(ctx context.Context, filter U
 }
 
 func (report *BillingReportManifest) upstreamDetails(ctx context.Context, filter UpstreamBillingDetailFilter, result UpstreamBillingDetails, root bool) (UpstreamBillingDetails, error) {
+	ctx, closeSource, err := report.detailContext(ctx, 0)
+	if err != nil {
+		return result, err
+	}
+	defer closeSource()
 	if err := ValidateUpstreamEvidenceFilter(filter.EvidenceFilter); err != nil {
 		return result, err
 	}
@@ -275,6 +288,11 @@ func (row billingReportLine) setUpstreamTaskID(item *UpstreamBillingDetailItem) 
 }
 
 func (report *BillingReportManifest) scanUpstreamDetails(ctx context.Context, filter UpstreamBillingDetailFilter, root bool, policy BillingStatementReadPolicy, consume func(UpstreamBillingDetailItem) error) error {
+	ctx, closeSource, err := report.detailContext(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer closeSource()
 	if err := ValidateUpstreamEvidenceFilter(filter.EvidenceFilter); err != nil {
 		return err
 	}
@@ -328,7 +346,12 @@ func (report *BillingReportManifest) scanUpstreamDetails(ctx context.Context, fi
 }
 
 func (report *BillingReportManifest) customerExportBatch(ctx context.Context, userID int, filters CustomerExportFilters, cursor int64, limit int) ([]billingReportLine, error) {
-	return readFrozenCustomerExportLines(ctx, DB, report.ids(), userID, filters, cursor, 0, limit)
+	source, closeSource, err := report.archiveDB(ctx, DB, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	return readFrozenCustomerExportLines(ctx, source, report.ids(), userID, filters, cursor, 0, limit)
 }
 
 func customerExportLineFilter(userID int, filters CustomerExportFilters) BillingStatementLogFilter {

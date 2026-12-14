@@ -53,24 +53,26 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 	}
 	observeDailyReportBacklog(ctx, start)
 	ctx = model.WithDailyReportRunObservation(ctx, task.TaskID, runnerID, start)
-	buildCtx, err := model.WithDailyReportLogBoundary(model.StageDailyReport(ctx))
-	var scopes []model.DailyReportScope
+	buildCtx := model.StageDailyReport(ctx)
 	var revisions map[int64]model.DailyReportRebuildRevision
+	scopeCtx, cancelScope := context.WithTimeout(buildCtx, 5*time.Second)
+	scopes, err := model.DailyReportScopes(scopeCtx, start, today, now.Unix(), usageOnly)
 	if err == nil {
-		scopeCtx, cancel := context.WithTimeout(buildCtx, 5*time.Second)
-		scopes, err = model.DailyReportScopes(scopeCtx, start, today, now.Unix(), usageOnly)
-		if err == nil {
-			revisions, err = model.DailyReportRebuildRevisions(scopeCtx, scopes)
-		}
-		cancel()
+		revisions, err = model.DailyReportRebuildRevisions(scopeCtx, scopes)
 	}
+	cancelScope()
 	if err == nil && (len(scopes) == 0 ||
 		selectedRevision != revisions[start].RequestedAt) {
 		// A changed request needs scope selection again.
 		return nil
 	}
 	if err == nil {
+		buildCtx, err = model.WithDailyReportLogBoundary(buildCtx)
+	}
+	if err == nil {
 		buildCtx = model.WithDailyReportRebuildRevisions(buildCtx, revisions)
+		buildCtx = model.WithScheduledReportRechecks(buildCtx)
+		buildCtx, err = model.WithInitialReportBoundary(buildCtx, scopes, start)
 	}
 	if err == nil && revisions[start].RepairKind != "" {
 		var ready bool
@@ -78,6 +80,9 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 		if err == nil && !ready {
 			return nil
 		}
+	}
+	if err == nil && revisions[start].RepairKind == "" {
+		buildCtx, err = model.PrepareDailyReportRestoration(buildCtx, start, scopes, explainDailyReport)
 	}
 	if err == nil {
 		// DailyReportScopes orders all projections of each date together.
@@ -103,7 +108,10 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 	}
 	if err != nil {
 		if model.IsDailyReportCoverageIssue(err) {
-			// Publication already recorded the exact failing stage.
+			// Preflight or publication already recorded the exact projection.
+			if errors.Is(err, model.ErrDailyReportDeferred) {
+				return nil
+			}
 			return err
 		}
 		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(buildCtx), 3*time.Second)
@@ -115,6 +123,11 @@ func runDailyReportAt(ctx context.Context, task *model.SystemTask, runnerID stri
 			}
 		}
 		for _, scope := range scopes {
+			// A related manual request must remain runnable. Missing-source
+			// errors also wrap ErrDailyReportDeferred and have their own policy.
+			if err == model.ErrDailyReportDeferred && scope.Start != start {
+				continue
+			}
 			if deferErr := model.DeferDailyReportDate(waitCtx, scope.Start, scope.Kind, err); deferErr != nil {
 				common.SysError("daily report retry could not be recorded: " + deferErr.Error())
 			}
@@ -156,13 +169,18 @@ func prepareDailyReport(ctx context.Context, scope model.DailyReportScope, task 
 	if migrated, err := model.MigrateHistoricalDailyReport(probeCtx, scope, task.TaskID, runnerID); migrated || err != nil {
 		return err
 	}
+	if err := model.CheckMissingDailyReportSource(probeCtx, scope); err != nil {
+		return err
+	}
 	cancel()
 	ctx = context.WithValue(ctx, dailyReportResumableWorkKey{}, true)
 	if scope.Kind == model.DailyReportUsage {
 		date := time.Unix(scope.Start, 0).In(model.UsageAnalyticsZone()).Format(time.DateOnly)
 		return model.BuildUsageReportDay(ctx, date, task.TaskID, runnerID, gate)
 	}
-	return model.BuildBillingReportDay(ctx, scope.Start, task.TaskID, runnerID, gate, func(log *model.Log, row *model.CustomerExportRow) {
-		attachCustomerExportBillingExplanation(log, row, common.QuotaPerUnit)
-	})
+	return model.BuildBillingReportDay(ctx, scope.Start, task.TaskID, runnerID, gate, explainDailyReport)
+}
+
+func explainDailyReport(log *model.Log, row *model.CustomerExportRow) {
+	attachCustomerExportBillingExplanation(log, row, common.QuotaPerUnit)
 }

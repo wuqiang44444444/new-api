@@ -68,7 +68,7 @@ func setupBillingReportTest(t *testing.T) (*gorm.DB, int64, int64) {
 		require.NoError(t, migrateBillingReconciliationDB())
 	}
 	require.NoError(t, MigrateDailyReports(db))
-	require.NoError(t, db.AutoMigrate(&SystemTask{}, &SystemTaskLock{}))
+	require.NoError(t, db.AutoMigrate(&SystemTask{}, &SystemTaskLock{}, &ArkPrefixCache{}, &ArkPrefixCacheHour{}))
 	now := time.Now().In(UsageAnalyticsZone()).AddDate(0, -2, 0)
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	require.NoError(t, db.Create(&SystemTaskLock{Type: UsageReportTaskType, TaskID: "billing-test", LockedBy: "runner", LockedUntil: common.GetTimestamp() + 60}).Error)
@@ -436,7 +436,10 @@ func TestPublishedBillingReportQueuesLateOccurrenceDate(t *testing.T) {
 	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
 	var coalesced billingReportRebuild
 	require.NoError(t, db.Where("start = ?", start).Take(&coalesced).Error)
-	assert.Equal(t, pending, coalesced)
+	assert.Equal(t, pending.RequestedAt, coalesced.RequestedAt)
+	assert.True(t, coalesced.SourceCheck)
+	assert.Zero(t, coalesced.FollowupAt)
+	assert.Zero(t, coalesced.CheckAfter, "an ordinary charge cannot postpone a refund")
 	staged := WithDailyReportRebuildRevisions(StageDailyReport(ctx), map[int64]DailyReportRebuildRevision{start: {RequestedAt: pending.RequestedAt}})
 	date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
 	require.NoError(t, BuildBillingReportDay(staged, start, "billing-test", "runner", nil, nil))

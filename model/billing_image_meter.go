@@ -110,7 +110,16 @@ func frozenBillingImage(log billingReconciliationLog, parsed parsedBillingReconc
 		}
 		return nil, false
 	}
-	if log.Type != LogTypeConsume || facts.string("billing_unit") != string(billingexpr.BillingUnitRequest) {
+	// Native Images uses ModelPrice multiplied by n. Older rows may prove
+	// the meter without recording n. Never infer n from the delivered images.
+	unit := facts.string("billing_unit")
+	if log.Type == LogTypeConsume && nativeImageRequest(facts.string("request_path")) && !parsed.hasExpression &&
+		(unit == "" || unit == string(billingexpr.BillingUnitRequest)) && parsed.billingMode == BillingReconciliationModePerCall {
+		if price, ok := facts.float("model_price"); ok && price > 0 {
+			return boundedBillingImageCount(raw), true
+		}
+	}
+	if log.Type != LogTypeConsume || unit != string(billingexpr.BillingUnitRequest) {
 		return nil, false
 	}
 	if frozenFixedRequestMeter(facts) != customerUsagePerImage {
@@ -127,7 +136,7 @@ func frozenFixedRequestMeter(facts customerExportFacts) string {
 	if err != nil {
 		return BillingReconciliationModeUnknown
 	}
-	return customerUsageFixedTierMeter(string(expression), facts.string("matched_tier"))
+	return CustomerUsageFixedTierMeter(string(expression), facts.string("matched_tier"))
 }
 
 func boundedBillingImageCount(raw json.RawMessage) *int64 {

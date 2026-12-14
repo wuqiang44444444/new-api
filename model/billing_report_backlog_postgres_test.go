@@ -35,8 +35,7 @@ func TestBillingReportBacklogMillionRowTakeover(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { DB, LOG_DB = oldMain, oldLog; pool.Close() }()
 	common.SetDatabaseTypes(common.DatabaseTypePostgreSQL, common.DatabaseTypePostgreSQL)
-	require.NoError(t, InitBillingStatementSourceTracking())
-	require.True(t, ShouldTrackBillingStatementRevision())
+
 	require.NoError(t, db.AutoMigrate(&dailyReportStage{}))
 	var old billingReportGeneration
 	require.NoError(t, db.Table("billing_report_generations AS g").Select("g.*").Joins("JOIN billing_report_heads h ON h.generation=g.id").Where("g.rows = ?", 1574210).Take(&old).Error)

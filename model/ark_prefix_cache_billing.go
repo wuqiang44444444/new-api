@@ -156,11 +156,6 @@ func SettleArkPrefixCache(ctx context.Context, id string, now int64) error {
 			if err := tx.Where("cache_id = ? AND hour_start >= ? AND hour_start < ? AND settled_at = 0", id, cache.NextHour, end).Order("hour_start").Find(&hours).Error; err != nil {
 				return err
 			}
-			if len(hours) > 0 && ShouldTrackBillingStatementRevision() {
-				if err := lockBillingSourceUser(tx, cache.UserID); err != nil {
-					return err
-				}
-			}
 			for _, hour := range hours {
 				if hour.HourStart != cache.NextHour || hour.HourStart+3600 > now {
 					break

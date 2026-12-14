@@ -15,6 +15,9 @@ type billingStatementLogIndex struct {
 // migrateBillingStatementLogIndex bounds refund evidence reads by customer,
 // type and period, including empty periods. Call only for relational log DBs.
 func migrateBillingStatementLogIndex(db *gorm.DB) error {
+	if managed, err := managedLogParent(db); err != nil || managed {
+		return err
+	}
 	if BillingStatementsPaused() {
 		return migrateLogReadWriteIndexes(db)
 	}

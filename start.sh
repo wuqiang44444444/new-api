@@ -8,6 +8,8 @@ LOG_DIR="$ROOT_DIR/logs"
 # Default development ports; callers can override them explicitly.
 FRONTEND_PORT="${FRONTEND_PORT:-3500}"
 BACKEND_PORT="${BACKEND_PORT:-3501}"
+# The first ordinary startup may copy both report tables before serving.
+backend_timeout="${STARTUP_TIMEOUT:-1800}"
 STARTUP_TIMEOUT="${STARTUP_TIMEOUT:-300}"
 DEV_TLS_DIR="$FRONTEND_DIR/.tls.local"
 FRONTEND_PID=""
@@ -156,9 +158,11 @@ postgres_service=postgres
 postgres_database=yuan_gateway_dev
 postgres_application=yuan-gateway-dev
 if [[ $# == 1 && "$1" == cn ]]; then
+  backend_timeout=$STARTUP_TIMEOUT
   postgres_service=postgres-cn
   postgres_database=yuan_gateway_dev_cn
   postgres_application=yuan-gateway-dev-cn
+  export MONTH_ARCHIVE_PATH="${MONTH_ARCHIVE_PATH:-$ROOT_DIR/data/cn-history/months.sqlite}"
 elif (( $# != 0 )); then
   echo "用法：./start.sh [cn | --redis-only]" >&2
   exit 1
@@ -250,12 +254,12 @@ prepare_frontend
 echo "正在启动后端，端口：$BACKEND_PORT"
 (
   cd "$ROOT_DIR"
-  export SQL_DSN
+  export SQL_DSN BILLING_MONTH_MIGRATION=1
   exec env PORT="$BACKEND_PORT" go run -tags yuan_gateway_local_dev .
 ) >>"$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
 
-wait_for_health "后端" "$BACKEND_PORT" "$BACKEND_PID" "$BACKEND_LOG" "/api/status"
+STARTUP_TIMEOUT="$backend_timeout" wait_for_health "后端" "$BACKEND_PORT" "$BACKEND_PID" "$BACKEND_LOG" "/api/status"
 
 echo "正在启动前端，端口：$FRONTEND_PORT"
 (

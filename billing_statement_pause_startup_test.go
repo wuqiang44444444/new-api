@@ -20,7 +20,7 @@ func TestGatewayStartsWithStatementPause(t *testing.T) {
 		t.Setenv("SQLITE_PATH", os.Getenv("TEST_GATEWAY_PAUSE_CHILD")+"/gateway.db")
 		require.NoError(t, InitResources())
 		require.True(t, model.BillingStatementsPaused())
-		require.False(t, model.ShouldTrackBillingStatementRevision())
+
 		require.Nil(t, model.DB.Callback().Create().Get("billing_statement:created"))
 		_, err := model.CreateSystemTask(model.UsageReportTaskType, nil, nil)
 		require.ErrorIs(t, err, model.ErrBillingStatementMaintenanceActive)

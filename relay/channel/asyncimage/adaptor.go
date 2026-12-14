@@ -272,7 +272,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 	}
 	if strings.EqualFold(initial.Data.Status, "success") {
 		service.RecordChannelAlertHTTP(c, resp, nil)
-		return a.writeImageResponse(c, initial.Data.Result)
+		return a.writeImageResponse(c, info, initial.Data.Result)
 	}
 	if !strings.EqualFold(initial.Data.Status, "processing") && !strings.EqualFold(initial.Data.Status, "queued") {
 		return nil, upstreamError("unknown create task status")
@@ -350,7 +350,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 		case "success":
 			service.ObserveInlineImageChannelAlert(c, info, "image_query", pollResp, nil, true)
 			service.RecordChannelAlertHTTP(c, pollResp, nil)
-			return a.writeImageResponse(c, result.Data.Result)
+			return a.writeImageResponse(c, info, result.Data.Result)
 		default:
 			return nil, upstreamError("unknown polling task status")
 		}
@@ -368,7 +368,7 @@ func (a *Adaptor) httpClient(info *relaycommon.RelayInfo) (*http.Client, error) 
 	return service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 }
 
-func (a *Adaptor) writeImageResponse(c *gin.Context, urls []string) (any, *types.NewAPIError) {
+func (a *Adaptor) writeImageResponse(c *gin.Context, info *relaycommon.RelayInfo, urls []string) (any, *types.NewAPIError) {
 	// 统一北向合同按 data[] 交付 Provider 返回的全部有效图片（R2/R3）；
 	// 零有效 URL 仍失败关闭，不补生成。
 	valid := make([]string, 0, len(urls))
@@ -388,6 +388,9 @@ func (a *Adaptor) writeImageResponse(c *gin.Context, urls []string) (any, *types
 	if c == nil {
 		return nil, upstreamError("missing response context")
 	}
+	// Delivery is independent of the fixed request multiplier.
+	count := int64(len(data))
+	info.ReportedImageCount = &count
 	c.JSON(http.StatusOK, response)
 	return &dto.Usage{}, nil
 }

@@ -21,6 +21,7 @@ type dailyReportLowPriorityKey struct{}
 type dailyReportCandidateLeaseKey struct{}
 type dailyReportBatchExecutorKey struct{}
 type dailyReportBatchLimitKey struct{}
+type billingGuardReadKey struct{}
 
 // WithDailyReportBatchExecutor applies the same database execution slot to
 // coverage queries and candidate writes. Admission runs before acquiring it.
@@ -33,6 +34,25 @@ func WithDailyReportBatchExecutor(ctx context.Context, execute func(context.Cont
 func DailyReportBatchLimit(ctx context.Context) time.Duration {
 	limit, _ := ctx.Value(dailyReportBatchLimitKey{}).(time.Duration)
 	return limit
+}
+
+// BillingComparisonRead estimates source and detail pages only for pacing.
+// It never bounds the scan or authorizes a comparison based on row count.
+func BillingComparisonRead(ctx context.Context) (pages int64, active bool) {
+	if !lowPriorityDailyReport(ctx) {
+		return 0, false
+	}
+	size := int64(dailyReportReadBatchSize(ctx, 500))
+	if snapshot, _ := ctx.Value(billingComparisonSnapshotKey{}).(*billingComparisonSnapshot); snapshot != nil {
+		if snapshot.sourceOnly {
+			return 0, true
+		}
+		return 2 * (max(0, snapshot.expectedRows-1)/size + 1), true
+	}
+	if rows, ok := ctx.Value(billingGuardReadKey{}).(int64); ok {
+		return max(0, rows-1)/size + 1, true
+	}
+	return 0, false
 }
 
 func executeDailyReportBatch(ctx context.Context, run func(context.Context) error) error {

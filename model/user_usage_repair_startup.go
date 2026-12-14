@@ -60,6 +60,35 @@ func UserUsedQuotaForDisplay(user *User) *int {
 	return &value
 }
 
+var errUsageRepairArchived = errors.New("historical usage correction requires complete online logs")
+
+// The one-off repair can no longer prove its inputs once logs are detached.
+// In the write transaction pin the parent before reading the catalog. The
+// archive switch uses NOWAIT, so concurrent writers are never queued here.
+func usageRepairArchiveCutoff(db *gorm.DB) (int64, error) {
+	if db.Dialector.Name() != "postgres" {
+		return 0, nil
+	}
+	if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
+		if err := db.Exec("LOCK TABLE ONLY public.logs IN ACCESS SHARE MODE NOWAIT").Error; err != nil {
+			return 0, err
+		}
+	}
+	var installed bool
+	if err := db.Raw("SELECT to_regclass('public.month_archive_routes') IS NOT NULL").Scan(&installed).Error; err != nil || !installed {
+		return 0, err
+	}
+	var cutoff int64
+	// Freeze the boundary at the first switch. Subsequent monthly retirements
+	// must not turn post-migration accounts into legacy accounts.
+	// An older directory may not yet have a timestamp. Until the scheduler
+	// upgrades it, treat its existing receipts as having an unknown boundary.
+	err := db.Raw(`SELECT coalesce(min(CASE WHEN switched>0 THEN switched ELSE 9223372036854775807 END),0)
+		FROM (SELECT (to_jsonb(r)->>'detached_at')::bigint AS switched FROM public.month_archive_routes r
+		WHERE (dataset='logs' OR dataset LIKE 'logs.%') AND state IN ('detached','released')) history`).Scan(&cutoff).Error
+	return cutoff, err
+}
+
 // RepairRecordedUserUsage is also the isolated-database deployment test entry.
 // It scans in bounded user pages, reuses the offline evidence and transaction,
 // and does not need a per-user review file or a maintenance command.
@@ -77,15 +106,27 @@ func RepairRecordedUserUsage(db, logDB *gorm.DB) (*UsageRepairStartupReport, err
 			return nil, fmt.Errorf("usage migration requires %s", table)
 		}
 	}
+	cutoff, err := usageRepairArchiveCutoff(db)
+	if err != nil {
+		return nil, err
+	}
 	for cursor := 0; ; {
-		var ids []int
-		if err := db.Table("users").Where("id > ?", cursor).Order("id").Limit(100).Pluck("id", &ids).Error; err != nil {
+		var accounts []struct {
+			ID        int
+			CreatedAt int64
+		}
+		columns := "id"
+		if cutoff > 0 {
+			columns = "id,created_at"
+		}
+		if err := db.Table("users").Select(columns).Where("id > ?", cursor).Order("id").Limit(100).Scan(&accounts).Error; err != nil {
 			return nil, err
 		}
-		if len(ids) == 0 {
+		if len(accounts) == 0 {
 			break
 		}
-		for _, id := range ids {
+		for _, account := range accounts {
+			id := account.ID
 			cursor = id
 			operationID := fmt.Sprintf("usage-%s:%d", usageRecordedRefundPolicy, id)
 			var prior AuditLog
@@ -119,12 +160,24 @@ func RepairRecordedUserUsage(db, logDB *gorm.DB) (*UsageRepairStartupReport, err
 				report.Unchanged++
 				continue
 			}
+			if cutoff > 0 {
+				if account.CreatedAt <= cutoff {
+					report.Blocked[id] = errUsageRepairArchived.Error()
+				} else {
+					report.Unchanged++
+				}
+				continue
+			}
 			var evidence *UsageRepairEvidence
 			err = db.Transaction(func(tx *gorm.DB) error {
 				var readErr error
 				evidence, readErr = CollectUserUsageRepairEvidence(tx, tx, id)
 				return readErr
 			})
+			if errors.Is(err, errUsageRepairArchived) {
+				report.Blocked[id] = err.Error()
+				continue
+			}
 			if err != nil {
 				return nil, fmt.Errorf("cannot collect user %d usage evidence: %w", id, err)
 			}
@@ -144,6 +197,10 @@ func RepairRecordedUserUsage(db, logDB *gorm.DB) (*UsageRepairStartupReport, err
 				SourceDBIdentity: "startup:" + db.Dialector.Name(), CollectedAtUnix: time.Now().Unix(), CollectedAtUTCOffset: "+00:00",
 			}
 			if _, err := applyUserUsageRepair(db, manifest, AuditLog{Username: "system", AuthMethod: "startup_migration"}); err != nil {
+				if errors.Is(err, errUsageRepairArchived) {
+					report.Blocked[id] = err.Error()
+					continue
+				}
 				return nil, fmt.Errorf("cannot migrate user %d usage: %w", id, err)
 			}
 			if candidate.Delta == 0 {

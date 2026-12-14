@@ -171,3 +171,45 @@ func TestDailyReportBillingDiscardsChangedCommittedPrefix(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 285, statement.Summary.NetQuota)
 }
+
+func TestDailyReportSlowBillingReusesValidatedCandidate(t *testing.T) {
+	db, start, _ := setupBillingReportTest(t)
+	if db.Dialector.Name() != "postgres" {
+		t.Skip("requires PostgreSQL tuple revisions")
+	}
+	row := Log{UserId: 7, ModelName: "text", Type: LogTypeConsume, CreatedAt: start, Quota: 10}
+	require.NoError(t, db.Create(&row).Error)
+	scope := DailyReportScope{Start: start, Kind: DailyReportBilling}
+	ctx := WithLowPriorityDailyReport(t.Context())
+	build, err := WithDailyReportLogBoundary(StageDailyReport(ctx))
+	require.NoError(t, err)
+	require.NoError(t, BuildBillingReportDay(build, start, "billing-test", "runner", nil, nil))
+	var stage dailyReportStage
+	require.NoError(t, db.Where("start=? AND kind=?", start, scope.Kind).Take(&stage).Error)
+	require.NoError(t, db.Model(&stage).Update("as_of", time.Now().Add(-49*time.Hour).Unix()).Error)
+	next, err := WithDailyReportLogBoundary(StageDailyReport(ctx))
+	require.NoError(t, err)
+	ready, err := GetDailyReportStage(next, scope, 0)
+	require.NoError(t, err)
+	require.False(t, ready, "expired evidence must be replayed")
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:no_duplicate_day", func(tx *gorm.DB) {
+		switch tx.Statement.Table {
+		case "billing_report_generations", "billing_report_lines", "billing_report_customer_days", "billing_report_upstream_days":
+			tx.AddError(assert.AnError)
+		}
+	}))
+	require.NoError(t, BuildBillingReportDay(next, start, "billing-test", "runner", nil, nil))
+	var retained dailyReportStage
+	require.NoError(t, db.Where("start=? AND kind=?", start, scope.Kind).Take(&retained).Error)
+	assert.Equal(t, stage.Generation, retained.Generation)
+	ready, err = GetDailyReportStage(next, scope, 0)
+	require.NoError(t, err)
+	require.True(t, ready, "a publication retry must not replay a just-verified stage")
+	// The same ID and row count cannot hide an in-place correction.
+	require.NoError(t, db.Model(&stage).Update("as_of", time.Now().Add(-49*time.Hour).Unix()).Error)
+	require.NoError(t, db.Model(&row).Update("quota", 11).Error)
+	require.ErrorIs(t, BuildBillingReportDay(next, start, "billing-test", "runner", nil, nil), errDailyReportSourceChanged)
+	var count int64
+	require.NoError(t, db.Model(&dailyReportStage{}).Count(&count).Error)
+	assert.Zero(t, count)
+}

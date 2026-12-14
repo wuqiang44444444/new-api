@@ -69,6 +69,10 @@ func (s *BillingSession) settleWithFunding(actualQuota int) (bool, error) {
 		}
 		s.fundingSettled = true
 	}
+	return true, s.finishSettlementLocked(delta)
+}
+
+func (s *BillingSession) finishSettlementLocked(delta int) error {
 	// 2) 调整令牌额度
 	var tokenErr error
 	if !s.relayInfo.IsPlayground {
@@ -88,7 +92,7 @@ func (s *BillingSession) settleWithFunding(actualQuota int) (bool, error) {
 		s.relayInfo.SubscriptionPostDelta += int64(delta)
 	}
 	s.settled = true
-	return true, tokenErr
+	return tokenErr
 }
 
 // Refund 退还所有预扣费并保持幂等。durable task attempt 在当前调用中

@@ -45,8 +45,8 @@ func PrepareDailyReportRepair(ctx context.Context, start int64, revision DailyRe
 
 func discardDailyReportRepair(db *gorm.DB, start int64, revision DailyReportRebuildRevision) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		removed := tx.Where("start = ? AND requested_at = ? AND repair_kind = ? AND expected_generation = ?",
-			start, revision.RequestedAt, revision.RepairKind, revision.ExpectedGeneration).Delete(&billingReportRebuild{})
+		removed := acknowledgeReportRequest(tx.Where("start = ? AND requested_at = ? AND repair_kind = ? AND expected_generation = ?",
+			start, revision.RequestedAt, revision.RepairKind, revision.ExpectedGeneration))
 		if removed.Error != nil || removed.RowsAffected == 0 {
 			return removed.Error
 		}

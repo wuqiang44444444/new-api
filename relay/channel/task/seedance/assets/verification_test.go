@@ -186,7 +186,7 @@ func TestJDAssetReviewRequiresConsistentResult(t *testing.T) {
 	require.NoError(t, err)
 	const jd = dto.AssetUpstreamProtocolJDCloud
 	for _, tc := range []struct{ body, status, code string }{
-		{`{"Id":"b","Status":"Active"}`, "", ""},
+		{`{"Id":"b","Status":"Active"}`, "active", ""},
 		{`{"Id":"a","Status":"Active","Error":{"Code":"rejected"}}`, "", ""},
 		{`{"Id":"a","Status":"Unknown"}`, "", ""},
 		{`{"Id":"a"}`, "", ""},
@@ -206,6 +206,10 @@ func TestJDAssetReviewRequiresConsistentResult(t *testing.T) {
 		}
 		assert.Equal(t, tc.status, result.Status)
 		assert.Equal(t, tc.code, result.ErrorCode)
-		assert.Empty(t, result.ReferenceValue)
+		if tc.status == "active" {
+			assert.Equal(t, "b", result.ReferenceValue)
+		} else {
+			assert.Empty(t, result.ReferenceValue)
+		}
 	}
 }

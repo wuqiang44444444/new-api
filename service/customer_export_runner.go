@@ -6,7 +6,9 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -382,21 +384,61 @@ func runCustomerExportScheduler(ctx context.Context, runnerID string) bool {
 		policy = newCustomerStatementExportPolicy()
 	}
 	pressure := customerExportPressureTracker{statementPolicy: policy}
-	for ctx.Err() == nil && time.Now().Before(deadline) {
+	var archiveDone chan struct{}
+	defer func() {
+		if archiveDone != nil {
+			<-archiveDone
+		}
+	}()
+	for ctx.Err() == nil && (archiveDone != nil || time.Now().Before(deadline)) {
+		select {
+		case <-archiveDone:
+			archiveDone = nil
+			continue
+		default:
+		}
 		pressure.step(model.CustomerExportLogDatabasePressure())
-		if pressure.degraded {
+		if pressure.degraded && archiveDone == nil {
 			// 压力窗口内不领取新任务；排队任务由末尾重新唤醒在冷却后再处理。
 			logger.LogWarn(ctx, "customer export scheduler paused by database pressure")
 			return false
 		}
 		executor := "customer-export-" + runnerID + "-" + common.GetRandomString(8)
-		job, err := model.ClaimNextQueuedCustomerExportJob(executor, customerExportLeaseUntil(), int64(customerExportQueueWaitBudget.Seconds()))
-		if err != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("customer export claim failed: %v", err))
-			break
+		var job *model.CustomerExportJob
+		if !pressure.degraded {
+			claim := model.ClaimNextQueuedCustomerExportJob
+			if archiveDone != nil {
+				claim = model.ClaimQueuedDataExport
+			}
+			var err error
+			job, err = claim(executor, customerExportLeaseUntil(), int64(customerExportQueueWaitBudget.Seconds()))
+			if err != nil {
+				logger.LogWarn(ctx, fmt.Sprintf("customer export claim failed: %v", err))
+				break
+			}
+		}
+		// Keep sampling while the ZIP owns the scheduler lease. A brief
+		// spike must not stall the source queue for the rest of the ZIP.
+		if job == nil && archiveDone != nil {
+			select {
+			case <-archiveDone:
+				archiveDone = nil
+			case <-ctx.Done():
+				return false
+			case <-time.After(customerExportPressurePause):
+			}
+			continue
 		}
 		if job == nil {
 			break
+		}
+		if job.JobType == model.CustomerExportJobTypeStatementArchive {
+			archiveDone = make(chan struct{})
+			go func(done chan struct{}) {
+				defer close(done)
+				runCustomerExportJob(ctx, job, executor, nil)
+			}(archiveDone)
+			continue
 		}
 		if runCustomerExportJob(ctx, job, executor, &pressure) {
 			if pressure.statementPolicy.beforeBatch(ctx) == nil {
@@ -530,7 +572,7 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 	if err == nil {
 		switch job.JobType {
 		case model.CustomerExportJobTypeStatementArchive:
-			artifact, err = executeCustomerExportShareArchive(ctx, job, filters, workDir)
+			artifact, err = executeCustomerExportShareArchive(ctx, job, filters)
 		case model.CustomerExportJobTypeCustomerStatements:
 			artifact, err = executeCustomerStatementsExport(ctx, job, filters, workDir)
 		case model.CustomerExportJobTypeUpstreamSummary:
@@ -605,6 +647,25 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 			_ = model.FinishCustomerExportJob(job.JobID, executor, model.CustomerExportJobStatusCancelled, "cancelled", "", nil)
 		}
 		return true
+	}
+	if job.JobType == model.CustomerExportJobTypeStatementArchive && err != nil {
+		var networkError net.Error
+		retryable := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+			errors.Is(err, ErrCustomerExportStorageUnavailable) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError)
+		if retryable && job.CanRetryArchive() {
+			requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), customerExportBatchTimeout)
+			queued, requeueErr := model.RequeueStatementArchive(requeueCtx, job, common.GetTimestamp(), false)
+			cancel()
+			if queued || requeueErr != nil {
+				return true
+			}
+		}
+		if cancelled, readErr := model.IsCustomerExportCancelRequested(job.JobID); readErr == nil && cancelled {
+			err = model.ErrCustomerExportCancelled
+		} else if errors.Is(err, model.ErrCustomerExportStateConflict) {
+			// Leave lease loss to recovery. A stale worker cannot fail its successor.
+			return true
+		}
 	}
 	status, code := model.CustomerExportJobStatusSucceeded, ""
 	if err != nil {

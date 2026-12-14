@@ -285,7 +285,18 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
   - `bun run i18n:*` for i18n tooling
 - Frontend UI text must support i18n with `i18next`/`react-i18next`. Use flat JSON locale files in `web/src/i18n/locales/{lang}.json`, with English source strings as keys.
 - In React components, use `useTranslation()` and call `t('English key')` for user-facing text.
-- Follow `web/AGENTS.md` for detailed frontend conventions, including TypeScript, component structure, styling, accessibility, testing, and build checks.
+- For frontend work, read and follow the full `web/AGENTS.md` from disk. Automatically loaded instructions may be truncated.
+
+### Codex 按需审查
+
+- 主智能体负责实现、运行验证和最终判断。普通任务独立完成。对以下高风险改动或专项审查，按实际影响
+  以对应角色（`agent_type`）调用子智能体，独立问题并行，每个角色最多一个。仅提及相关名词不触发。
+  - `architecture_reviewer`：上游合并、原生与 Link 边界、跨模块接口或 Provider 合同变化。
+  - `safety_reviewer`：资金、权限隔离、敏感数据、异步状态或并发事务变化。
+  - `test_reviewer`：跨模块行为、故障恢复、数据库兼容性变化或专项测试审查。
+- 只分派本次变更范围和具体问题。若工具不能直接选择角色，主智能体读取 `.codex/agents/<角色名>.toml`，
+  将其中的 `developer_instructions` 作为任务说明交给普通子智能体。无法委派时自行按该说明复核。
+  审查子智能体只读且不再委派。主智能体等候并核实发现，独立完成下列验证。
 
 ### Verification
 

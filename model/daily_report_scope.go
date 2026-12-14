@@ -28,6 +28,31 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 	if err := db.Where("start = ?", start).Limit(1).Find(&automatic).Error; err != nil {
 		return nil, err
 	}
+	restoring := false
+	manual := automatic.RepairKind == "" && !automatic.SourceCheck && automatic.OriginalReplayVersion == 0 && automatic.RequestedAt > 0
+	if manual {
+		// A waiting automatic request yielded to this manual run. Its
+		// related-day delay must not block the same group in reverse.
+		var waiting []dailyReportRetry
+		if err := db.Select("start", "kind").Where("start <> ? AND failure_reason = ? AND coverage_issue = ? AND retry_at > ?", start, "related_day", false, now).Find(&waiting).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range waiting {
+			if row.Kind == DailyReportBilling {
+				delete(retryBilling, row.Start)
+			} else {
+				delete(retryUsage, row.Start)
+			}
+		}
+	} else if automatic.RepairKind == "" {
+		restoring, err = needsDailyReportRestoration(db, start)
+		if err != nil {
+			return nil, err
+		}
+		if restoring {
+			usageOnly = false
+		}
+	}
 	if automatic.RepairKind != "" {
 		current, err := historicalImageRepairHead(db, start, automatic.RepairKind)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -41,7 +66,7 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 		set = map[DailyReportScope]bool{{Start: start, Kind: automatic.RepairKind}: true}
 	} else if !usageOnly {
 		set[DailyReportScope{Start: start, Kind: DailyReportBilling}] = true
-		if automatic.OriginalReplayVersion > 0 && automatic.DetailProjectionVersion == CustomerBillingDetailProjectionVersion &&
+		if !restoring && automatic.OriginalReplayVersion > 0 && automatic.DetailProjectionVersion == CustomerBillingDetailProjectionVersion &&
 			start < today-billingReportDaySeconds {
 			var current int64
 			if err := db.Model(&usageReportDay{}).Where("start = ? AND meter_version = ? AND incomplete = ? AND as_of >= ?",
@@ -75,6 +100,7 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 	}
 	scopes := make([]DailyReportScope, 0, len(set))
 	checked := make(map[DailyReportScope]bool)
+	restoreDays := map[int64]bool{start: restoring}
 	for {
 		ranges := db.Session(&gorm.Session{NewDB: true})
 		visited := 0
@@ -83,10 +109,13 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 				continue
 			}
 			checked[scope] = true
+			if err := checkDailyReportArchive(db, scope.Start); err != nil {
+				return nil, err
+			}
 			retrying := scope.Kind == DailyReportUsage && retryUsage[scope.Start] ||
 				scope.Kind == DailyReportBilling && retryBilling[scope.Start]
-			if retrying && scope.Start < start {
-				issues, err := dailyReportCoverageIssues(usageReportMainDB(ctx).WithContext(ctx), scope.Kind, scope.Start, scope.Start+billingReportDaySeconds)
+			if retrying && scope.Start < start && !restoring {
+				issues, err := dailyReportCoverageIssues(db.Where("COALESCE(failure_reason, '') IN ?", []string{"", "coverage"}), scope.Kind, scope.Start, scope.Start+billingReportDaySeconds)
 				if err != nil {
 					return nil, err
 				}
@@ -116,14 +145,22 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 			CreatedAt  int64
 			FinishTime int64
 		}
-		err := db.Table("task_billing_deliveries AS delivery").
+		// Restored deliveries can predate both check timestamps. Expand
+		// only the affected day, leaving ordinary rechecks incremental.
+		eventsQuery := db.Table("task_billing_deliveries AS delivery").
 			Select("delivery.created_at, task.finish_time").
 			Joins("JOIN tasks AS task ON task.id = delivery.task_row_id").
 			Joins("LEFT JOIN billing_report_heads AS bill ON delivery.created_at >= bill.start AND delivery.created_at < bill.start + 86400").
 			Joins("LEFT JOIN usage_report_days AS usage_day ON task.finish_time >= usage_day.start AND task.finish_time < usage_day.start + 86400").
-			Where("delivery.delivered_at > 0 AND delivery.suppress_log = ? AND delivery.after_quota < delivery.before_quota AND task.finish_time > 0", false).
-			Where(ranges).
-			Where("bill.start IS NULL OR delivery.delivered_at > bill.as_of OR usage_day.start IS NULL OR delivery.delivered_at > usage_day.as_of").
+			Where("delivery.after_quota < delivery.before_quota AND task.finish_time > 0").Where(ranges)
+		recent := db.Session(&gorm.Session{NewDB: true}).Where("delivery.delivered_at > 0 AND delivery.suppress_log = ?", false).
+			Where("bill.start IS NULL OR delivery.delivered_at >= " + reportCheckedThrough("bill") + " OR usage_day.start IS NULL OR delivery.delivered_at >= " + reportCheckedThrough("usage_day"))
+		for day, restore := range restoreDays {
+			if restore {
+				recent = recent.Or("delivery.created_at >= ? AND delivery.created_at < ? OR task.finish_time >= ? AND task.finish_time < ?", day, day+86400, day, day+86400)
+			}
+		}
+		err := eventsQuery.Where(recent).
 			Group("delivery.created_at, task.finish_time").Find(&events).Error
 		if err != nil {
 			return nil, err
@@ -134,7 +171,9 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 			occurrence := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).Unix()
 			at = time.Unix(event.FinishTime, 0).In(UsageAnalyticsZone())
 			completion := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).Unix()
-			if occurrence == completion {
+			// A same-day delivery racing a usage-only selection can add a
+			// runnable bill. Its independent cooldown must not block usage.
+			if occurrence == completion && (!usageOnly || occurrence != start || retryBilling[occurrence]) {
 				continue
 			}
 			for _, scope := range []DailyReportScope{{Start: occurrence, Kind: DailyReportBilling}, {Start: completion, Kind: DailyReportUsage}} {
@@ -153,6 +192,18 @@ func DailyReportScopes(ctx context.Context, start, today, now int64, usageOnly b
 		days := make([]int64, 0, len(related))
 		for _, scope := range related {
 			days = append(days, scope.Start)
+			if _, seen := restoreDays[scope.Start]; !seen && automatic.RepairKind == "" {
+				needed, err := needsDailyReportRestoration(db, scope.Start)
+				if err != nil {
+					return nil, err
+				}
+				restoreDays[scope.Start] = needed
+				if needed {
+					restoring = true
+					set[DailyReportScope{Start: scope.Start, Kind: DailyReportBilling}] = true
+					set[DailyReportScope{Start: scope.Start, Kind: DailyReportUsage}] = true
+				}
+			}
 		}
 		if err := db.Where("start IN ?", days).Find(&requests).Error; err != nil {
 			return nil, err

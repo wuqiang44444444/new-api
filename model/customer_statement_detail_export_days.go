@@ -20,13 +20,32 @@ func (report *BillingReportManifest) CustomerStatementDetailExportDays(ctx conte
 	if len(report.generations) == 0 {
 		return days, nil
 	}
-	db := DB.WithContext(ctx)
-	customerLines := db.Model(&billingReportLine{}).Select("1").
-		Where("billing_report_lines.generation = billing_report_generations.id AND user_id = ? AND fund_group <> ?", userID, "")
-	var generations []string
-	if err := db.Model(&billingReportGeneration{}).Where("id IN ?", report.ids()).
-		Where("EXISTS (?)", customerLines).Pluck("id", &generations).Error; err != nil {
+	db, closeSource, err := report.archiveDB(ctx, DB, userID)
+	if err != nil {
 		return nil, err
+	}
+	defer closeSource()
+	var generations []string
+	if db.Dialector.Name() == "sqlite" && DB.Dialector.Name() == "postgres" {
+		if err := db.Model(&billingReportLine{}).Where("generation IN ? AND user_id=? AND fund_group<>''", report.ids(), userID).Distinct("generation").Pluck("generation", &generations).Error; err != nil {
+			return nil, err
+		}
+	} else {
+		// Probe each pinned day once in a single round trip. A correlated
+		// EXISTS can become a hash semi-join scanning every month.
+		selects := make([]string, 0, len(report.generations))
+		args := make([]any, 0, len(report.generations))
+		for _, day := range report.generations {
+			line := billingLinesForDay(db, day.Start).Model(&billingReportLine{}).
+				Select("generation").Where("generation = ? AND user_id = ? AND fund_group <> ?", day.ID, userID, "").
+				Order("source_id")
+			// Keep the one-row bound visible to PostgreSQL's generic plan.
+			selects = append(selects, "SELECT generation FROM (? LIMIT 1) AS billing_day")
+			args = append(args, line)
+		}
+		if err := db.Raw(strings.Join(selects, " UNION ALL "), args...).Scan(&generations).Error; err != nil {
+			return nil, err
+		}
 	}
 	populated := make(map[string]bool, len(generations))
 	for _, id := range generations {

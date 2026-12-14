@@ -16,6 +16,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 
 import { AdminBillingReconciliation } from '../../admin-billing-reconciliation'
 import type { CustomerExportJobView } from '../../export-api'
@@ -146,6 +147,7 @@ function AdminBillingWithSnapshot(props: {
 
 async function mount(
   options: {
+    client?: QueryClient
     envelope?: BillingEnvelope<CustomerStatement>
     isAdmin?: boolean
     userId?: number
@@ -160,9 +162,11 @@ async function mount(
     nsSeparator: false,
     resources: { en: { translation: {} }, zh },
   })
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  })
+  const client =
+    options.client ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
   clients.push(client)
   if (options.envelope) {
     client.setQueryData(
@@ -234,6 +238,174 @@ async function openExportDrawer(content?: string) {
   if (content) await selectExportContent(drawer, content)
   return drawer
 }
+
+const reportChanged = {
+  success: false,
+  message: 'This billing report has changed. Refresh the report and try again.',
+  message_key:
+    'This billing report has changed. Refresh the report and try again.',
+}
+
+type SummaryRequest = { report_version?: string; dimension: string }
+function mockSummary(
+  respond: (
+    params: SummaryRequest
+  ) =>
+    | { success: boolean; message: string; message_key?: string }
+    | BillingEnvelope<CustomerStatement>
+) {
+  const requests: SummaryRequest[] = []
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url !== '/api/billing/admin/customer-summary') {
+      return { data: { success: true, data: { versions: [], items: [] } } }
+    }
+    const params = config?.params as SummaryRequest
+    requests.push(params)
+    const result = respond(params)
+    return {
+      data: 'success' in result ? result : { success: true, data: result },
+    }
+  })
+  return requests
+}
+
+it('recovers an expired list snapshot once and exports only the newly loaded report', async () => {
+  const latest = statementEnvelope()
+  latest.billing_report = {
+    version: 'current',
+    published_days: 30,
+    expected_days: 30,
+    as_of: period.end_timestamp,
+  }
+  const requests = mockSummary((params) =>
+    params.report_version ? reportChanged : latest
+  )
+  await mount({
+    envelope: statementEnvelope(),
+    isAdmin: true,
+    userId: 7,
+    reportVersion: 'expired',
+  })
+  expect(await screen.findByText(/30 of 30 days published/)).toBeVisible()
+  const scope = { ...period, user_id: 7, dimension: 'api_key' }
+  expect(requests).toEqual([
+    expect.objectContaining({ ...scope, report_version: 'expired' }),
+    expect.objectContaining(scope),
+  ])
+  expect(requests[1]).not.toHaveProperty('report_version')
+  expect(toast.info).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('button', { name: 'View latest bill' })).toBeNull()
+  expect(api.post).not.toHaveBeenCalled()
+  const drawer = await openExportDrawer('Statement summary')
+  await userEvent.click(
+    within(drawer).getByRole('button', { name: 'Export CSV' })
+  )
+  expect(api.post).toHaveBeenCalledWith(
+    '/api/billing/admin/customer-exports',
+    expect.objectContaining({ report_version: 'current' }),
+    { params: { user_id: 7 } }
+  )
+})
+
+it('asks before replacing a bill already displayed when a background refresh finds a new report', async () => {
+  let expired = false
+  const requests = mockSummary((params) =>
+    expired && params.report_version ? reportChanged : statementEnvelope()
+  )
+  const { client } = await mount({
+    isAdmin: true,
+    userId: 7,
+    reportVersion: 'original',
+    language: 'zh',
+  })
+  expect(await screen.findByText('public-a')).toBeVisible()
+  expired = true
+  await act(async () => {
+    await client.refetchQueries({
+      queryKey: ['billing-customer-reconciliation'],
+    })
+  })
+  expect(
+    await screen.findByText('这份账单日报已更新，请刷新报表后重试。')
+  ).toBeVisible()
+  expect(requests.map((r) => r.report_version)).toEqual([
+    'original',
+    'original',
+  ])
+  expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: '查看最新账单' }))
+  expect(await screen.findByText('public-a')).toBeVisible()
+  expect(requests.map((r) => r.report_version)).toEqual([
+    'original',
+    'original',
+    undefined,
+  ])
+})
+
+it('keeps the reviewed snapshot across dimension changes until the administrator selects the latest bill', async () => {
+  const requests = mockSummary((params) =>
+    params.dimension === 'channel' && params.report_version
+      ? reportChanged
+      : statementEnvelope()
+  )
+  const { client } = await mount({
+    isAdmin: true,
+    userId: 7,
+    reportVersion: 'original',
+  })
+  await screen.findByText('public-a')
+  client.setQueryData(
+    [
+      'billing-customer-reconciliation',
+      true,
+      7,
+      'api_key',
+      period.start_timestamp,
+      period.end_timestamp,
+      null,
+    ],
+    statementEnvelope()
+  )
+  const switchTo = async (name: string) => {
+    await userEvent.click(
+      screen.getByRole('combobox', { name: 'Aggregation dimension' })
+    )
+    await userEvent.click(await screen.findByRole('option', { name }))
+  }
+  await switchTo('Channel')
+  expect(await screen.findByText(reportChanged.message)).toBeVisible()
+  expect(requests.map((r) => r.report_version)).toEqual([
+    'original',
+    'original',
+  ])
+  await userEvent.click(
+    screen.getByRole('button', { name: 'View latest bill' })
+  )
+  await screen.findByText('Billing by channel')
+  await switchTo('API Key')
+  await screen.findByText('Billing by API Key')
+  expect(requests.slice(2).map((r) => [r.dimension, r.report_version])).toEqual(
+    [
+      ['channel', undefined],
+      ['api_key', undefined],
+    ]
+  )
+})
+
+it('keeps the selected snapshot on unrelated errors and retries it explicitly', async () => {
+  const requests = mockSummary(() => ({
+    success: false,
+    message: 'Report unavailable',
+  }))
+  await mount({ isAdmin: true, userId: 7, reportVersion: 'original' })
+  expect(await screen.findByText('Report unavailable')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(requests.map((r) => r.report_version)).toEqual([
+    'original',
+    'original',
+  ])
+  expect(toast.info).not.toHaveBeenCalled()
+})
 
 it('switches a pinned customer bill to fresh coverage, totals, detail links, and exports', async () => {
   const old = statementEnvelope()
@@ -343,6 +515,48 @@ it('submits a server-side statement export with the frozen month and language', 
   expect(
     screen.getByRole('dialog', { name: 'Export and download' })
   ).toBeVisible()
+})
+
+it('keeps a billing date HTTP 500 inside the drawer and retries without submitting an export', async () => {
+  const navigate = vi.fn()
+  const envelope = statementEnvelope()
+  envelope.billing_report = {
+    version: 'selected-month',
+    published_days: 2,
+    expected_days: 30,
+    as_of: period.end_timestamp,
+  }
+  let unavailable = true
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    if (url.endsWith('detail-export-days')) {
+      if (unavailable) {
+        throw Object.assign(new Error('Timeout'), { status: 500 })
+      }
+      return { data: { success: true, data: { days: exportDays } } }
+    }
+    return { data: { success: true, data: { versions: [], items: [] } } }
+  })
+  await mount({
+    client: createAppQueryClient(navigate),
+    envelope,
+    isAdmin: true,
+    userId: 7,
+  })
+  const content = within(await openExportDrawer())
+  expect(
+    await content.findByText('Unable to load billing dates.')
+  ).toBeVisible()
+  expect(navigate).not.toHaveBeenCalled()
+  expect(toast.error).not.toHaveBeenCalled()
+  const submit = content.getByRole('button', { name: 'Export CSV' })
+  expect(submit).toBeDisabled()
+  unavailable = false
+  await userEvent.click(content.getByRole('button', { name: 'Retry' }))
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  expect(content.getByRole('combobox', { name: 'Billing date' })).toHaveValue(
+    '2026-09-05'
+  )
+  expect(api.post).not.toHaveBeenCalled()
 })
 
 it.each([false, true])(

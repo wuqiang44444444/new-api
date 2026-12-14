@@ -754,7 +754,9 @@ func TestSecurityAndOperationEventsUseAuditTable(t *testing.T) {
 	require.NoError(t, model.LOG_DB.Find(&logs).Error)
 	assert.Len(t, logs, 4)
 	_, err := model.DeleteOldLogBatch(context.Background(), time.Now().Unix()+1, 100)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, model.ErrBillingStatementSourceIncomplete)
+	// Exercise physical separation in the fixture even though unverified cleanup is refused.
+	require.NoError(t, model.LOG_DB.Where("created_at < ?", time.Now().Unix()+1).Delete(&model.Log{}).Error)
 	var count int64
 	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&count).Error)
 	assert.EqualValues(t, 10, count)
@@ -1208,7 +1210,9 @@ func TestIndependentAuditLogStores(t *testing.T) {
 				assert.Equal(t, "192.0.2.8", status.LastUsedIp)
 				model.RecordLog(1, model.LogTypeTopup, common.NewMessage("independent business"))
 				_, err = model.DeleteOldLogBatch(context.Background(), time.Now().Unix()+1, 100)
-				require.NoError(t, err)
+				require.ErrorIs(t, err, model.ErrBillingStatementSourceIncomplete)
+				// Exercise physical separation in the fixture even though unverified cleanup is refused.
+				require.NoError(t, model.LOG_DB.Where("created_at < ?", time.Now().Unix()+1).Delete(&model.Log{}).Error)
 				_, total, err = model.GetAuditLogs(model.AuditLogFilter{UserId: 1}, 0, 20, 1)
 				require.NoError(t, err)
 				assert.EqualValues(t, 1, total)

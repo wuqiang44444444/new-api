@@ -237,7 +237,7 @@ func inspectFrozenLegacyImageInput(ctx context.Context, db *gorm.DB, generation 
 	err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
 		read, stop := withDailyReportReadDeadline(ctx)
 		defer stop()
-		return db.WithContext(read).Select("source_id", "customer", "user_id", "token_id", "channel_id", "customer_model", "customer_charge").
+		return billingLinesForGeneration(db.WithContext(read), generation).Select("source_id", "customer", "user_id", "token_id", "channel_id", "customer_model", "customer_charge").
 			Where("generation = ? AND source_id = ?", generation, log.Id).Take(&line).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {

@@ -141,7 +141,7 @@ func CreateAdminCustomerExport(c *gin.Context) {
 		respondCustomerExportError(c, err)
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"success": true, "message": "", "data": job.ToView()})
+	c.JSON(http.StatusAccepted, gin.H{"success": true, "message": "", "data": customerExportView(c, job)})
 }
 
 func ListSelfCustomerExports(c *gin.Context) {
@@ -184,6 +184,7 @@ func CancelSelfCustomerExport(c *gin.Context) {
 
 func customerExportView(c *gin.Context, job *model.CustomerExportJob) model.CustomerExportJobView {
 	view := job.ToView()
+	view.PreparedArchive = service.CanPrepareStatementArchive(job)
 	if c.GetInt("role") < common.RoleAdminUser {
 		view.Filters.ChannelId = nil
 		view.Filters.UpstreamRequestId = ""
@@ -234,11 +235,19 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 		return
 	}
 	artifact := job.DecodeArtifact()
+	if job.JobType == model.CustomerExportJobTypeStatementArchive && (artifact == nil || len(artifact.Files) != 1) {
+		c.Status(http.StatusGone)
+		return
+	}
 	if artifact == nil || len(artifact.Files) == 0 {
 		common.ApiSuccess(c, gin.H{"files": []any{}, "empty_result": true, "generated_at": artifactGeneratedAt(artifact)})
 		return
 	}
-	ttl := time.Duration(artifact.ExpiresAt-common.GetTimestamp()) * time.Second
+	ttl := time.Duration(min(artifact.ExpiresAt, job.ExpiresAt)-common.GetTimestamp()) * time.Second
+	if ttl <= 0 {
+		c.Status(http.StatusGone)
+		return
+	}
 	if ttl > customerExportDownloadTTL {
 		ttl = customerExportDownloadTTL
 	}
@@ -246,7 +255,18 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 	_, filenames := job.DownloadNames(artifact, label)
 	files := make([]gin.H, 0, len(artifact.Files))
 	for i, file := range artifact.Files {
-		url, expiresAt, err := service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, filenames[i])
+		var url string
+		var expiresAt int64
+		var err error
+		if job.JobType == model.CustomerExportJobTypeStatementArchive {
+			url, expiresAt, err = service.PresignStatementArchive(c.Request.Context(), job, ttl)
+			if errors.Is(err, service.ErrCustomerExportArchiveUnavailable) {
+				c.Status(http.StatusGone)
+				return
+			}
+		} else {
+			url, expiresAt, err = service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, filenames[i])
+		}
 		if err != nil {
 			common.ApiErrorMsg(c, "unable to issue download address")
 			return

@@ -13,7 +13,13 @@ import (
 )
 
 type billingReportRebuild struct {
-	Start                   int64 `gorm:"primaryKey;autoIncrement:false"`
+	// Only an explicitly classified ordinary append can wait until T+2.
+	CheckAfter              int64
+	Claimed                 bool
+	FollowupAt              int64
+	SourcePage              string `gorm:"size:64"`
+	SourceCheck             bool   // Only automatically detected late sources may reuse verified projections.
+	Start                   int64  `gorm:"primaryKey;autoIncrement:false"`
 	RequestedAt             int64
 	OriginalReplayVersion   int
 	DetailProjectionVersion int
@@ -43,9 +49,10 @@ func queueFullDailyReportRebuilds(db *gorm.DB, days []int64, requestedAt int64, 
 	slices.Sort(days)
 	rows := make([]billingReportRebuild, 0, len(days))
 	for _, day := range days {
-		rows = append(rows, billingReportRebuild{Start: day, RequestedAt: requestedAt})
+		rows = append(rows, billingReportRebuild{Start: day, RequestedAt: requestedAt, SourceCheck: !refresh})
 	}
 	updates := map[string]any{
+		"source_check": false, "check_after": 0, "claimed": false, "followup_at": 0, "source_page": "",
 		"original_replay_version": 0, "detail_projection_version": 0, "repair_kind": "", "expected_generation": "",
 	}
 	conflict := clause.OnConflict{Columns: []clause.Column{{Name: "start"}}}
@@ -54,13 +61,21 @@ func queueFullDailyReportRebuilds(db *gorm.DB, days []int64, requestedAt int64, 
 		updates["requested_at"] = gorm.Expr("CASE WHEN ? < ? THEN ? ELSE ? + 1 END", current, requestedAt, requestedAt, current)
 		conflict.DoUpdates = clause.Assignments(updates)
 		return db.Transaction(func(tx *gorm.DB) error {
+			if err := lockReportHeads(tx, days); err != nil {
+				return err
+			}
 			if err := tx.Clauses(conflict).CreateInBatches(rows, 100).Error; err != nil {
+				return err
+			}
+			// Wake an explicit review without clearing its published warning.
+			if err := tx.Model(&dailyReportRetry{}).Where("start IN ? AND failure_reason IN ?", days, []string{"review_conflict", "missing_source"}).Updates(map[string]any{"retry_at": 0, "repair_requested_at": 0}).Error; err != nil {
 				return err
 			}
 			return tx.Where("start IN ? AND repair_requested_at > 0", days).Delete(&dailyReportRetry{}).Error
 		})
 	}
-	// Both writes share the caller's source-cursor transaction.
+	// A widened automatic replay must still compare the current projections.
+	updates["source_check"] = true
 	conflict.DoNothing = true
 	if err := db.Clauses(conflict).CreateInBatches(rows, 100).Error; err != nil {
 		return err
@@ -75,6 +90,8 @@ func queueFullDailyReportRebuilds(db *gorm.DB, days []int64, requestedAt int64, 
 
 // DailyReportRebuildRevision binds a worker pass to the request it selected.
 type DailyReportRebuildRevision struct {
+	VersionReplay      bool
+	SourceCheck        bool
 	RequestedAt        int64
 	RepairKind         string
 	ExpectedGeneration string
@@ -84,7 +101,9 @@ type DailyReportRebuildRevision struct {
 func DailyReportRebuildRevisions(ctx context.Context, scopes []DailyReportScope) (map[int64]DailyReportRebuildRevision, error) {
 	byDay := make(map[int64]DailyReportRebuildRevision, len(scopes))
 	dates := make([]int64, 0, len(scopes))
+	counts := make(map[int64]int)
 	for _, scope := range scopes {
+		counts[scope.Start]++
 		if _, seen := byDay[scope.Start]; !seen {
 			dates = append(dates, scope.Start)
 			byDay[scope.Start] = DailyReportRebuildRevision{}
@@ -94,9 +113,17 @@ func DailyReportRebuildRevisions(ctx context.Context, scopes []DailyReportScope)
 		return byDay, nil
 	}
 	var rows []billingReportRebuild
-	err := usageReportMainDB(ctx).WithContext(ctx).Select("start", "requested_at", "repair_kind", "expected_generation").Where("start IN ?", dates).Find(&rows).Error
+	err := usageReportMainDB(ctx).WithContext(ctx).Select("start", "requested_at", "repair_kind", "expected_generation", "source_check", "original_replay_version").Where("start IN ?", dates).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
 	for _, row := range rows {
-		byDay[row.Start] = DailyReportRebuildRevision{row.RequestedAt, row.RepairKind, row.ExpectedGeneration}
+		if counts[row.Start] == 2 || row.RepairKind != "" {
+			if err := usageReportMainDB(ctx).WithContext(ctx).Model(&billingReportRebuild{}).Where("start=? AND requested_at=? AND COALESCE(claimed,?)=?", row.Start, row.RequestedAt, false, false).Update("claimed", true).Error; err != nil {
+				return nil, err
+			}
+		}
+		byDay[row.Start] = DailyReportRebuildRevision{VersionReplay: row.OriginalReplayVersion > 0, SourceCheck: row.SourceCheck, RequestedAt: row.RequestedAt, RepairKind: row.RepairKind, ExpectedGeneration: row.ExpectedGeneration}
 	}
 	return byDay, err
 }
@@ -147,6 +174,7 @@ func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error)
 		}
 		return candidates.Where("published = ? OR retired_at IS NULL OR retired_at < ?", true, now-60).
 			Where("NOT EXISTS (SELECT 1 FROM billing_report_heads head WHERE head.generation = billing_report_generations.id)").
+			Where("NOT EXISTS (SELECT 1 FROM billing_review_guards guard WHERE guard.reviewed_generation = billing_report_generations.id)").
 			Where("NOT EXISTS (SELECT 1 FROM daily_report_stages stage WHERE stage.generation = billing_report_generations.id)").
 			Where("NOT EXISTS (?)", pinned)
 	}
@@ -193,7 +221,7 @@ func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error)
 		return eligible(tx.Session(&gorm.Session{NewDB: true})).Select("1").Where("id = ? AND (published = ? OR published IS NULL)", row.ID, false)
 	}
 	var ids []int64
-	if err := db.WithContext(scanCtx).Model(&billingReportLine{}).Where("generation = ?", row.ID).Order("source_id").Limit(limit).Pluck("source_id", &ids).Error; err != nil {
+	if err := billingLinesForDay(db.WithContext(scanCtx), row.Start).Model(&billingReportLine{}).Where("generation = ?", row.ID).Order("source_id").Limit(limit).Pluck("source_id", &ids).Error; err != nil {
 		return false, err
 	}
 	if len(ids) > 0 {
@@ -212,7 +240,7 @@ func PruneBillingReportGenerations(ctx context.Context, now int64) (bool, error)
 			db := db.WithContext(batch)
 			// Pacing and slot admission can outlive the initial metadata observation.
 			// Check references again in the deleting statement's database snapshot.
-			result := db.Where("generation = ? AND source_id IN ?", row.ID, ids).Where("EXISTS (?)", stillUnused(db)).Delete(&billingReportLine{})
+			result := billingLinesForDay(db, row.Start).Where("generation = ? AND source_id IN ?", row.ID, ids).Where("EXISTS (?)", stillUnused(db)).Delete(&billingReportLine{})
 			batchStats.Rows = result.RowsAffected
 			return result.Error
 		})
@@ -280,6 +308,9 @@ type billingReportSourceCursor struct {
 	ReplayBefore            int64
 	RestorationBefore       int64
 	RestorationReviewAt     int64
+	LastOverlapAt           int64
+	LastOverlapDay          int64
+	HistoryReviewAt         int64
 }
 
 func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
@@ -301,48 +332,108 @@ func DiscoverLateBillingReportDays(ctx context.Context, today int64) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return db.Create(&billingReportSourceCursor{ID: 1, UpperLogID: upper}).Error
 	}
-	var logs []struct{ ID, CreatedAt int64 }
-	if err := logDB.Model(&Log{}).Select("id, created_at").
+	// Revisit low IDs even when the high watermark is unchanged. Never
+	// throttle a new high ID, a Beijing day boundary, or a clock rollback.
+	now := time.Now().Unix()
+	if cursor.UpperLogID == upper && cursor.LastOverlapDay == today && now >= cursor.LastOverlapAt && now-cursor.LastOverlapAt < 300 {
+		return nil
+	}
+	var logs []struct {
+		ID, CreatedAt       int64
+		Type, UserId, Quota int
+	}
+	if err := logDB.Model(&Log{}).Select("id, created_at, type,user_id,quota").
 		Where("id > ? AND id <= ? AND created_at < ? AND type IN ?", previous, upper, today, []int{LogTypeConsume, LogTypeRefund}).
 		Order("id ASC").Limit(2000).Find(&logs).Error; err != nil {
 		return err
 	}
 	byDay := make(map[int64][]int64)
+	urgent := make(map[int64]bool)
 	for _, row := range logs {
 		at := time.Unix(row.CreatedAt, 0).In(UsageAnalyticsZone())
 		day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).Unix()
 		byDay[day] = append(byDay[day], row.ID)
+		if row.Type != LogTypeConsume || row.UserId <= 0 || row.Quota < 0 {
+			urgent[row.ID] = true
+		}
 	}
 	requestedAt := time.Now().UnixNano()
 	dirtyDates := make([]int64, 0, len(byDay))
+	checks := make(map[int64]billingReportRebuild)
+	var archived, restored []int64
 	for start, ids := range byDay {
+		if err := checkDailyReportArchive(db, start); errors.Is(err, errDailyReportArchived) {
+			archived = append(archived, start)
+			continue
+		} else if err != nil {
+			return err
+		}
 		var head billingReportHead
 		if err := db.Where("start = ?", start).Limit(1).Find(&head).Error; err != nil {
 			return err
 		}
 		if head.Generation == "" {
+			// A new source wakes an empty day, without clearing its coverage warning.
+			if ids[len(ids)-1] > cursor.UpperLogID {
+				restored = append(restored, start)
+			}
 			// Recent missing days already belong to the normal scheduler.
 			if start >= today-dailyReportLookbackSeconds {
 				continue
 			}
 		} else {
-			var included int64
-			if err := db.Model(&billingReportLine{}).Where("generation = ? AND source_id IN ?", head.Generation, ids).Count(&included).Error; err != nil {
+			var included []int64
+			if err := billingLinesForDay(db, start).Model(&billingReportLine{}).Where("generation=? AND source_id IN ?", head.Generation, ids).Pluck("source_id", &included).Error; err != nil {
 				return err
 			}
-			if included == int64(len(ids)) {
+			seen := make(map[int64]bool, len(included))
+			for _, id := range included {
+				seen[id] = true
+			}
+			ids = slices.DeleteFunc(ids, func(id int64) bool { return seen[id] })
+			if len(ids) == 0 {
 				continue
 			}
 		}
 		dirtyDates = append(dirtyDates, start)
+		check := billingReportRebuild{Start: start, RequestedAt: requestedAt, SourceCheck: true}
+		if !slices.ContainsFunc(ids, func(id int64) bool { return urgent[id] }) && head.Generation != "" && head.AsOf >= start+billingReportDaySeconds+dailyReportCloseDelay && start >= today-2*billingReportDaySeconds {
+			eligible, err := ordinaryReportDay(db, start)
+			if err != nil {
+				return err
+			}
+			if eligible {
+				check.CheckAfter = reportReviewAt(start)
+			}
+		}
+		check.SourcePage = reportSourcePage(head.Generation, ids)
+		checks[start] = check
 	}
 	if len(logs) == 2000 {
 		upper = logs[len(logs)-1].ID
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := queueFullDailyReportRebuilds(tx, dirtyDates, requestedAt, false); err != nil {
+		slices.Sort(dirtyDates)
+		if err := lockReportHeads(tx, dirtyDates); err != nil {
 			return err
 		}
-		return tx.Model(&cursor).Update("upper_log_id", max(cursor.UpperLogID, upper)).Error
+		for _, day := range dirtyDates {
+			if err := mergeReportSource(tx, checks[day]); err != nil {
+				return err
+			}
+		}
+		if len(restored) > 0 {
+			if err := tx.Model(&dailyReportRetry{}).Where("start IN ? AND failure_reason=?", restored, "missing_source").Update("retry_at", 0).Error; err != nil {
+				return err
+			}
+		}
+		for _, start := range archived {
+			if err := deferDailyReportDate(tx, start, DailyReportBilling, errDailyReportArchived, nil); err != nil {
+				return err
+			}
+		}
+		return tx.Model(&cursor).Where("upper_log_id=?", cursor.UpperLogID).Updates(map[string]any{
+			"upper_log_id": max(cursor.UpperLogID, upper), "last_overlap_day": today, "last_overlap_at": now,
+		}).Error
 	})
 }

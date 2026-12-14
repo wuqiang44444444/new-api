@@ -38,10 +38,8 @@ func TestBillingStatementExternalEvidenceChanges(t *testing.T) {
 				refund.Other = `{"task_id":"missing-task","model_price":0}`
 			}
 			require.NoError(t, db.Create(&refund).Error)
-			_, draft, err := AcquireBillingStatementDraft(ctx, 11, month, "Asia/Shanghai", 7)
+			before, err := GetBillingSourceReview(ctx, 11, month, statementMonthEnd(month)-1)
 			require.NoError(t, err)
-			markDraftPendingWithVector(t, ctx, 11, month, draft)
-
 			switch tc.name {
 			case "missing_original_added":
 				require.NoError(t, db.Create(&original).Error)
@@ -67,14 +65,9 @@ func TestBillingStatementExternalEvidenceChanges(t *testing.T) {
 				}
 				require.NoError(t, db.Create(&task).Error)
 			}
-			_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, tc.name, "", "", 7)
-			if tc.blocked {
-				assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
-				assert.False(t, committed)
-			} else {
-				require.NoError(t, err)
-				assert.True(t, committed)
-			}
+			after, err := GetBillingSourceReview(ctx, 11, month, statementMonthEnd(month)-1)
+			require.NoError(t, err)
+			assert.Equal(t, tc.blocked, before.Fingerprint != after.Fingerprint)
 		})
 	}
 }

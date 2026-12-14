@@ -90,7 +90,7 @@ func TestDailyReportAcknowledgesOnlyCoveredCorrectionRevisions(t *testing.T) {
 			require.NoError(t, BuildUsageReportDay(ctx, date, "billing-test", "runner", nil))
 		}
 	}
-	require.NoError(t, db.Model(&billingReportRebuild{}).Where("start = ?", primary).Update("requested_at", 2).Error)
+	require.NoError(t, db.Model(&billingReportRebuild{}).Where("start = ?", primary).Updates(map[string]any{"requested_at": 2, "claimed": false}).Error)
 
 	require.NoError(t, PublishScheduledDailyReport(ctx, scopes, "billing-test", "runner", primary, revisions))
 	var pending []billingReportRebuild

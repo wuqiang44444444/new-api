@@ -2,11 +2,13 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
@@ -47,7 +49,7 @@ func setupBillingStatementVersionTestDB(t *testing.T) *gorm.DB {
 	initCol()
 	DB, LOG_DB = db, db
 	require.NoError(t, migrateBillingStatementVersionDB())
-	require.NoError(t, InitBillingStatementSourceTracking())
+
 	require.NoError(t, db.AutoMigrate(&Option{}, &Log{}, &ArkPrefixCache{}, &ArkPrefixCacheHour{}))
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -63,48 +65,78 @@ func setupBillingStatementVersionTestDB(t *testing.T) *gorm.DB {
 // markDraftPendingWithVector 将草稿置为待确认并冻结来源向量，模拟生成完成后的状态。
 func markDraftPendingWithVector(t *testing.T, ctx context.Context, userId int, periodStart int64, draft *BillingStatementVersion) {
 	t.Helper()
-	projection, err := FreezeBillingStatementProjection(BillingCustomerStatement{UserId: userId, Dimension: "api_key", DataQuality: &BillingReconciliationDataQuality{Status: "complete"}})
+	db := DB
+	require.NoError(t, db.AutoMigrate(&User{}, &Task{}, &TaskBillingDelivery{}, &BatchJob{}, &ArkPrefixCache{}, &ArkPrefixCacheHour{}, &billingReportHead{}, &billingReportGeneration{}, &billingReportObservation{}))
+	require.NoError(t, db.FirstOrCreate(&User{Id: 7, Username: "fixture-admin", Role: common.RoleAdminUser, Status: common.UserStatusEnabled}).Error)
+	start, last := periodStart, statementMonthEnd(periodStart)-1
+	report, err := GetBillingSourceReview(ctx, userId, start, last)
 	require.NoError(t, err)
-	require.NoError(t, DB.Model(draft).Updates(map[string]interface{}{"summary_projection": projection, "integrity": `{"rows":0,"gross":0,"refund":0}`}).Error)
-	for _, role := range []string{"summary_csv", "detail_csv"} {
-		require.NoError(t, DB.Create(&BillingStatementArtifact{VersionId: draft.ID, Role: role, ObjectKey: fmt.Sprintf("fixture/%d/%s", draft.ID, role), Sha256: "fixture"}).Error)
+	require.NoError(t, RecordBillingSourceVerification(ctx, userId, start, last, BillingSourceVerification{Fingerprint: report.Fingerprint, BackupEvidence: "backup fixture", RetentionEvidence: "retention fixture"}, 7))
+	generation := report.stamp.Generation
+	var existing int64
+	require.NoError(t, db.Model(&billingReportHead{}).Where("start = ?", start).Count(&existing).Error)
+	if existing == 0 {
+		for day := start; day <= last; day += billingReportDaySeconds {
+			head := billingReportHead{Start: day, Generation: common.GetUUID()}
+			require.NoError(t, db.Create(&head).Error)
+			require.NoError(t, db.Create(&billingReportGeneration{ID: head.Generation, Start: day, Published: true, Rows: 1}).Error)
+			receipt := billingReportObservation{Maintenance: generation, Start: day, Attempt: 2, Phase: "review", Previous: head.Generation, Rows: 1,
+				SnapshotAt: time.Unix(day+2*billingReportDaySeconds+dailyReportCloseDelay, 0).UnixNano(), Digest: strings.Repeat("f", 64),
+				ReplayVersion: CustomerOriginalReplayVersion, DetailVersion: CustomerBillingDetailProjectionVersion, Unresolved: true}
+			data := BillingDayComparison{Start: day, SnapshotAt: receipt.SnapshotAt, Previous: head.Generation, Rows: 1, Digest: receipt.Digest, ByUser: map[int]*BillingDayDifference{8: {DeliveryGaps: 1}}}
+			raw, err := common.Marshal(data)
+			require.NoError(t, err)
+			receipt.EvidenceHash = fmt.Sprintf("%x", sha256.Sum256(raw))
+			receipt.Evidence = BillingStatementJSON(raw)
+			initial := receipt
+			initial.Attempt, initial.Phase, initial.SnapshotAt = 1, "initial", receipt.SnapshotAt-int64(24*time.Hour)
+			data.SnapshotAt = initial.SnapshotAt
+			first, err := common.Marshal(data)
+			require.NoError(t, err)
+			initial.Evidence, initial.EvidenceHash = BillingStatementJSON(first), fmt.Sprintf("%x", sha256.Sum256(first))
+			require.NoError(t, db.Create(&initial).Error)
+			require.NoError(t, db.Create(&receipt).Error)
+		}
+
 	}
-	vec, err := snapshotBillingStatementDependencyVector(ctx, userId, periodStart)
+	vec, err := SnapshotBillingStatementDependencyVector(ctx, userId, start)
 	require.NoError(t, err)
-	stamp, err := billingSourceReviewStamp(ctx, DB, userId)
+	view := BillingCustomerStatement{UserId: userId, Dimension: "api_key", DataQuality: &BillingReconciliationDataQuality{Status: "complete"}}
+	projection, err := FreezeBillingStatementProjection(view)
 	require.NoError(t, err)
-	var revisions map[string]int64
-	require.NoError(t, common.UnmarshalJsonStr(string(vec.Dependencies), &revisions))
-	revisions[vec.ScopeCustomerMonth] = vec.RevCustomerMonth
-	detail, err := common.Marshal(billingSourceAttestation{Version: BillingSourceDecisionVersion, UserID: userId, Start: periodStart, Stamp: stamp, Revisions: revisions, BillingSourceVerification: BillingSourceVerification{Fingerprint: "fixture"}})
+	view.Dimension = "channel"
+	channel, err := FreezeBillingStatementProjection(view)
 	require.NoError(t, err)
-	require.NoError(t, upsertBillingStatementRetentionTx(DB, userId, periodStart, BillingStatementRetentionIntact, string(detail), nowSeconds()))
-	require.NoError(t, DB.Model(&BillingStatementVersion{}).Where("id = ?", draft.ID).Updates(map[string]any{
-		"status":                   BillingStatementVersionPending,
-		"period_end_exclusive":     periodStart + 31*24*60*60,
-		"rev_scope_customer_month": vec.ScopeCustomerMonth,
-		"rev_customer_month":       vec.RevCustomerMonth,
-		"dependencies":             vec.Dependencies,
-		"rev_scope_maintenance":    vec.ScopeMaintenance,
-		"rev_maintenance":          vec.RevMaintenance,
-	}).Error)
+	for _, role := range []string{"summary_csv", "detail_csv"} {
+		require.NoError(t, db.Create(&BillingStatementArtifact{VersionId: draft.ID, Role: role, ObjectKey: fmt.Sprintf("fixture/%d/%s", draft.ID, role), SizeBytes: 30, Sha256: strings.Repeat("a", 64)}).Error)
+	}
+	require.NoError(t, db.Model(draft).Updates(map[string]any{"status": BillingStatementVersionPending, "period_end_exclusive": last + 1, "summary_projection": projection, "channel_projection": channel, "integrity": `{"rows":0,"gross":0,"refund":0}`, "dependencies": vec.Dependencies, "rev_maintenance": generation}).Error)
+}
+
+func confirmationFixture(t *testing.T, id string) BillingConfirmationInput {
+	t.Helper()
+	v, err := GetBillingStatementVersionByDraftPublicId(t.Context(), id)
+	require.NoError(t, err)
+	artifacts, err := ListBillingStatementArtifacts(t.Context(), v.ID)
+	require.NoError(t, err)
+	return BillingConfirmationInput{Artifacts: artifacts, Explain: func(*Log, *CustomerExportRow, float64) {}}
 }
 
 func TestAcquireDraftEnforcesSingleActiveDraft(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 
-	_, d1, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, d1, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	require.NotNil(t, d1)
 	assert.Equal(t, BillingStatementVersionQueued, d1.Status)
 
 	// 同客户月份第二个活动草稿必须被拒绝。
-	_, _, err = AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, _, err = AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
 
 	// 不同客户或不同月份不受影响。
-	_, d2, err := AcquireBillingStatementDraft(ctx, 1002, 1756608000, "Asia/Shanghai", 7)
+	_, d2, err := AcquireBillingStatementDraft(ctx, 1002, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	assert.NotEqual(t, d1.ID, d2.ID)
 }
@@ -113,24 +145,24 @@ func TestConfirmAssignsVersionAndSwitchesCurrentPointer(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	markDraftPendingWithVector(t, ctx, 1001, 1756608000, draft)
+	markDraftPendingWithVector(t, ctx, 1001, 1756656000, draft)
 
-	v, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7)
+	v, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.True(t, committed)
 	require.NotNil(t, v.VersionNumber)
 	assert.Equal(t, 1, *v.VersionNumber)
 
-	m, err := GetBillingStatementMonthByUserPeriod(ctx, 1001, 1756608000)
+	m, err := GetBillingStatementMonthByUserPeriod(ctx, 1001, 1756656000)
 	require.NoError(t, err)
 	require.NotNil(t, m.CurrentVersionId)
 	assert.Equal(t, v.ID, *m.CurrentVersionId)
 	assert.Nil(t, m.ActiveDraftId)
 
 	// 幂等重试：同一草稿再确认返回同一结果，不重复发布、版本号不变。
-	v2, committed2, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7)
+	v2, committed2, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.False(t, committed2)
 	assert.Equal(t, v.ID, v2.ID)
@@ -141,28 +173,22 @@ func TestConfirmBlockedWhenSourceChanged(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	markDraftPendingWithVector(t, ctx, 1001, 1756608000, draft)
+	markDraftPendingWithVector(t, ctx, 1001, 1756656000, draft)
 
-	// 来源在待确认后变化：递增客户月修订号。
-	var scope string
-	require.NoError(t, DB.Model(&BillingStatementVersion{}).Select("rev_scope_customer_month").Where("id = ?", draft.ID).Scan(&scope).Error)
-	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return IncrementBillingStatementRevisionTx(tx, scope)
-	}))
-
-	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7)
-	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
+	require.NoError(t, DB.Create(&Log{UserId: 1001, Type: LogTypeConsume, CreatedAt: 1756656100, Quota: 1}).Error)
+	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7, confirmationFixture(t, draft.DraftPublicId))
+	assert.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
 }
 
 func TestConfirmBlockedWhenMaintenanceGenerationChanged(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	markDraftPendingWithVector(t, ctx, 1001, 1756608000, draft)
+	markDraftPendingWithVector(t, ctx, 1001, 1756656000, draft)
 
 	// 进入维护再退出：代际变化，旧草稿必须失效。
 	maintenance, err := BeginBillingStatementMaintenance(ctx, "repair", 7)
@@ -170,19 +196,19 @@ func TestConfirmBlockedWhenMaintenanceGenerationChanged(t *testing.T) {
 	_, err = EndBillingStatementMaintenance(ctx, maintenance.Generation, "verified fixture", 7)
 	require.NoError(t, err)
 
-	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7)
-	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
+	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7, confirmationFixture(t, draft.DraftPublicId))
+	assert.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
 }
 
 func TestConfirmSucceedsWithLegacySettingOff(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 	require.NoError(t, DB.Create(&Option{Key: "BillingStatementVersionEnabled", Value: "false"}).Error)
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
-	markDraftPendingWithVector(t, ctx, 1001, 1756608000, draft)
+	markDraftPendingWithVector(t, ctx, 1001, 1756656000, draft)
 
-	version, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7)
+	version, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "idem-1", "qa", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.True(t, committed)
 	require.NotNil(t, version.VersionNumber)
@@ -193,16 +219,16 @@ func TestAbandonDraftReleasesActivePointer(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	ctx := context.Background()
 
-	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, draft, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	require.NoError(t, AbandonBillingStatementDraft(ctx, draft.DraftPublicId, 7, "test"))
 
-	m, err := GetBillingStatementMonthByUserPeriod(ctx, 1001, 1756608000)
+	m, err := GetBillingStatementMonthByUserPeriod(ctx, 1001, 1756656000)
 	require.NoError(t, err)
 	assert.Nil(t, m.ActiveDraftId)
 
 	// 放弃后可重新占用。
-	_, d2, err := AcquireBillingStatementDraft(ctx, 1001, 1756608000, "Asia/Shanghai", 7)
+	_, d2, err := AcquireBillingStatementDraft(ctx, 1001, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	assert.NotEqual(t, draft.ID, d2.ID)
 }
@@ -210,63 +236,4 @@ func TestAbandonDraftReleasesActivePointer(t *testing.T) {
 func TestTopologyFlag(t *testing.T) {
 	setupBillingStatementVersionTestDB(t)
 	assert.True(t, BillingStatementVersionTopologyOK()) // 同库测试内 LOG_DB == DB
-}
-
-func TestCreateLogBumpsRevisionWhenEnabled(t *testing.T) {
-	setupBillingStatementVersionTestDB(t)
-	require.NoError(t, DB.AutoMigrate(&Log{}))
-
-	// 同库拓扑下写消费日志：客户月修订号应递增。
-	log := &Log{UserId: 2001, Type: LogTypeConsume, Quota: 100, CreatedAt: 1756608000 + 1000, TokenId: 5}
-	require.NoError(t, createLog(log))
-	scope := fmt.Sprintf("cm:%d:%d", 2001, naturalMonthStartAt(log.CreatedAt))
-	var rev BillingStatementRevision
-	require.NoError(t, DB.Where("scope = ?", scope).First(&rev).Error)
-	assert.Equal(t, int64(1), rev.Revision)
-
-	// 预扣关联退款额外递增证据作用域。
-	preauth := &Log{UserId: 2001, Type: LogTypeRefund, Quota: -100, CreatedAt: 1756608000 + 2000, TokenId: 5,
-		Other: `{"admin_info":{"original_preauth_log_id":123}}`}
-	require.NoError(t, createLog(preauth))
-	var evRev BillingStatementRevision
-	require.NoError(t, DB.Where("scope = ?", fmt.Sprintf("ev:%d:0", 2001)).First(&evRev).Error)
-	assert.Equal(t, int64(2), evRev.Revision)
-}
-
-func TestCreateLogTracksRevisionWhenDisabled(t *testing.T) {
-	setupBillingStatementVersionTestDB(t)
-	// 开关默认关。
-	require.NoError(t, DB.AutoMigrate(&Log{}))
-	log := &Log{UserId: 2002, Type: LogTypeConsume, Quota: 50, CreatedAt: 1756608000 + 1000}
-	require.NoError(t, createLog(log))
-	var count int64
-	require.NoError(t, DB.Model(&BillingStatementRevision{}).Count(&count).Error)
-	assert.Equal(t, int64(2), count)
-}
-
-func TestDeleteOldLogMarksRetentionAndBumpsRevision(t *testing.T) {
-	setupBillingStatementVersionTestDB(t)
-	ctx := context.Background()
-	require.NoError(t, DB.AutoMigrate(&Log{}))
-
-	// 造一条上月结算日志。
-	old := &Log{UserId: 3001, Type: LogTypeConsume, Quota: 100, CreatedAt: 1756608000 + 1000, TokenId: 9}
-	require.NoError(t, createLog(old))
-	monthStart := naturalMonthStartAt(old.CreatedAt)
-
-	// 删除该日志（target 覆盖其 created_at）。
-	deleted, err := DeleteOldLogBatch(ctx, old.CreatedAt+5000, 100)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), deleted)
-
-	// 保留状态应为 partial，客户月修订号已递增。
-	ret, err := GetBillingStatementRetention(ctx, 3001, monthStart)
-	require.NoError(t, err)
-	require.NotNil(t, ret)
-	assert.Equal(t, BillingStatementRetentionPartial, ret.Status)
-	assert.Equal(t, "logs_cleaned", ret.DisplayReason())
-
-	var rev BillingStatementRevision
-	require.NoError(t, DB.Where("scope = ?", fmt.Sprintf("cm:%d:%d", 3001, monthStart)).First(&rev).Error)
-	assert.GreaterOrEqual(t, rev.Revision, int64(1))
 }

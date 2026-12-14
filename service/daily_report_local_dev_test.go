@@ -23,7 +23,7 @@ func TestDailyReportResourceBudgetRequiresLocalDevelopmentDatabase(t *testing.T)
 		skip        bool
 	}{
 		{name: "default script", dsn: defaultDSN, skip: true},
-		{name: "cn script", dsn: "postgresql://dev:fixture@127.0.0.1:54331/yuan_gateway_dev_cn?sslmode=disable&application_name=yuan-gateway-dev-cn", skip: true},
+		{name: "cn script enforces the deployed budget", dsn: "postgresql://dev:fixture@127.0.0.1:54331/yuan_gateway_dev_cn?sslmode=disable&application_name=yuan-gateway-dev-cn", skip: false},
 		{name: "development compose", dsn: "postgresql://dev:fixture@postgres:5432/yuan_gateway_dev?sslmode=disable&application_name=yuan-gateway-dev-compose", skip: true},
 		{name: "remote database with local identity", dsn: defaultDSN + "&host=staging.example"},
 		{name: "remote database fallback", dsn: defaultDSN + "&host=127.0.0.1,staging.example"},

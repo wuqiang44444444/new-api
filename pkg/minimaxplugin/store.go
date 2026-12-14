@@ -122,24 +122,15 @@ func (s *Store) SyncSnapshot(ctx context.Context, rows []model.TaskPlugin) error
 	var syncErrors []string
 	for i := range rows {
 		row := rows[i]
-		if row.Source == "" {
-			source, err := model.GetTaskPluginSource(row.Id)
-			if err != nil {
-				return err
-			}
-			row.Source = model.LongText(source)
-		}
-		if row.Key != pluginruntime.MinimaxPluginKey {
+		if row.Key != pluginruntime.MinimaxPluginKey || !row.Active || !row.Enabled {
 			continue
 		}
-		entry, entryErr := s.compileRow(&row)
+		entry, entryErr := s.compileRow(&row, true)
 		if entryErr != nil {
 			syncErrors = append(syncErrors, fmt.Sprintf("minimax-link %s: %v", row.Version, entryErr))
 			continue
 		}
-		if row.Active {
-			active = entry
-		}
+		active = entry
 	}
 	s.mu.Lock()
 	activeChanged := s.active != active
@@ -156,24 +147,40 @@ func (s *Store) SyncSnapshot(ctx context.Context, rows []model.TaskPlugin) error
 	return nil
 }
 
-func (s *Store) compileRow(row *model.TaskPlugin) (*CompiledVersion, error) {
+func (s *Store) compileRow(row *model.TaskPlugin, publishing bool) (*CompiledVersion, error) {
 	s.mu.RLock()
 	entry := s.compiled[row.Version]
 	s.mu.RUnlock()
-	if entry != nil && entry.sourceHash == row.SourceHash {
+	if entry != nil && row.SourceHash != "" && entry.sourceHash == row.SourceHash {
 		return entry, nil
 	}
-	plugin, info, err := pluginruntime.CompileSeedanceExtension(string(row.Source), pluginruntime.Options{}, pluginruntime.MinimaxHostContract())
+	source, err := row.LinkPluginSource(publishing)
+	if err != nil {
+		return nil, err
+	}
+	digest := row.SourceHash
+	if digest == "" {
+		// Legacy rows require reading the source on each lookup, but an unchanged
+		// artifact still shares its compiled engine.
+		digest = sourceHashOf(source)
+		if entry != nil && entry.sourceHash == digest {
+			return entry, nil
+		}
+	}
+	plugin, info, err := pluginruntime.CompileSeedanceExtension(source, pluginruntime.Options{}, pluginruntime.MinimaxHostContract())
 	if err != nil {
 		return nil, err
 	}
 	if plugin.Meta.Version != row.Version {
 		return nil, fmt.Errorf("artifact meta version %s does not match stored version %s", plugin.Meta.Version, row.Version)
 	}
-	next := &CompiledVersion{version: row.Version, sourceHash: row.SourceHash, Plugin: plugin, Info: info}
+	next := &CompiledVersion{version: row.Version, sourceHash: digest, Plugin: plugin, Info: info}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current := s.compiled[row.Version]; current != nil && current.sourceHash == digest {
+		return current, nil
+	}
 	s.compiled[row.Version] = next
-	s.mu.Unlock()
 	return next, nil
 }
 
@@ -200,11 +207,20 @@ func (s *Store) ActiveEntryFor(protocol string) (*CompiledVersion, error) {
 // resolving; disabled-but-present versions keep resolving, which separates
 // "stop accepting new requests" from "stop executing history".
 func (s *Store) ResolveVersion(ctx context.Context, version, protocol string) (*pluginruntime.LoadedPlugin, error) {
-	row, err := model.GetTaskPluginVersion(pluginruntime.MinimaxPluginKey, version)
-	if err != nil || row == nil {
+	if version == "" {
 		return nil, ErrVersionUnavailable
 	}
-	entry, entryErr := s.compileRow(row)
+	row, err := model.GetLinkPluginMetadata(pluginruntime.MinimaxPluginKey, version)
+	if errors.Is(err, model.ErrLinkPluginReadUnavailable) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, ErrVersionUnavailable
+	}
+	entry, entryErr := s.compileRow(row, false)
+	if errors.Is(entryErr, model.ErrLinkPluginReadUnavailable) {
+		return nil, entryErr
+	}
 	if entryErr != nil || !infoDeclaresProtocol(entry.Info, protocol) {
 		return nil, ErrVersionUnavailable
 	}

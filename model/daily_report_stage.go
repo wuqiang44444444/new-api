@@ -3,6 +3,8 @@ package model
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,6 +18,10 @@ type DailyReportScope struct {
 }
 
 type dailyReportStage struct {
+	reused                  bool
+	restoration             *restorationCheck
+	monthPartial            bool
+	reviewed                []billingReviewGuard
 	OriginalReplayVersion   int
 	DetailProjectionVersion int
 	UsageMeterVersion       int
@@ -103,7 +109,9 @@ func saveDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReportSta
 		return err
 	}
 	stage.CopyingGeneration = ""
-	stage.CopyingStartedAt = 0
+	if !stage.BillingBuildSummaries {
+		stage.CopyingStartedAt = 0
+	}
 	stage.CopyingReleaseVersion = stage.buildRevision()
 	stage.HistoricalCopiesDone = false
 	if err := persistDailyReportStage(ctx, db, stage, taskID, runnerID, nil); err != nil {
@@ -130,6 +138,27 @@ func persistDailyReportStage(ctx context.Context, db *gorm.DB, stage dailyReport
 		stage.OriginalReplayVersion, stage.DetailProjectionVersion, stage.UsageMeterVersion = 0, 0, 0
 	}
 	return dailyReportStageTransaction(ctx, db, taskID, runnerID, func(tx *gorm.DB) error {
+		if stage.Kind == DailyReportBilling && stage.Previous != "" && (initialize != nil || stage.BillingBuildVersion == 0) {
+			var head billingReportHead
+			if err := lockForUpdate(tx).Where("start=?", stage.Start).Take(&head).Error; err != nil {
+				return err
+			}
+			if head.Generation != stage.Previous {
+				return errDailyReportSourceChanged
+			}
+			// Review may have committed between the comparison snapshot and
+			// the first checkpoint. Recheck before allocating the generation.
+			observed, _ := ctx.Value(comparedGuardsKey{}).(map[int64][]billingReviewGuard)
+			if previous, ok := observed[stage.Start]; ok {
+				var current []billingReviewGuard
+				if err := lockForUpdate(tx).Where("start=?", stage.Start).Order("user_id").Find(&current).Error; err != nil {
+					return err
+				}
+				if !slices.Equal(previous, current) {
+					return errDailyReportSourceChanged
+				}
+			}
+		}
 		if initialize != nil {
 			if err := tx.Create(initialize).Error; err != nil {
 				return err
@@ -242,6 +271,12 @@ func previousDailyReportBoundary(ctx context.Context, stage dailyReportStage) (d
 	return dailyReportPreviousBoundary{upper: old.UpperLogID, rows: old.SourceRows, monthRevisionUpgrade: monthRevisionUpgrade}, nil
 }
 
+// Like the comparison snapshot, final validation cannot pause between pages.
+// All workers still sample live load. Only periodic baseline learning waits.
+var activeDailyReportValidations atomic.Int64
+
+func DailyReportValidationActive() bool { return activeDailyReportValidations.Load() > 0 }
+
 // PublishDailyReportStages changes the complete set of public references in
 // one short transaction. Source checks finish before taking the report lease.
 func PublishDailyReportStages(ctx context.Context, scopes []DailyReportScope, taskID, runnerID string) error {
@@ -262,10 +297,14 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 	stages := make([]dailyReportStage, 0, len(scopes))
 	coverageLost := make(map[DailyReportScope]bool)
 	canPreserve := func(stage dailyReportStage, err error) bool {
-		return primaryStart > 0 && stage.Start < primaryStart && stage.Previous != "" &&
+		return stage.restoration == nil && primaryStart > 0 && stage.Start < primaryStart && stage.Previous != "" &&
 			errors.Is(err, errDailyReportCoverageDecreased)
 	}
 	for _, scope := range scopes {
+		if check, ok := rechecksFor(ctx, scope.Start)[scope]; ok {
+			stages = append(stages, check)
+			continue
+		}
 		var stage dailyReportStage
 		if err := usageReportBeforeBatch(ctx); err != nil {
 			return err
@@ -287,6 +326,13 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 		if !stage.matchesRequest(revisions[stage.Start].RequestedAt) || stage.unfinished() || !dailyReportStageVersionCurrent(*stage) {
 			return errDailyReportSourceChanged
 		}
+		if check := restorationFor(ctx, scopes[i]); check != nil {
+			witness := check.observed
+			if stage.Previous != witness.Previous || stage.HistoricalSource != "" || stage.SourceRows != witness.SourceRows || stage.SourceRevision != witness.SourceRevision || stage.Dependencies != witness.Dependencies || stage.reused != (witness.Generation != "") {
+				return errDailyReportSourceChanged
+			}
+			stage.restoration = check
+		}
 		if stage.Start == primaryStart && stage.Kind == approval.RepairKind {
 			if stage.Previous != approval.ExpectedGeneration {
 				return errDailyReportSourceChanged
@@ -295,6 +341,34 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 		}
 		// Stage reuse only establishes that the candidate is worth retaining.
 		// Finish the immutable checks before sampling volatile source coverage.
+		if stage.reused {
+			continue
+		}
+		if stage.Kind == DailyReportBilling {
+			guards, err := checkBillingReviewGuards(ctx, db, *stage)
+			if errors.Is(err, errBillingReviewConflict) {
+				// The rejected pair cannot be published. Release only these
+				// candidates so they cannot block unrelated archive months.
+				// Keep the completed candidates if retry registration fails.
+				return errors.Join(err, dailyReportStageTransaction(context.WithoutCancel(ctx), db, taskID, runnerID, func(tx *gorm.DB) error {
+					if failure := deferDailyReportDate(tx, stage.Start, stage.Kind, err, &stage.SourceRows); failure != nil {
+						return failure
+					}
+					for _, candidate := range stages {
+						if candidate.Start == stage.Start && !candidate.reused {
+							if err := tx.Where("generation = ?", candidate.Generation).Delete(&candidate).Error; err != nil {
+								return err
+							}
+						}
+					}
+					return nil
+				}))
+			}
+			if err != nil {
+				return err
+			}
+			stage.reviewed = guards
+		}
 		if stage.Kind == DailyReportBilling && stage.Previous != "" {
 			originalMatchedRows[i], originalChecks[i] = verifyCustomerOriginalCoverage(ctx, *stage, taskID, runnerID)
 			if err := originalChecks[i]; err != nil && !errors.Is(err, errDailyReportCoverageDecreased) {
@@ -312,7 +386,10 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 	}
 	// The mutable verification phase never waits for capacity. If any batch
 	// yields, the next publication attempt takes fresh witnesses for all dates.
+	activeDailyReportValidations.Add(1)
+	defer activeDailyReportValidations.Add(-1)
 	ctx = context.WithValue(ctx, dailyReportNoParkKey{}, true)
+	deferredInitial := false
 	if primaryStart != 0 && lowPriorityDailyReport(ctx) {
 		if err := usageReportBeforeBatch(ctx); err != nil {
 			return err
@@ -321,8 +398,30 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 		if err != nil {
 			return err
 		}
-		// Scheduled scopes are closed dates. Check arrivals while a candidate was parked.
+		if initial, ok := ctx.Value(initialReportBoundaryKey{}).(dailyReportLogWindow); ok && initial.start == primaryStart && len(stages) == 2 && stages[0].Previous == "" && stages[1].Previous == "" && stages[0].UpperLogID == initial.upper && stages[1].UpperLogID == initial.upper && upper > initial.upper {
+			var safe bool
+			deferredInitial, safe, err = ordinaryInitialArrivals(ctx, initial, upper)
+			if err != nil {
+				return err
+			}
+			if safe {
+				upper = initial.upper
+			}
+		}
 		ctx = context.WithValue(ctx, dailyReportLogBoundaryKey{}, upper)
+	}
+	if failed, err := revalidateRestoration(ctx, stages); err != nil {
+		if errors.Is(err, errDailyReportSourceChanged) || errors.Is(err, errDailyReportCoverageDecreased) || errors.Is(err, ErrBillingStatementSourceIncomplete) {
+			for _, candidate := range stages {
+				if !candidate.reused {
+					if discardErr := discardDailyReportStage(ctx, db, candidate); discardErr != nil {
+						return discardErr
+					}
+				}
+			}
+			return recordDailyReportCoverageIssue(ctx, failed, err)
+		}
+		return err
 	}
 	dependencyChecks := make([]error, len(stages))
 	for i, stage := range stages {
@@ -385,12 +484,29 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 				required[stage.Start]++
 			}
 			for i, stage := range stages {
-				removed := tx.Where("generation = ? AND request_generation = ? AND request_revision = ?", stage.Generation, stage.Generation, revisions[stage.Start].RequestedAt).Delete(&stage)
-				if removed.Error != nil {
-					return removed.Error
+				if stage.restoration != nil {
+					if err := checkRestorationMonth(tx, stage.Start, stage.restoration.partial); err != nil {
+						failed = stage
+						return err
+					}
+					if revisions[stage.Start].RequestedAt == 0 {
+						var n int64
+						if err := tx.Model(&billingReportRebuild{}).Where("start=?", stage.Start).Count(&n).Error; err != nil {
+							return err
+						}
+						if n != 0 {
+							return errDailyReportSourceChanged
+						}
+					}
 				}
-				if removed.RowsAffected != 1 {
-					return errDailyReportSourceChanged
+				if !stage.reused {
+					removed := tx.Where("generation = ? AND request_generation = ? AND request_revision = ?", stage.Generation, stage.Generation, revisions[stage.Start].RequestedAt).Delete(&stage)
+					if removed.Error != nil {
+						return removed.Error
+					}
+					if removed.RowsAffected != 1 {
+						return errDailyReportSourceChanged
+					}
 				}
 				err := errDailyReportCoverageDecreased
 				if !coverageLost[DailyReportScope{Start: stage.Start, Kind: stage.Kind}] {
@@ -424,6 +540,11 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 				} else {
 					query = query.Where("COALESCE(repair_kind, '') = ''")
 				}
+				if revision.SourceCheck && required[stage.Start] == 1 {
+					// A usage-only hint or a linked single projection cannot acknowledge
+					// the full ordinary request.
+					continue
+				}
 				if revision.RepairKind == "" && required[stage.Start] == 1 {
 					// An automatic request can complete one side only when both versions are now current.
 					query = query.Where("original_replay_version > 0 "+
@@ -431,16 +552,21 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 						"AND EXISTS (SELECT 1 FROM billing_report_heads h JOIN billing_report_generations g ON g.id = h.generation WHERE h.start = ? AND g.original_replay_version = ? AND g.detail_projection_version = ?)",
 						stage.Start, usageReportMeterVersion, stage.Start, CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion)
 				}
-				consumed := query.Delete(&billingReportRebuild{})
+				consumed := acknowledgeReportRequest(query)
 				if consumed.Error != nil {
 					return consumed.Error
 				}
 				if consumed.RowsAffected == 1 {
 					consumedRevisions[stage.Start] = revision.RequestedAt
 				}
-				if revision.RepairKind != "" && consumed.RowsAffected != 1 {
+				if (revision.RepairKind != "" || revision.SourceCheck || stage.restoration != nil) && consumed.RowsAffected != 1 {
 					// Roll back the head changes if the approval was superseded.
 					return errDailyReportSourceChanged
+				}
+			}
+			if deferredInitial {
+				if err := mergeReportSource(tx, billingReportRebuild{Start: primaryStart, SourceCheck: true, CheckAfter: reportReviewAt(primaryStart)}); err != nil {
+					return err
 				}
 			}
 			commitAttempted = true
@@ -464,15 +590,28 @@ func publishDailyReportStages(ctx context.Context, scopes []DailyReportScope, ta
 }
 
 func recordDailyReportCoverageIssue(ctx context.Context, stage dailyReportStage, err error) error {
-	if !errors.Is(err, errDailyReportCoverageDecreased) {
+	missing := stage.Kind != "" && errors.Is(err, errMissingReportSource)
+	if !missing && !errors.Is(err, errDailyReportCoverageDecreased) {
 		return err
 	}
 	retryCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer stop()
+	if missing {
+		// No candidate was built. Keep the missing-source reason and tell
+		// the worker this projection has already been handled.
+		retryErr := deferDailyReportDate(usageReportMainDB(retryCtx).WithContext(retryCtx), stage.Start, stage.Kind, err, nil)
+		if retryErr != nil {
+			return retryErr
+		}
+		return errors.Join(errDailyReportCoverageDecreased, err)
+	}
 	return errors.Join(err, deferDailyReportDate(usageReportMainDB(retryCtx).WithContext(retryCtx), stage.Start, stage.Kind, err, &stage.SourceRows))
 }
 
 func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage, allowIncompleteUpgrade bool) error {
+	if stage.reused {
+		return acknowledgeRecheck(tx, stage)
+	}
 	if stage.Kind == DailyReportUsage {
 		var current usageReportDay
 		err := lockForUpdate(tx).Where("start = ?", stage.Start).Take(&current).Error
@@ -499,7 +638,7 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage, allowIncomplet
 			head.SourceRows, head.UpperLogID = current.SourceRows, current.UpperLogID
 			head.HistoricalCoverageComplete = current.HistoricalCoverageComplete ||
 				(current.HistoricalSource == "" && !current.Incomplete && current.SourceRows > 0 && current.UpperLogID > 0)
-		} else if current.HistoricalCoverageComplete && !allowIncompleteUpgrade {
+		} else if current.HistoricalCoverageComplete && !stage.monthPartial && !allowIncompleteUpgrade {
 			head.Incomplete = false // The source checks proved that the full prior boundary was restored.
 		}
 		metadata, err := common.Marshal(head)
@@ -515,7 +654,7 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage, allowIncomplet
 			return errDailyReportSourceChanged
 		}
 		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "start"}},
-			DoUpdates: clause.AssignmentColumns([]string{"generation", "as_of", "source_rows", "upper_log_id", "incomplete", "rank_ready", "meter_version", "historical_source", "historical_meter_version", "historical_coverage_complete"})}).Create(&head).Error
+			DoUpdates: clause.AssignmentColumns([]string{"generation", "checked_at", "as_of", "source_rows", "upper_log_id", "incomplete", "rank_ready", "meter_version", "historical_source", "historical_meter_version", "historical_coverage_complete"})}).Create(&head).Error
 	}
 	if stage.IssueRows == nil || stage.IssueRowsGeneration != stage.Generation {
 		return errDailyReportSourceChanged
@@ -526,6 +665,14 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage, allowIncomplet
 		return err
 	}
 	if current.Generation != stage.Previous {
+		return errDailyReportSourceChanged
+	}
+	// Both the review writer and publisher lock this head before committing.
+	var currentGuards []billingReviewGuard
+	if err := lockForUpdate(tx).Where("start = ?", stage.Start).Order("user_id").Find(&currentGuards).Error; err != nil {
+		return err
+	}
+	if !slices.Equal(currentGuards, stage.reviewed) {
 		return errDailyReportSourceChanged
 	}
 	var old billingReportGeneration
@@ -551,7 +698,7 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage, allowIncomplet
 		rows, upper = old.Rows, old.UpperLogID
 		historicalCoverageComplete = old.HistoricalCoverageComplete ||
 			(old.HistoricalSource == "" && !old.Incomplete && old.Rows > 0 && old.UpperLogID > 0)
-	} else if old.HistoricalCoverageComplete && !allowIncompleteUpgrade {
+	} else if old.HistoricalCoverageComplete && !stage.monthPartial && !allowIncompleteUpgrade {
 		incomplete = false
 	}
 	stored := tx.Model(&billingReportGeneration{}).Where("id = ?", stage.Generation).
@@ -563,12 +710,32 @@ func publishDailyReportStage(tx *gorm.DB, stage dailyReportStage, allowIncomplet
 	if stored.RowsAffected != 1 {
 		return errDailyReportSourceChanged
 	}
+	// Only a fully compared replacement may take over the pin. Keep the
+	// initial evidence and its generation even for guards created before upgrade.
+	if len(currentGuards) > 0 {
+		if stage.Incomplete || stage.HistoricalSource != "" {
+			return errDailyReportSourceChanged
+		}
+		moved := tx.Model(&billingReviewGuard{}).Where("start=?", stage.Start).Updates(map[string]any{
+			"original_generation": gorm.Expr("COALESCE(NULLIF(original_generation, ''), reviewed_generation)"),
+			"reviewed_generation": stage.Generation,
+		})
+		if moved.Error != nil {
+			return moved.Error
+		}
+		if moved.RowsAffected != int64(len(currentGuards)) {
+			return errDailyReportSourceChanged
+		}
+	}
 	head := billingReportHead{Start: stage.Start, Generation: stage.Generation, AsOf: stage.AsOf}
 	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "start"}},
-		DoUpdates: clause.AssignmentColumns([]string{"generation", "as_of"})}).Create(&head).Error
+		DoUpdates: clause.AssignmentColumns([]string{"generation", "checked_at", "as_of"})}).Create(&head).Error
 }
 
 func MigrateDailyReports(db *gorm.DB) error {
-	return db.AutoMigrate(&usageReportDay{}, &usageReportDayRow{}, &usageReportRank{}, &dailyReportRetry{}, &dailyReportExportReference{}, &dailyReportStage{}, &dailyReportPayloadPart{},
+	if err := prepareBillingRoutingColumns(db); err != nil {
+		return err
+	}
+	return db.AutoMigrate(&billingReviewGuard{}, &billingReportObservation{}, &billingDraftComparison{}, &usageReportDay{}, &usageReportDayRow{}, &usageReportRank{}, &dailyReportRetry{}, &dailyReportExportReference{}, &dailyReportStage{}, &dailyReportPayloadPart{},
 		&billingReportHead{}, &billingReportGeneration{}, &billingReportCustomerDay{}, &billingReportUpstreamDay{}, &billingReportLine{}, &billingReportRebuild{}, &billingReportSourceCursor{}, &UpstreamUsageReceipt{}, &UpstreamUsageBinding{})
 }

@@ -18,7 +18,7 @@ func TestDailyReportCleanupYieldsBeforeGenerationWrites(t *testing.T) {
 			}
 			t.Run(kind+"/"+phase, func(t *testing.T) {
 				db, start, _ := setupBillingReportTest(t)
-				require.NoError(t, db.AutoMigrate(&CustomerExportJob{}, &SystemInstance{}))
+				require.NoError(t, db.AutoMigrate(&CustomerExportJob{}, &SystemInstance{}, &ResourceAlertEpisode{}, &ResourceAlertDelivery{}))
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				sqlDB.SetMaxOpenConns(1)

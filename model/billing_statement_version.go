@@ -14,14 +14,14 @@ import (
 )
 
 // 客户月账单确认与版本固化（docs/80-dev/2026-09-17-客户月账单确认与版本固化方案.md）。
-// 主库持久化正式版本、明细、产物清单、操作审计、来源修订、来源保留与维护控制；
+// 主库持久化正式版本、明细、产物清单、操作审计、冻结证据、来源保留与维护控制；
 // OSS 保存不可变下载产物。Redis/进程缓存只加速读取，不是权威。
-// 修订表放主库：同库部署（LOG_DB == DB）下消费/退款日志与修订递增可共用本地事务。
+// 已确认版本保留原始明细与审计。
 
 const (
 	// Increment whenever statement interpretation changes. New drafts freeze
 	// this value; old confirmed versions retain their original facts.
-	BillingStatementParserVersion = 15
+	BillingStatementParserVersion = 16
 
 	// BillingStatementNamespace 是正式账单对象的独立私有命名空间（方案 12.1）。
 	BillingStatementNamespace = "billing/statements"
@@ -90,12 +90,9 @@ type BillingStatementVersion struct {
 	Status                  BillingStatementVersionStatus `json:"status" gorm:"type:varchar(32);index"`
 	DetailProjectionVersion int                           `json:"-"`
 	ParserVersion           int                           `json:"parser_version" gorm:"default:1"`
-	// 来源版本向量（生成时冻结）。
-	RevScopeCustomerMonth string               `json:"-" gorm:"type:varchar(128)"`
-	RevCustomerMonth      int64                `json:"-" gorm:"bigint"`
-	RevScopeMaintenance   string               `json:"-" gorm:"type:varchar(128)"`
-	RevMaintenance        int64                `json:"-" gorm:"bigint"`
-	Dependencies          BillingStatementJSON `json:"-"`
+	// 生成时冻结的核验依据与维护代际。
+	RevMaintenance int64                `json:"-" gorm:"bigint"`
+	Dependencies   BillingStatementJSON `json:"-"`
 	// 冻结换算/格式参数。
 	QuotaPerUnit float64 `json:"quota_per_unit"`
 	Currency     string  `json:"currency" gorm:"type:varchar(16)"`
@@ -180,24 +177,7 @@ type BillingStatementAudit struct {
 
 func (BillingStatementAudit) TableName() string { return "billing_statement_audits" }
 
-// BillingStatementRevision 来源修订记录：稳定作用域内的单调修订号，服务方案第 10 节。不是资金账本。
-// Scope 编码：
-//
-//	cm:<userId>:<periodStart>            客户＋自然月的消费/退款日志
-//	ev:<userId>:<tokenId|0>              退款证据（预扣关联 + 历史退款候选）作用域
-//	task:<userId>                        Task 计费证据（按客户收敛）
-//	maintenance                          维护控制（全局，固定主键）
-type BillingStatementRevision struct {
-	ID         int64  `json:"id" gorm:"primary_key"`
-	Scope      string `json:"scope" gorm:"type:varchar(128);uniqueIndex"`
-	Revision   int64  `json:"revision" gorm:"bigint;default:0"`
-	Generation int64  `json:"generation" gorm:"bigint;default:1"` // 代际：备份恢复/维护后递增，防止旧草稿误通过
-	UpdatedAt  int64  `json:"updated_at" gorm:"bigint"`
-}
-
-func (BillingStatementRevision) TableName() string { return "billing_statement_revisions" }
-
-// BillingStatementRetention 来源保留状态（方案 10.6）：回答“当前来源是否仍足够重建该月”，与修订号互补。
+// BillingStatementRetention 来源保留状态（方案 10.6）：回答“当前来源是否仍足够重建该月”。
 type BillingStatementRetention struct {
 	ID          int64                           `json:"id" gorm:"primary_key"`
 	UserId      int                             `json:"user_id" gorm:"uniqueIndex:uidx_bsret_user_period,priority:1"`
@@ -235,7 +215,6 @@ func migrateBillingStatementVersionDB() error {
 		&BillingStatementVersionLine{},
 		&BillingStatementArtifact{},
 		&BillingStatementAudit{},
-		&BillingStatementRevision{},
 		&BillingStatementRetention{},
 		&BillingStatementMaintenance{},
 	); err != nil {
@@ -266,12 +245,6 @@ func ensureBillingStatementMaintenanceRow(ctx context.Context) error {
 func BillingStatementVersionTopologyOK() bool { return LOG_DB == DB }
 
 // --- 来源修订 ---
-
-// IncrementBillingStatementRevisionTx 在给定事务内原子递增指定作用域的修订号（插入或 +1）。
-// 必须在业务行变化的同一事务内调用，否则不满足方案 10.2 的“同事务”要求。
-func IncrementBillingStatementRevisionTx(tx *gorm.DB, scope string) error {
-	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}}, DoUpdates: clause.Assignments(map[string]interface{}{"revision": gorm.Expr("? + 1", clause.Column{Table: "billing_statement_revisions", Name: "revision"}), "updated_at": nowSeconds()})}).Create(&BillingStatementRevision{Scope: scope, Revision: 1, Generation: 1, UpdatedAt: nowSeconds()}).Error
-}
 
 // --- 维护控制（方案 10.7） ---
 
@@ -436,106 +409,7 @@ func AcquireBillingStatementDraft(ctx context.Context, userId int, periodStart i
 	return month, draft, nil
 }
 
-// billingStatementDependencyVector 记录版本冻结的来源版本向量。
-type billingStatementDependencyVector struct {
-	Dependencies       BillingStatementJSON
-	ScopeCustomerMonth string
-	RevCustomerMonth   int64
-	ScopeMaintenance   string
-	RevMaintenance     int64
-}
-
-// snapshotBillingStatementDependencyVector 生成时读取并冻结各来源作用域的当前修订号。
-// 同时覆盖“未找到”的查询作用域（方案 10.2）：证据依赖作用域须按客户＋Key 预登记。
-func snapshotBillingStatementDependencyVector(ctx context.Context, userId int, periodStart int64, policies ...BillingStatementReadPolicy) (*billingStatementDependencyVector, error) {
-	if BillingStatementsPaused() {
-		return nil, ErrBillingStatementMaintenanceActive
-	}
-	vec := &billingStatementDependencyVector{
-		ScopeCustomerMonth: fmt.Sprintf("cm:%d:%d", userId, periodStart),
-		ScopeMaintenance:   "maintenance",
-	}
-	read := func(scope string) (int64, error) {
-		if err := DB.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}}, DoNothing: true}).Create(&BillingStatementRevision{Scope: scope, Generation: 1}).Error; err != nil {
-			return 0, err
-		}
-		var r BillingStatementRevision
-		err := DB.WithContext(ctx).Select("revision").Where("scope = ?", scope).First(&r).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, nil
-		}
-		return r.Revision, err
-	}
-	var err error
-	if vec.RevCustomerMonth, err = read(vec.ScopeCustomerMonth); err != nil {
-		return nil, err
-	}
-	scopes, err := billingStatementEvidenceScopes(ctx, userId, periodStart, policies...)
-	if err != nil {
-		return nil, err
-	}
-	dependencies := map[string]int64{}
-	if len(scopes) > 0 {
-		timeout := 5 * time.Second
-		if len(policies) > 0 && policies[0].BatchTimeout > 0 {
-			timeout = policies[0].BatchTimeout
-		}
-		registrationCtx, cancel := context.WithTimeout(ctx, timeout)
-		err = DB.WithContext(registrationCtx).Transaction(func(tx *gorm.DB) error {
-			if err := lockBillingSourceUser(tx, userId); err != nil {
-				return err
-			}
-			revisions := make([]BillingStatementRevision, 0, len(scopes))
-			for _, scope := range scopes {
-				revisions = append(revisions, BillingStatementRevision{Scope: scope, Generation: 1})
-			}
-			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}}, DoNothing: true}).CreateInBatches(&revisions, 100).Error; err != nil {
-				return err
-			}
-			for start := 0; start < len(scopes); start += 500 {
-				var registered []BillingStatementRevision
-				batch := scopes[start:min(start+500, len(scopes))]
-				if err := tx.Select("scope, revision").Where("scope IN ?", batch).Find(&registered).Error; err != nil {
-					return err
-				}
-				if len(registered) != len(batch) {
-					return ErrBillingStatementVersionConflict
-				}
-				for _, revision := range registered {
-					dependencies[revision.Scope] = revision.Revision
-				}
-			}
-			return nil
-		})
-		cancel()
-		if err != nil {
-			return nil, err
-		}
-	}
-	raw, err := common.Marshal(dependencies)
-	if err != nil {
-		return nil, err
-	}
-	vec.Dependencies = BillingStatementJSON(raw)
-	// 维护代际权威是 maintenance 控制行；revision 的 maintenance scope 仅作冗余校验。
-	if vec.RevMaintenance, err = read(vec.ScopeMaintenance); err != nil {
-		return nil, err
-	}
-	m, err := GetBillingStatementMaintenance(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if m.Enabled {
-		return nil, ErrBillingStatementMaintenanceActive
-	}
-	vec.RevMaintenance = m.Generation
-	return vec, nil
-}
-
-// ConfirmBillingStatementVersion 原子确认发布（方案 10.3/10.7）。
-// 在同一事务内：锁维护控制行 → 校验维护状态/代际 → 锁月记录 → 校验草稿状态/来源向量/完整性 →
-// 分配正式版本号 → 切换当前版指针 → 追加审计。返回是否本次提交（幂等重试返回同一结果）。
-func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, expectedBaseVersionId *int64, idempotencyKey string, acknowledgedQA string, publicReason string, confirmedBy int) (*BillingStatementVersion, bool, error) {
+func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, expectedBaseVersionId *int64, idempotencyKey string, acknowledgedQA string, publicReason string, confirmedBy int, inputs ...BillingConfirmationInput) (*BillingStatementVersion, bool, error) {
 	if BillingStatementsPaused() {
 		// Already confirmed requests remain idempotent even if the maintenance row is unavailable.
 		v, err := GetBillingStatementVersionByDraftPublicId(ctx, draftPublicId)
@@ -547,10 +421,35 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, e
 		}
 		return nil, false, ErrBillingStatementMaintenanceActive
 	}
+	draft, err := GetBillingStatementVersionByDraftPublicId(ctx, draftPublicId)
+	if err != nil {
+		return nil, false, err
+	}
+	var proof *billingConfirmationProof
+	if draft.Status == BillingStatementVersionPending && draft.ParserVersion == BillingStatementParserVersion {
+		if len(inputs) != 1 || inputs[0].Explain == nil {
+			return nil, false, ErrBillingStatementSourceIncomplete
+		}
+		proof, err = prepareBillingConfirmation(ctx, draft, inputs[0])
+		if err != nil {
+			if errors.Is(err, errStatementPreviewChanged) {
+				if invalidateErr := MarkBillingStatementDraftInvalid(ctx, draftPublicId, "snapshot evidence changed"); invalidateErr != nil {
+					return nil, false, invalidateErr
+				}
+			}
+			current, readErr := GetBillingStatementVersion(ctx, draft.ID)
+			if readErr == nil && current.Status == BillingStatementVersionConfirmed {
+				return current, false, nil
+			}
+			return nil, false, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	var result *BillingStatementVersion
 	var committed bool
 	var parserChanged bool
-	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. 锁维护控制行，读取维护状态。
 		maint, err := lockBillingStatementMaintenanceTx(ctx, tx)
 		if err != nil {
@@ -598,22 +497,22 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, e
 				return ErrBillingStatementVersionConflict
 			}
 		}
-		if err := lockBillingSourceUser(tx, v.UserId); err != nil {
-			return fmt.Errorf("%w: %v", ErrBillingStatementSourceIncomplete, err)
-		}
-		if err := assertBillingStatementSourceUnchangedTx(ctx, tx, &v, maint.Generation); err != nil {
-			return err
-		}
-		if err := verifyBillingStatementConfirmationTx(ctx, tx, &v, acknowledgedQA); err != nil {
-			return err
-		}
 		// 5. 锁月记录并校验活动草稿指针。
 		var m BillingStatementMonth
 		if err := lockForUpdate(tx.WithContext(ctx)).First(&m, v.MonthId).Error; err != nil {
 			return err
 		}
-		if m.ActiveDraftId == nil || *m.ActiveDraftId != v.ID {
+		if m.UserId != v.UserId || m.PeriodStart != v.PeriodStart || m.Timezone != v.Timezone || (m.CurrentVersionId == nil) != (v.CorrectsVersionId == nil) || (m.CurrentVersionId != nil && *m.CurrentVersionId != *v.CorrectsVersionId) || m.ActiveDraftId == nil || *m.ActiveDraftId != v.ID {
 			return ErrBillingStatementVersionConflict
+		}
+		if proof == nil || v.RevMaintenance != maint.Generation || v.ID != proof.Check.VersionID {
+			return ErrBillingStatementVersionConflict
+		}
+		if err := proof.validate(tx, &v, confirmedBy); err != nil {
+			return err
+		}
+		if err := verifyBillingStatementConfirmationTx(ctx, tx, &v, acknowledgedQA); err != nil {
+			return err
 		}
 		// 6. 分配正式版本号（该客户月内最大 + 1）。
 		var maxNum int
@@ -634,6 +533,11 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, e
 		if v.CorrectsVersionId != nil && v.PublicReason == "" {
 			return errors.New("correction reason is required")
 		}
+		evidence, err := common.Marshal(proof)
+		if err != nil {
+			return err
+		}
+		v.Dependencies = BillingStatementJSON(evidence)
 		v.AcknowledgedQA = acknowledgedQA
 		v.UpdatedAt = now
 		if err := tx.Save(&v).Error; err != nil {
@@ -671,40 +575,6 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftPublicId string, e
 		return nil, false, ErrBillingStatementVersionConflict
 	}
 	return result, committed, nil
-}
-
-// assertBillingStatementSourceUnchangedTx 在确认事务内复验来源版本向量与维护代际（方案 9/10.2）。
-func assertBillingStatementSourceUnchangedTx(ctx context.Context, tx *gorm.DB, v *BillingStatementVersion, maintGeneration int64) error {
-	check := func(scope string, frozen int64) error {
-		var r BillingStatementRevision
-		err := lockForUpdate(tx.WithContext(ctx)).Select("revision,generation").Where("scope = ?", scope).First(&r).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if frozen == 0 {
-				return nil
-			}
-			return ErrBillingStatementVersionConflict
-		}
-		if err != nil {
-			return err
-		}
-		if r.Revision != frozen {
-			return ErrBillingStatementVersionConflict
-		}
-		return nil
-	}
-	if err := check(v.RevScopeCustomerMonth, v.RevCustomerMonth); err != nil {
-		return err
-	}
-	if err := verifyBillingStatementEvidenceRevisions(lockForUpdate(tx.WithContext(ctx)), v); err != nil {
-		return err
-	}
-	// 维护代际：生成后进入维护会使 maintenance 控制行代际递增，旧草稿必须失效。
-	// 代际权威是锁定的 maintenance 控制行（与确认共用同一锁）。revision 的 maintenance
-	// scope 不作为代际来源，避免与冗余修订号混淆。
-	if maintGeneration != v.RevMaintenance {
-		return ErrBillingStatementVersionConflict
-	}
-	return nil
 }
 
 // AbandonBillingStatementDraft 放弃草稿（管理员）：仅活动草稿可放弃，释放月记录的活动草稿指针。
@@ -760,25 +630,26 @@ func AbandonBillingStatementDraft(ctx context.Context, draftPublicId string, act
 
 // MarkBillingStatementDraftInvalid 标记草稿失效（来源变化或维护代际变化）。
 func MarkBillingStatementDraftInvalid(ctx context.Context, draftPublicId string, reason string) error {
-	now := nowSeconds()
-	res := DB.WithContext(ctx).Model(&BillingStatementVersion{}).
-		Where("draft_public_id = ? AND status IN ?", draftPublicId,
-			[]BillingStatementVersionStatus{BillingStatementVersionQueued, BillingStatementVersionGenerating, BillingStatementVersionPending}).
-		Updates(map[string]any{"status": BillingStatementVersionInvalid, "updated_at": now})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil
-	}
-	var v BillingStatementVersion
-	if err := DB.WithContext(ctx).Select("id,month_id").Where("draft_public_id = ?", draftPublicId).First(&v).Error; err != nil {
-		return err
-	}
-	return DB.WithContext(ctx).Create(&BillingStatementAudit{
-		VersionId: &v.ID, MonthId: &v.MonthId, Action: "invalidate",
-		Reason: reason, Result: "invalid", CreatedAt: now,
-	}).Error
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := requireBillingStatementWritableTx(ctx, tx); err != nil {
+			return err
+		}
+		var v BillingStatementVersion
+		if err := lockForUpdate(tx).Where("draft_public_id=?", draftPublicId).First(&v).Error; err != nil {
+			return err
+		}
+		if v.Status != BillingStatementVersionPending && v.Status != BillingStatementVersionGenerating && v.Status != BillingStatementVersionQueued {
+			return nil
+		}
+		now := nowSeconds()
+		if err := tx.Model(&v).Updates(map[string]any{"status": BillingStatementVersionInvalid, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&BillingStatementMonth{}).Where("id=? AND active_draft_id=?", v.MonthId, v.ID).Updates(map[string]any{"active_draft_id": nil, "row_version": gorm.Expr("row_version + 1"), "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&BillingStatementAudit{VersionId: &v.ID, MonthId: &v.MonthId, Action: "invalidate", Reason: reason, Result: "invalid", CreatedAt: now}).Error
+	})
 }
 
 // MarkBillingStatementDraftFailed 标记生成失败。
@@ -807,55 +678,6 @@ func MarkBillingStatementDraftFailed(ctx context.Context, draftPublicId string, 
 		Reason: errCode, Result: errMsg, CreatedAt: now,
 	}).Error
 }
-
-// CheckBillingStatementSourceChanged 生成过程中复验来源是否已变化（方案 9/11.1 步骤 5）。
-// 返回 true 表示应使草稿失效。同时校验维护代际。
-func CheckBillingStatementSourceChanged(ctx context.Context, v *BillingStatementVersion) (bool, error) {
-	changed, err := billingStatementVectorChanged(ctx, v)
-	if err != nil {
-		return false, err
-	}
-	return changed, nil
-}
-
-func billingStatementVectorChanged(ctx context.Context, v *BillingStatementVersion) (bool, error) {
-	check := func(scope string, frozen int64) (bool, error) {
-		var r BillingStatementRevision
-		err := DB.WithContext(ctx).Select("revision").Where("scope = ?", scope).First(&r).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return frozen != 0, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		return r.Revision != frozen, nil
-	}
-	for _, c := range []struct {
-		scope  string
-		frozen int64
-	}{
-		{v.RevScopeCustomerMonth, v.RevCustomerMonth},
-	} {
-		changed, err := check(c.scope, c.frozen)
-		if err != nil || changed {
-			return changed, err
-		}
-	}
-	if err := verifyBillingStatementEvidenceRevisions(DB.WithContext(ctx), v); err != nil {
-		if errors.Is(err, ErrBillingStatementVersionConflict) {
-			return true, nil
-		}
-		return false, err
-	}
-	// 维护代际权威是 maintenance 控制行，不走 revision 查询。
-	m, err := GetBillingStatementMaintenance(ctx)
-	if err != nil {
-		return false, err
-	}
-	return m.Generation != v.RevMaintenance, nil
-}
-
-// --- 读取（供 service/controller 投影；最终绑定在阶段 5 页面接入） ---
 
 // GetBillingStatementMonthByUserPeriod 读取客户月记录。
 func GetBillingStatementMonthByUserPeriod(ctx context.Context, userId int, periodStart int64) (*BillingStatementMonth, error) {
@@ -894,7 +716,7 @@ func ListBillingStatementVersionsByMonth(ctx context.Context, monthId int64) ([]
 	return vs, err
 }
 
-// --- 来源写入口修订接线（方案 10.5，最小入侵） ---
+// --- 北京时间账期 ---
 
 var billingStatementLocation = func() *time.Location {
 	location, err := time.LoadLocation("Asia/Shanghai")
@@ -911,27 +733,6 @@ func naturalMonthStartAt(ts int64) int64 {
 	return time.Date(tm.Year(), tm.Month(), 1, 0, 0, 0, 0, loc).Unix()
 }
 
-// 跟踪由同库持久化钩子承担，不依赖功能开关。
-func ShouldTrackBillingStatementRevision() bool {
-	return !BillingStatementsPaused() && DB != nil && BillingStatementVersionTopologyOK() && DB.Callback().Create().Get("billing_statement:created") != nil
-}
-
-// 精确固定本批 ID；清理范围保持原生行为，修订与保留标记由同一事务钩子写入。
-func DeleteBillingStatementSettlementLogsTx(ctx context.Context, tx *gorm.DB, targetTimestamp int64, limit int) (int64, error) {
-	if BillingStatementsPaused() {
-		return 0, ErrBillingStatementMaintenanceActive
-	}
-	var ids []int64
-	if err := tx.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Order("id asc").Limit(limit).Pluck("id", &ids).Error; err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	result := tx.WithContext(ctx).Where("id IN ?", ids).Delete(&Log{})
-	return result.RowsAffected, result.Error
-}
-
 // upsertBillingStatementRetentionTx 在事务内写入客户月来源保留状态（幂等 upsert）。
 func upsertBillingStatementRetentionTx(tx *gorm.DB, userId int, periodStart int64, status BillingStatementRetentionStatus, detail string, now int64) error {
 	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}, {Name: "period_start"}}, DoUpdates: clause.Assignments(map[string]interface{}{"status": status, "detail": detail, "updated_at": now})}).Create(&BillingStatementRetention{UserId: userId, PeriodStart: periodStart, Status: status, Detail: BillingStatementJSON(detail), UpdatedAt: now}).Error
@@ -945,24 +746,4 @@ func GetBillingStatementRetention(ctx context.Context, userId int, periodStart i
 		return nil, nil
 	}
 	return &r, err
-}
-
-// --- 导出包装（供 service 生成编排使用） ---
-
-// BillingStatementDependencyVector 是来源版本向量的导出类型。
-type BillingStatementDependencyVector = billingStatementDependencyVector
-
-// SnapshotBillingStatementDependencyVector 导出：生成时冻结来源版本向量。
-func SnapshotBillingStatementDependencyVector(ctx context.Context, userId int, periodStart int64, policies ...BillingStatementReadPolicy) (*BillingStatementDependencyVector, error) {
-	return snapshotBillingStatementDependencyVector(ctx, userId, periodStart, policies...)
-}
-
-// BillingStatementVectorChanged 导出：复验来源向量是否变化。
-func BillingStatementVectorChanged(ctx context.Context, vec *BillingStatementDependencyVector) (bool, error) {
-	probe := &BillingStatementVersion{
-		RevScopeCustomerMonth: vec.ScopeCustomerMonth, RevCustomerMonth: vec.RevCustomerMonth,
-		Dependencies:        vec.Dependencies,
-		RevScopeMaintenance: vec.ScopeMaintenance, RevMaintenance: vec.RevMaintenance,
-	}
-	return billingStatementVectorChanged(ctx, probe)
 }

@@ -111,7 +111,7 @@ func usageReportCustomerRankItem(key usageReportModelKey, metrics UsageAnalytics
 	return item
 }
 
-func writeUsageReportRanks(ctx context.Context, db *gorm.DB, generation string, models map[usageReportModelKey]*usageMetricsAcc, upstream []usageReportUpstreamLeaf) error {
+func usageReportRanks(generation string, models map[usageReportModelKey]*usageMetricsAcc, upstream []usageReportUpstreamLeaf) []usageReportRank {
 	rows := make([]usageReportRank, 0, len(models))
 	for key, acc := range models {
 		rows = append(rows, usageReportRank{Generation: generation, Kind: "model",
@@ -140,6 +140,11 @@ func writeUsageReportRanks(ctx context.Context, db *gorm.DB, generation string, 
 			URLHash: providerURLGroupHash(key.url), Subject: usageRankSubject("", key.id, ""),
 			UsageReportRankItem: usageReportRankItem(names[key], key.id, acc.finalizeUpstream(), true)})
 	}
+	return rows
+}
+
+func writeUsageReportRanks(ctx context.Context, db *gorm.DB, generation string, models map[usageReportModelKey]*usageMetricsAcc, upstream []usageReportUpstreamLeaf) error {
+	rows := usageReportRanks(generation, models, upstream)
 	batchSize := dailyReportWriteBatchSize(ctx, 100)
 	for start := 0; start < len(rows); start += batchSize {
 		batch := rows[start:min(start+batchSize, len(rows))]

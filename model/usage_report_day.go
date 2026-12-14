@@ -24,6 +24,7 @@ type usageReportDay struct {
 	Generation   string `gorm:"size:32;not null"`
 	AsOf         int64
 	SourceRows   int64
+	CheckedAt    int64 `json:"-"`
 	UpperLogID   int64
 	Incomplete   bool
 	RankReady    bool
@@ -90,10 +91,10 @@ type PublishedUsageReport struct {
 }
 
 func BuildUsageReportDay(ctx context.Context, day string, taskID string, runnerID string, beforeBatch func(context.Context) error) error {
-	return buildUsageReportDay(ctx, day, taskID, runnerID, beforeBatch, nil)
+	return buildUsageReportDay(ctx, day, taskID, runnerID, beforeBatch, nil, nil)
 }
 
-func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, beforeBatch func(context.Context) error, retained *usageReportDay) error {
+func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, beforeBatch func(context.Context) error, retained *usageReportDay, comparison *dailyReportStage) error {
 	if BillingStatementsPaused() {
 		return ErrBillingStatementMaintenanceActive
 	}
@@ -113,12 +114,16 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 	opts := usageViewOptions{WantCustomer: true, WantUpstream: true, LogUpper: &upper}
 	var priorHead usageReportDay
 	if retained == nil {
-		if err := db.Select("generation", "meter_version", "historical_source", "upper_log_id", "source_rows").
+		if err := db.Select("generation", "meter_version", "historical_source", "upper_log_id", "source_rows", "as_of", "incomplete", "rank_ready", "historical_meter_version", "historical_coverage_complete").
 			Where("start = ?", period.StartTimestamp).Limit(1).Find(&priorHead).Error; err != nil {
 			return err
 		}
 		if priorHead.MeterVersion >= usageReportBeforeImageRefundGrouping && priorHead.MeterVersion < usageReportMeterVersion &&
 			priorHead.HistoricalSource == "" && priorHead.UpperLogID > 0 {
+			opts.upgradeFromLogID = priorHead.UpperLogID
+		}
+		if priorHead.HistoricalCoverageComplete && priorHead.UpperLogID > 0 {
+			priorHead.MeterVersion = priorHead.HistoricalMeterVersion
 			opts.upgradeFromLogID = priorHead.UpperLogID
 		}
 		if approval, ok := ctx.Value(dailyReportRepairApprovalKey{}).(dailyReportRepairApproval); ok &&
@@ -133,6 +138,9 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 	incomplete, err := dailyReportKnownLogCleanup(ctx, db, period.StartTimestamp)
 	if err != nil {
 		return err
+	}
+	if comparison != nil && incomplete && priorHead.UpperLogID > 0 {
+		opts.upgradeFromLogID = priorHead.UpperLogID
 	}
 	dependencies, err := dailyReportDependencies(ctx, period.StartTimestamp, DailyReportUsage)
 	if err != nil {
@@ -155,7 +163,10 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 	}
 
 	if opts.upgradeFromLogID != 0 {
-		if err := verifyUsageMeterUpgrade(ctx, db, priorHead, agg); err != nil {
+		if err := verifyUsageMeterUpgrade(ctx, db, priorHead, agg, comparison != nil || priorHead.HistoricalCoverageComplete); err != nil {
+			if comparison != nil {
+				return err
+			}
 			if errors.Is(err, errRetainedUsageEvidenceInsufficient) {
 				return recordDailyReportCoverageIssue(ctx, dailyReportStage{
 					Start: period.StartTimestamp, Kind: DailyReportUsage, SourceRows: agg.scannedLogRows,
@@ -252,6 +263,46 @@ func buildUsageReportDay(ctx context.Context, day, taskID, runnerID string, befo
 		})
 	}
 
+	scope := DailyReportScope{Start: period.StartTimestamp, Kind: DailyReportUsage}
+	checks := rechecksFor(ctx, scope.Start)
+	eligible := checks != nil && restorationFor(ctx, scope) == nil && retained == nil && !incomplete && !priorHead.Incomplete && priorHead.HistoricalSource == ""
+	target := prior.Generation
+	current := priorHead.RankReady && priorHead.AsOf >= scope.Start+86400+dailyReportCloseDelay && priorHead.MeterVersion == usageReportMeterVersion && priorHead.SourceRows == agg.scannedLogRows
+	if comparison != nil {
+		eligible = priorHead.HistoricalSource == "" || priorHead.HistoricalMeterVersion == usageReportMeterVersion
+		if comparison.Generation != "" {
+			// Final verification on engines without tuple revisions.
+			target = comparison.Generation
+			eligible, current = true, true
+		}
+	}
+	if comparison != nil || eligible && current && target != "" {
+		coverage := dailyReportLogScanCoverage(ctx, agg.scannedLogRows, agg.logRevision)
+		observed := dailyReportStage{Start: scope.Start, Kind: scope.Kind, Previous: prior.Generation, AsOf: now, UpperLogID: upper, SourceRows: coverage.Rows, SourceRevision: coverage.Revision, Dependencies: dependencies, UsageMeterVersion: usageReportMeterVersion, RankReady: true}
+		if eligible && current && target != "" {
+			same, err := sameUsageDay(ctx, db, target, data, overview)
+			if err != nil {
+				return err
+			}
+			if comparison != nil && same {
+				same, err = sameUsageProjections(ctx, db, target, modelTotals, upstream.Upstream)
+				if err != nil {
+					return err
+				}
+			}
+			if same {
+				observed.Generation = target
+			}
+		}
+		if comparison != nil {
+			*comparison = observed
+			return nil
+		}
+		if observed.Generation != "" {
+			checks.retain(ctx, observed)
+			return nil
+		}
+	}
 	generation := common.GetUUID()
 	if err := createDailyReportRows(ctx, db, 1, &usageReportDayRow{Generation: generation, UserID: -1}); err != nil {
 		return err
@@ -586,20 +637,30 @@ func GetPublishedUsageUpstream(ctx context.Context, period UsageAnalyticsPeriod,
 	return view, meta, err
 }
 
-// PruneUsageReportRows removes only unpublished or superseded generations
-// after the export job retention period, in small writes.
+// Recheck after acquiring the same marker lock used by mail and export admission.
+func unreferencedUsageMarkers(db *gorm.DB) *gorm.DB {
+	exports := activeDailyReportExports(db).Select("1").Where("ref.generation = usage_report_day_rows.generation")
+	mail := db.Table("resource_alert_deliveries AS delivery").Select("1").
+		Joins("JOIN resource_alert_episodes AS episode ON episode.id = delivery.episode_id").
+		Where("episode.usage_report_generation = usage_report_day_rows.generation AND delivery.status IN ?",
+			[]string{MailDeliveryPending, MailDeliveryRetryWait, MailDeliverySending})
+	return db.Model(&usageReportDayRow{}).Where("user_id = -1").
+		Where("NOT EXISTS (SELECT 1 FROM usage_report_days head WHERE head.generation = usage_report_day_rows.generation)").
+		Where("NOT EXISTS (SELECT 1 FROM daily_report_stages stage WHERE stage.generation = usage_report_day_rows.generation)").
+		Where("NOT EXISTS (?) AND NOT EXISTS (?)", exports, mail)
+}
+
+// PruneUsageReportRows closes retired versions to new readers before physical removal.
 func PruneUsageReportRows(ctx context.Context, now int64) (bool, error) {
 	if BillingStatementsPaused() {
 		return false, ErrBillingStatementMaintenanceActive
 	}
 	db := usageReportMainDB(ctx).WithContext(ctx)
-	cutoff := now - 8*86400
 	var marker usageReportDayRow
-	err := db.Where("user_id = -1 AND ((retired_at > 0 AND retired_at < ?) OR (payload = ? AND created_at < ?))",
-		cutoff, "", now-dailyReportAbandonedGraceSeconds).
-		Where("COALESCE(unavailable_at, 0) < ?", now-60).
-		Where("NOT EXISTS (SELECT 1 FROM usage_report_days head WHERE head.generation = usage_report_day_rows.generation)").
-		Where("NOT EXISTS (SELECT 1 FROM daily_report_stages stage WHERE stage.generation = usage_report_day_rows.generation AND stage.as_of >= ?)", cutoff).Order("created_at").Take(&marker).Error
+	err := unreferencedUsageMarkers(db).
+		Where("retired_at > 0 OR (payload = ? AND created_at < ?)", "", now-dailyReportAbandonedGraceSeconds).
+		Where("COALESCE(unavailable_at, 0) <= ?", now-60).
+		Order("created_at").Take(&marker).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -614,11 +675,14 @@ func PruneUsageReportRows(ctx context.Context, now int64) (bool, error) {
 			if err := lockForUpdate(tx).Where("generation = ? AND user_id = -1", marker.Generation).Take(&marker).Error; err != nil {
 				return err
 			}
-			var active int64
-			if err := activeDailyReportExports(tx).Where("ref.generation = ?", marker.Generation).Count(&active).Error; err != nil {
+			if marker.UnavailableAt != 0 {
+				return nil
+			}
+			var eligible int64
+			if err := unreferencedUsageMarkers(tx).Where("generation = ?", marker.Generation).Count(&eligible).Error; err != nil {
 				return err
 			}
-			if active > 0 {
+			if eligible == 0 {
 				return nil
 			}
 			if err := beforeDailyReportCleanupWrite(ctx, tx); err != nil {

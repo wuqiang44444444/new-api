@@ -77,6 +77,7 @@ import { BillingPagination } from './billing-pagination'
 import { BillingQualityNotice } from './billing-quality-notice'
 import { BillingReportStatus } from './billing-report-status'
 import { CustomerStatementsExportAction } from './customer-statements-export-action'
+import { IncompleteBillingDays } from './incomplete-billing-days'
 
 type CustomerStatementsListProps = {
   period: { start_timestamp: number; end_timestamp: number }
@@ -236,6 +237,19 @@ export function CustomerStatementsListView(props: CustomerStatementsListProps) {
           </div>
           <div className='flex min-w-0 flex-wrap items-center gap-2'>
             <BillingReportStatus report={query.data.billing_report} />
+            {!query.isPlaceholderData &&
+              reportVersion &&
+              !!query.data.billing_report?.incomplete_dates?.length && (
+                <IncompleteBillingDays
+                  key={
+                    reportVersion +
+                    query.data.billing_report.incomplete_dates.join(',')
+                  }
+                  period={props.period}
+                  version={reportVersion}
+                  dates={query.data.billing_report.incomplete_dates}
+                />
+              )}
             <Popover>
               <PopoverTrigger render={<Button variant='ghost' size='sm' />}>
                 {t('Billing notes')}

@@ -222,7 +222,10 @@ func TestDailyReportSchedulesRestoredHistoricalBoundaryBelowAppendCursor(t *test
 	require.NoError(t, err)
 	var rows int64
 	require.NoError(t, db.Model(&billingReportRebuild{}).Where("start = ?", start).Count(&rows).Error)
-	assert.Zero(t, rows)
+	assert.EqualValues(t, 1, rows)
+	var queued billingReportRebuild
+	require.NoError(t, db.Where("start=?", start).Take(&queued).Error)
+	assert.True(t, queued.SourceCheck)
 	require.NoError(t, db.Create(&logs[1]).Error)
 	now := today + int64(dailyReportCoverageRetryDelay.Seconds())
 	_, err = DiscoverCustomerOriginalReplayDays(ctx, today, now)
@@ -231,5 +234,28 @@ func TestDailyReportSchedulesRestoredHistoricalBoundaryBelowAppendCursor(t *test
 	assert.EqualValues(t, 1, rows)
 	scopes, err := DailyReportScopes(ctx, start, today, now, false)
 	require.NoError(t, err)
-	assert.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}}, scopes)
+	assert.Equal(t, []DailyReportScope{{Start: start, Kind: DailyReportBilling}, {Start: start, Kind: DailyReportUsage}}, scopes)
+}
+
+func TestLateSourceOverlapResumesWithoutIDAdvance(t *testing.T) {
+	db, day, _ := setupBillingReportTest(t)
+	ctx := t.Context()
+	today := day + 120*86400
+	require.NoError(t, db.Create(&Log{Id: 2000, CreatedAt: today + 1, Type: LogTypeConsume}).Error)
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	require.NoError(t, db.Create(&Log{Id: 1999, CreatedAt: day + 1, Type: LogTypeConsume}).Error)
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	var queued []billingReportRebuild
+	require.NoError(t, db.Find(&queued).Error)
+	require.Empty(t, queued)
+	require.NoError(t, db.Model(&billingReportSourceCursor{}).Where("id=?", 1).Update("last_overlap_at", time.Now().Unix()-300).Error)
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today))
+	require.NoError(t, db.Find(&queued).Error)
+	require.Len(t, queued, 1)
+	assert.Equal(t, day, queued[0].Start)
+	require.NoError(t, db.Create(&Log{Id: 1998, CreatedAt: day - 1, Type: LogTypeConsume}).Error)
+	require.NoError(t, DiscoverLateBillingReportDays(ctx, today+86400))
+	require.NoError(t, db.Find(&queued).Error)
+	require.Len(t, queued, 2)
 }

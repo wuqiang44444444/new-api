@@ -5,7 +5,7 @@ import "github.com/QuantumNous/new-api/common"
 // taskLogQuotaData uses the statement event classification for every projection.
 // A monetary adjustment is not another request; a refund is a signed amount.
 func taskLogQuotaData(log *Log, nodeName string) *QuotaData {
-	parsed := parseBillingReconciliationLog(billingReconciliationLog{Type: log.Type, Quota: log.Quota,
+	parsed := parseBillingReconciliationLog(billingReconciliationLog{Type: log.Type, Quota: log.Quota, RequestId: log.RequestId,
 		CompletionTokens: log.CompletionTokens, PromptTokens: log.PromptTokens, Other: log.Other})
 	count := common.QuotaFromFloat(float64(billingStatementRequestCount(parsed)))
 	quota := log.Quota
@@ -16,7 +16,7 @@ func taskLogQuotaData(log *Log, nodeName string) *QuotaData {
 		nodeName = common.NodeName
 	}
 	tokens := log.PromptTokens + log.CompletionTokens
-	if parsed.isRefund {
+	if parsed.isRefund || parsed.billingMode == BillingReconciliationModePerImage {
 		tokens = 0
 	}
 	return &QuotaData{UserID: log.UserId, Username: log.Username, ModelName: log.ModelName, CreatedAt: log.CreatedAt - log.CreatedAt%3600,

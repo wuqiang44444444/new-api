@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -19,49 +20,29 @@ func discoverRestoredReportDay(ctx context.Context, db *gorm.DB, cursor billingR
 	if before == 0 {
 		before = today
 	}
-	type evidence struct {
-		Start      int64
-		SourceRows int64
-		UpperLogID int64
-		Kind       string
-	}
-	var bill, usage evidence
-	if err := db.Table("billing_report_heads AS h").
-		Select("h.start, g.rows AS source_rows, g.upper_log_id").
+	var bill, usage int64
+	if err := db.Table("billing_report_heads AS h").Select("h.start").
 		Joins("JOIN billing_report_generations g ON g.id = h.generation").
-		Where("h.start < ? AND g.historical_source <> ''", before).
+		Where("h.start < ? AND (g.incomplete = ? OR g.historical_source <> '')", before, true).
+		Where("g.original_replay_version=? AND g.detail_projection_version=?", CustomerOriginalReplayVersion, CustomerBillingDetailProjectionVersion).
 		Order("h.start DESC").Limit(1).Scan(&bill).Error; err != nil {
 		return false, err
 	}
-	if err := db.Model(&usageReportDay{}).Select("start, source_rows, upper_log_id").
-		Where("start < ? AND historical_source <> ''", before).
+	if err := db.Model(&usageReportDay{}).Select("start").
+		Where("start < ? AND meter_version=? AND (incomplete = ? OR historical_source <> '')", before, usageReportMeterVersion, true).
 		Order("start DESC").Limit(1).Scan(&usage).Error; err != nil {
 		return false, err
 	}
-	bill.Kind, usage.Kind = DailyReportBilling, DailyReportUsage
-	day := max(bill.Start, usage.Start)
-	ready := false
+	day := max(bill, usage)
 	reviewAt := int64(0)
+	ready := day != 0 && usageReportMainDB(ctx) == usageReportLogDB(ctx) && DailyReportSourceSupported()
 	if day == 0 {
 		reviewAt = now + int64(dailyReportCoverageRetryDelay.Seconds())
-	} else {
-		for _, source := range []evidence{bill, usage} {
-			if source.Start != day {
-				continue
-			}
-			upper := source.UpperLogID
-			if upper <= 0 || source.SourceRows <= 0 {
-				var err error
-				upper, err = dailyReportLogUpperBound(ctx)
-				if err != nil {
-					return false, err
-				}
-			}
-			coverage, err := readDailyReportDateCoverage(ctx, day, source.Kind, upper)
-			if err != nil {
-				return false, err
-			}
-			ready = ready || coverage.Rows >= max(source.SourceRows, 1)
+	} else if ready {
+		if err := checkDailyReportArchive(db, day); errors.Is(err, errDailyReportArchived) {
+			ready = false
+		} else if err != nil {
+			return false, err
 		}
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -72,10 +53,18 @@ func discoverRestoredReportDay(ctx context.Context, db *gorm.DB, cursor billingR
 		if updated.Error != nil || updated.RowsAffected != 1 || !ready {
 			return updated.Error
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&billingReportRebuild{
-			Start: day, RequestedAt: time.Now().UnixNano(), OriginalReplayVersion: CustomerOriginalReplayVersion,
-			DetailProjectionVersion: CustomerBillingDetailProjectionVersion,
-		}).Error
+		if err := lockReportHeads(tx, []int64{day}); err != nil {
+			return err
+		}
+		// A retry, including one already due, owns its own schedule.
+		var n int64
+		if err := tx.Model(&dailyReportRetry{}).Where("start=? AND "+currentDailyReportRetry, day, usageReportMeterVersion, billingReportReleaseVersion).Count(&n).Error; err != nil || n != 0 {
+			return err
+		}
+		if err := tx.Model(&dailyReportStage{}).Where("start=?", day).Count(&n).Error; err != nil || n != 0 {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&billingReportRebuild{Start: day, RequestedAt: time.Now().UnixNano(), SourceCheck: true}).Error
 	})
 	return day != 0, err
 }

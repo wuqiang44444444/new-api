@@ -283,7 +283,7 @@ function buildTypeDetailSegments(
     const isPerCall = isPerCallBilling(modelPrice)
     if (isPerCall && modelPrice != null) {
       segments.push({
-        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(modelPrice, priceOpts)}`,
+        text: `${other.billing_facts?.billing_mode === 'per_image' ? t('Per image') : t('Per-call')} · ${formatBillingCurrencyFromUSD(modelPrice, priceOpts)}`,
       })
     } else if (other.model_ratio != null) {
       const inputPriceUSD = other.model_ratio * 2.0
@@ -746,7 +746,7 @@ export function useCommonLogsColumns(
       },
       {
         accessorKey: 'prompt_tokens',
-        header: t('Tokens', { context: 'usage' }),
+        header: t('Usage'),
         cell: ({ row }) => {
           const log = row.original
           if (!isDisplayableLogType(log.type)) return null
@@ -754,6 +754,17 @@ export function useCommonLogsColumns(
           const other = parseLogOther(log.other)
 
           const facts = other?.billing_facts
+          if (facts?.billing_mode === 'per_image') {
+            return (
+              <span className='text-xs tabular-nums'>
+                {other?.completed_image_count == null
+                  ? t('Image count unrecorded')
+                  : t('Image count {{count}}', {
+                      count: other.completed_image_count,
+                    })}
+              </span>
+            )
+          }
           const statement =
             facts?.input_token_usage !== undefined ? facts : undefined
           const promptTokens =

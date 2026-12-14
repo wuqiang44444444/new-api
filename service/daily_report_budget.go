@@ -25,22 +25,24 @@ const (
 )
 
 type dailyReportBudget struct {
-	localUnpaced     bool
-	deletedLines     int64
-	cleanupBatches   int64
-	cleanupTimings   model.BillingReportCleanupBatch
-	admission        func(context.Context) reportAdmissionDecision
-	speed            adaptiveReportRate
-	nextWriteAt      time.Time
-	nextBatchAt      time.Time
-	pressure         bool
-	calibrating      bool
-	recovering       bool
-	recoveryWaitUsed bool
-	cleanupChecked   bool
-	cleanupIdle      bool
-	cleanupDeferred  []string
-	pauseReasons     []string
+	localUnpaced       bool
+	deletedLines       int64
+	cleanupBatches     int64
+	cleanupTimings     model.BillingReportCleanupBatch
+	admission          func(context.Context) reportAdmissionDecision
+	speed              adaptiveReportRate
+	nextWriteAt        time.Time
+	nextBatchAt        time.Time
+	pressure           bool
+	comparisonInterval time.Duration
+	reviewWait         time.Duration
+	calibrating        bool
+	recovering         bool
+	recoveryWaitUsed   bool
+	cleanupChecked     bool
+	cleanupIdle        bool
+	cleanupDeferred    []string
+	pauseReasons       []string
 }
 
 var lastReportBudget struct {
@@ -53,6 +55,7 @@ func (b *dailyReportBudget) withWorkerContext(ctx context.Context) context.Conte
 	ctx = model.WithBillingReportCleanupBudget(ctx, model.BillingReportCleanupBatchSize, b.recordBillingCleanup)
 	ctx = model.WithDailyReportWorkerBudget(ctx, b.gate, b.pace)
 	ctx = model.WithDailyReportValidationGate(ctx, b.validationGate)
+	ctx = model.WithComparisonAdmission(ctx, b.admitComparison)
 	return model.WithDailyReportBatchExecutor(ctx, b.execute)
 }
 
@@ -113,6 +116,9 @@ func (b *dailyReportBudget) gate(ctx context.Context) error {
 		if !errors.Is(err, model.ErrDailyReportResourcePressure) || ctx.Err() != nil {
 			return err
 		}
+		if resume := model.BillingReviewResume(ctx); resume != nil {
+			return b.waitForReview(ctx, resume)
+		}
 		if !resumable && !b.calibrating {
 			if !b.recovering || b.recoveryWaitUsed {
 				return err
@@ -123,6 +129,35 @@ func (b *dailyReportBudget) gate(ctx context.Context) error {
 		if err := waitDailyReportBudget(ctx, reportObservationInterval); err != nil {
 			return b.pressureContextError(err)
 		}
+	}
+}
+
+// No transaction or execution slot is held while waiting. All pauses in
+// one review share a single budget, including admission for the final write.
+func (b *dailyReportBudget) waitForReview(ctx context.Context, resume func(context.Context) error) error {
+	started := time.Now()
+	remaining := 5*time.Minute - b.reviewWait
+	if remaining <= 0 {
+		return model.ErrDailyReportResourcePressure
+	}
+	wait, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	defer func() { b.reviewWait += time.Since(started) }()
+	for {
+		if err := waitDailyReportBudget(wait, reportObservationInterval); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return model.ErrDailyReportResourcePressure
+		}
+		err := b.validationGate(wait)
+		if errors.Is(err, model.ErrDailyReportResourcePressure) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return resume(ctx)
 	}
 }
 
@@ -156,6 +191,20 @@ func (b *dailyReportBudget) validationGate(ctx context.Context) error {
 	}
 	decision := b.admission(ctx)
 	wasRecovering := b.recovering
+	if pages, comparison := model.BillingComparisonRead(ctx); comparison {
+		// Include requests between pages and on peer gateways. Leave room
+		// for foreground work without requiring a zero-traffic window.
+		switch {
+		case decision.pressure == reportReduce:
+			b.comparisonInterval = reducedComparisonInterval
+		case pages > 0 && !decision.foregroundStillIdle(common.CurrentReportForeground()):
+			// Reserve most of the eight-minute snapshot for actual work
+			// on large days. Real pressure always takes precedence.
+			b.comparisonInterval = min(75*time.Millisecond, 3*time.Minute/time.Duration(pages))
+		default:
+			b.comparisonInterval = 0
+		}
+	}
 	b.calibrating = decision.calibrating
 	b.recovering = decision.recovering
 	b.pauseReasons = decision.reasons
@@ -282,4 +331,27 @@ func (b *dailyReportBudget) canContinueBillingCleanup(ctx context.Context) bool 
 	// The periodic quiet baseline also blocks actual deletes in the next pass.
 	// It does not require an extra minute between two otherwise idle windows.
 	return ctx.Err() == nil && !d.cleanupBurst && (d.pressure == reportHealthy || d.quietBaselineOnly) && d.foregroundStillIdle(common.CurrentReportForeground())
+}
+
+const reducedComparisonInterval = 100 * time.Millisecond
+
+func (b *dailyReportBudget) admitComparison(ctx context.Context, pages int64, limit time.Duration) error {
+	if pages <= int64(limit/reducedComparisonInterval) || b.unpacedBuild(ctx) {
+		return ctx.Err()
+	}
+	first := b.admission(ctx)
+	if first.pressure == reportHealthy {
+		return nil
+	}
+	if first.pressure == reportPause {
+		return model.ErrDailyReportResourcePressure
+	}
+	if err := waitDailyReportBudget(ctx, reportObservationInterval); err != nil {
+		return err
+	}
+	second := b.admission(ctx)
+	if second.pressure == reportPause || second.pressure == reportReduce && second.at.After(first.at) {
+		return model.ErrDailyReportResourcePressure
+	}
+	return nil
 }

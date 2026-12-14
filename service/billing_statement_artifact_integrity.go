@@ -10,16 +10,19 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
+
+var statementConfirmationSlot = make(chan struct{}, 1)
 
 var ErrBillingStatementVersionForbidden = errors.New("billing statement confirmation requires an enabled administrator")
 
 var ErrBillingStatementArtifactUnavailable = errors.New("billing statement file is unavailable; contact the administrator")
 
 // Verify bytes outside the publication transaction. Publication still rechecks
-// the draft status, source revisions and manifest under its existing locks.
+// the draft status, snapshot evidence and manifest under its existing locks.
 func ConfirmBillingStatementVersion(ctx context.Context, draftID string, base *int64, key, acknowledged, reason string, actor int) (*model.BillingStatementVersion, bool, error) {
 	v, err := model.GetBillingStatementVersionByDraftPublicId(ctx, draftID)
 	if err != nil {
@@ -28,7 +31,14 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftID string, base *i
 	if model.BillingStatementsPaused() && v.Status != model.BillingStatementVersionConfirmed {
 		return nil, false, model.ErrBillingStatementMaintenanceActive
 	}
+	var input model.BillingConfirmationInput
 	if v.Status == model.BillingStatementVersionPending {
+		select {
+		case statementConfirmationSlot <- struct{}{}:
+			defer func() { <-statementConfirmationSlot }()
+		default:
+			return nil, false, model.ErrDailyReportResourcePressure
+		}
 		store, err := currentExportObjectStore()
 		if err != nil {
 			return nil, false, err
@@ -37,6 +47,7 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftID string, base *i
 		if err != nil {
 			return nil, false, err
 		}
+		input = model.BillingConfirmationInput{Artifacts: artifacts, Explain: attachCustomerExportBillingExplanation}
 		verifyCtx, cancel := context.WithTimeout(ctx, customerExportJobBudget)
 		defer cancel()
 		for _, artifact := range artifacts {
@@ -56,7 +67,20 @@ func ConfirmBillingStatementVersion(ctx context.Context, draftID string, base *i
 	if authorized != 1 {
 		return nil, false, ErrBillingStatementVersionForbidden
 	}
-	return model.ConfirmBillingStatementVersion(ctx, draftID, base, key, acknowledged, reason, actor)
+	if v.Status == model.BillingStatementVersionPending && model.DB.Dialector.Name() == "postgres" {
+		source, closeSource, err := model.OpenUsageReportSource(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		defer closeSource()
+		budget, err := newDailyReportBudget(source)
+		if err != nil {
+			return nil, false, err
+		}
+		defer budget.finish()
+		ctx = model.WithLowPriorityDailyReport(budget.withWorkerContext(source))
+	}
+	return model.ConfirmBillingStatementVersion(ctx, draftID, base, key, acknowledged, reason, actor, input)
 }
 
 func verifyBillingStatementArtifact(ctx context.Context, store exportObjectStore, artifact model.BillingStatementArtifact) error {
@@ -99,10 +123,13 @@ func (s *s3ArtifactStore) ExportOpenObject(ctx context.Context, key string) (io.
 
 func (s *azureBlobArtifactStore) ExportOpenObject(ctx context.Context, key string) (io.ReadCloser, error) {
 	response, err := s.blobClient(key).DownloadStream(ctx, nil)
+	if err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
+		return nil, ErrCustomerExportStorageUnavailable
+	}
 	if err != nil {
 		return nil, ErrBillingStatementArtifactUnavailable
 	}
-	return response.Body, nil
+	return response.NewRetryReader(ctx, nil), nil
 }
 
 func (s *s3ArtifactStore) ExportObjectExists(ctx context.Context, key string) (bool, error) {

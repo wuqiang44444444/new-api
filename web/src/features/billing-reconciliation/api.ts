@@ -27,6 +27,7 @@ import type {
   CustomerStatementListQuality,
   CustomerStatementListSortBy,
   CustomerStatementListSortOrder,
+  IncompleteBillingDay,
   ProviderUrlSummary,
   UpstreamDetails,
 } from './types'
@@ -53,6 +54,16 @@ export async function getAdminCustomerStatement(
     ApiResponse<BillingEnvelope<CustomerStatement>>
   >('/api/billing/admin/customer-summary', { params })
   assertCustomerBillingPrecision(response.data)
+  return response.data
+}
+
+export async function getIncompleteBillingDay(
+  params: PeriodParams & { report_version: string; date: string; page: number }
+) {
+  const response = await api.get<ApiResponse<IncompleteBillingDay>>(
+    '/api/billing/admin/customer-statement-incomplete-day',
+    { params }
+  )
   return response.data
 }
 

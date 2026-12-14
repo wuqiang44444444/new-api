@@ -542,6 +542,9 @@ func normalizeSeedanceVideoTaskResponse(
 		return normalizeVideoTaskResponse(profile, adapterVersion, body, expectedTaskID, baseURL, billingContext)
 	}
 	plugin, err := seedanceplugin.Default.ResolveVersion(ctx, snapshot.Version)
+	if errors.Is(err, model.ErrLinkPluginReadUnavailable) {
+		return nil, relaycommon.ErrUpstreamObservationUnavailable
+	}
 	if err != nil {
 		return nil, &relaycommon.UpstreamContractViolation{
 			Reason: fmt.Sprintf("seedance plugin version %q is unavailable", snapshot.Version),

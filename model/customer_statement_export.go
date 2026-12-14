@@ -97,7 +97,7 @@ func readFrozenCustomerExportLines(ctx context.Context, db *gorm.DB, ids []strin
 	branches := make([]string, 0, len(ids))
 	args := make([]any, 0, len(ids)+1)
 	for _, id := range ids {
-		part := billingReportCustomerLines(query.Model(&billingReportLine{}).Where("generation = ?", id), filter)
+		part := billingReportCustomerLines(billingLinesForGeneration(query, id).Model(&billingReportLine{}).Where("generation = ?", id), filter)
 		if len(filters.LogTypes) > 0 {
 			part = part.Where("log_type IN ?", filters.LogTypes)
 		}
@@ -125,7 +125,7 @@ func readStatementExportCandidateIDs(ctx context.Context, db *gorm.DB, ids []str
 	branches := make([]string, 0, len(ids))
 	args := make([]any, 0, len(ids)+1)
 	for _, id := range ids {
-		part := query.Model(&billingReportLine{}).Select("source_id").
+		part := billingLinesForGeneration(query, id).Model(&billingReportLine{}).Select("source_id").
 			Where("generation = ? AND user_id = ? AND source_id > ?", id, userID, cursor).
 			Order("source_id ASC").Limit(limit)
 		branches = append(branches, "SELECT source_id FROM (?) AS report_day")
@@ -152,6 +152,14 @@ type CustomerStatementExportPage struct {
 
 func ReadCustomerStatementExportEvents(ctx context.Context, db *gorm.DB, userID int, filters CustomerExportFilters, cursor int64, limit int) (CustomerStatementExportPage, error) {
 	var page CustomerStatementExportPage
+	if filters.StatementDraftId == "" {
+		source, closeSource, err := BillingReportFromContext(ctx).archiveDB(ctx, db, userID)
+		if err != nil {
+			return page, err
+		}
+		defer closeSource()
+		db = source
+	}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		if filters.StatementDraftId != "" {

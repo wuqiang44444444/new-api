@@ -119,6 +119,7 @@ type CustomerExportProgress struct {
 }
 
 type CustomerExportArchiveProgress struct {
+	Attempts      int  `json:"attempts,omitempty"`
 	PackagedFiles int  `json:"packaged_files"`
 	TotalFiles    int  `json:"total_files"`
 	Uploading     bool `json:"uploading"`
@@ -260,6 +261,7 @@ func (job *CustomerExportJob) DecodeArtifact() *CustomerExportArtifact {
 }
 
 type CustomerExportJobView struct {
+	PreparedArchive bool                    `json:"prepared_archive,omitempty"`
 	Paused          bool                    `json:"paused,omitempty"`
 	ConfirmExisting bool                    `json:"confirm_existing,omitempty"`
 	JobID           string                  `json:"job_id"`
@@ -600,14 +602,24 @@ func freeCustomerExportSlot(tx *gorm.DB, jobID string) error {
 // ClaimNextQueuedCustomerExportJob 以条件更新认领最早的排队任务。执行器是
 // 全站唯一的源数据读取器（SystemTask 类型租约），认领同时校验槽位仍然在握。
 func ClaimNextQueuedCustomerExportJob(executor string, leaseUntil int64, maxQueueWaitSeconds int64) (*CustomerExportJob, error) {
+	return claimQueuedExport(runnableCustomerExports(DB), executor, leaseUntil, maxQueueWaitSeconds)
+}
+
+// The ZIP worker reads existing objects only. Keep the sole source-data reader
+// available for unrelated exports while a large archive is being packaged.
+func ClaimQueuedDataExport(executor string, leaseUntil, maxQueueWaitSeconds int64) (*CustomerExportJob, error) {
+	return claimQueuedExport(runnableCustomerExports(DB).Where("job_type <> ?", CustomerExportJobTypeStatementArchive), executor, leaseUntil, maxQueueWaitSeconds)
+}
+
+func claimQueuedExport(queue *gorm.DB, executor string, leaseUntil, maxQueueWaitSeconds int64) (*CustomerExportJob, error) {
 	var jobs []*CustomerExportJob
-	if err := runnableCustomerExports(DB).Where("status = ?", CustomerExportJobStatusQueued).Order("updated_at asc, id asc").Limit(5).Find(&jobs).Error; err != nil {
+	if err := queue.Where("status = ?", CustomerExportJobStatusQueued).Order("updated_at asc, id asc").Limit(5).Find(&jobs).Error; err != nil {
 		return nil, err
 	}
 	now := common.GetTimestamp()
 	for _, job := range jobs {
 		queueBudget := maxQueueWaitSeconds
-		if job.JobType == CustomerExportJobTypeStatementDetails && queueBudget > 0 {
+		if (job.JobType == CustomerExportJobTypeStatementDetails || job.JobType == CustomerExportJobTypeStatementArchive) && queueBudget > 0 {
 			queueBudget = max(queueBudget, 48*3600)
 		}
 		if queueBudget > 0 && now-job.CreatedAt > queueBudget {
@@ -639,6 +651,11 @@ func ClaimNextQueuedCustomerExportJob(executor string, leaseUntil int64, maxQueu
 			}
 			if result.RowsAffected == 0 {
 				return ErrCustomerExportStateConflict
+			}
+			if job.JobType == CustomerExportJobTypeStatementArchive {
+				if err := recordArchiveAttempt(tx, job.JobID); err != nil {
+					return err
+				}
 			}
 			var slots int64
 			if err := tx.Model(&CustomerExportSlot{}).Where("id = ? AND job_id = ?", job.SlotId, job.JobID).Count(&slots).Error; err != nil {
@@ -790,8 +807,8 @@ func FailCustomerExportJobById(jobID string, errorCode string, errorMessage stri
 	return failed, err
 }
 
-// RecoverInterruptedCustomerExportJobs requeues statement details with their
-// persisted checkpoints and terminates other interrupted exports.
+// RecoverInterruptedCustomerExportJobs requeues statement details and ZIPs with
+// their persisted checkpoints and terminates other interrupted exports.
 func RecoverInterruptedCustomerExportJobs(now int64) (int64, error) {
 	var expired []*CustomerExportJob
 	if err := runnableCustomerExports(DB).Where("status IN ? AND lease_until > 0 AND lease_until < ?", []CustomerExportJobStatus{CustomerExportJobStatusRunning, CustomerExportJobStatusCancelWait}, now).Limit(100).Find(&expired).Error; err != nil {
@@ -799,6 +816,18 @@ func RecoverInterruptedCustomerExportJobs(now int64) (int64, error) {
 	}
 	var recovered int64
 	for _, job := range expired {
+		if job.JobType == CustomerExportJobTypeStatementArchive && job.Status == CustomerExportJobStatusRunning && !job.CancelRequested && job.CanRetryArchive() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			queued, err := RequeueStatementArchive(ctx, job, now, true)
+			cancel()
+			if err != nil {
+				return recovered, err
+			}
+			if queued {
+				recovered++
+			}
+			continue
+		}
 		if job.JobType == CustomerExportJobTypeStatementDetails && job.Status == CustomerExportJobStatusRunning && !job.CancelRequested {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			err := PauseCustomerStatementExport(ctx, job.JobID, job.Executor, now, true, false)

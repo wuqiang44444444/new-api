@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"gorm.io/gorm"
 )
 
@@ -74,7 +75,12 @@ func GetLogCursorPage(ctx context.Context, userID int, filter LogFilter, cursor 
 		return result, common.NewMessage("Invalid log pagination")
 	}
 
-	query, err := filter.apply(LOG_DB.WithContext(ctx).Model(&Log{}))
+	source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: filter, after: after, limit: size + 1}), LOG_DB, "logs", filter.StartTimestamp, filter.EndTimestamp, userID, nil)
+	if err != nil {
+		return result, err
+	}
+	defer closeSource()
+	query, err := filter.apply(source.Model(&Log{}))
 	if err != nil {
 		return result, err
 	}
@@ -113,12 +119,14 @@ func GetLogCursorPage(ctx context.Context, userID int, filter LogFilter, cursor 
 	if result.NextCursor != "" {
 		result.Total++
 	}
+	closeSource()
 	result.DetailRefs, err = formatLogPage(ctx, result.Items, userID, offset, role)
 	return result, err
 }
 
 // Both list paths expose the same summary and scope-bound detail reference.
 func formatLogPage(ctx context.Context, logs []*Log, userID, offset, role int) ([]string, error) {
+	imageMeters := logPageImageMeters(logs)
 	detailRefs := make([]string, 0, len(logs))
 	expires := time.Now().Add(time.Hour).Unix()
 	for _, row := range logs {
@@ -165,7 +173,7 @@ func formatLogPage(ctx context.Context, logs []*Log, userID, offset, role int) (
 		}
 	}
 	for _, row := range logs {
-		row.Other = logCursorSummaryOther(row.Other)
+		row.Other = logCursorSummaryOther(row.Other, imageMeters[row])
 	}
 	return detailRefs, nil
 }
@@ -173,12 +181,18 @@ func formatLogPage(ctx context.Context, logs []*Log, userID, offset, role int) (
 // List cells use these fields for the event's billed amount, tokens and timing.
 // Pricing explanations, raw response diagnostics and privileged metadata are
 // available only on the separately authorized detail request.
-func logCursorSummaryOther(raw string) string {
+func logCursorSummaryOther(raw string, imageMeter json.RawMessage) string {
 	var source map[string]json.RawMessage
 	if common.UnmarshalJsonStr(raw, &source) != nil {
 		return ""
 	}
 	summary := make(map[string]json.RawMessage)
+	if imageMeter != nil {
+		summary["billing_facts"] = imageMeter
+		if n, ok := billingBreakdownNonNegativeInt(source["completed_image_count"]); ok && n <= dto.MaxImageN {
+			summary["completed_image_count"] = source["completed_image_count"]
+		}
+	}
 	for _, key := range []string{
 		"billing_source", "subscription_consumed", "task_id", "task_billing_event",
 		"pre_consumed_quota", "adjustment_before_quota", "actual_quota", "net_quota",
@@ -232,7 +246,10 @@ type LogRangeStatistics struct {
 }
 
 func GetLogRangeStatistics(ctx context.Context, userID int, filter LogFilter, maxRange int64, resolvedRange bool) (LogRangeStatistics, error) {
-	var result LogRangeStatistics
+	return logRangeStatistics(ctx, userID, filter, maxRange, resolvedRange, true)
+}
+
+func logRangeStatistics(ctx context.Context, userID int, filter LogFilter, maxRange int64, resolvedRange, includeRate bool) (result LogRangeStatistics, err error) {
 	now := time.Now().Unix()
 	if !resolvedRange {
 		filter.StartTimestamp, filter.EndTimestamp = usageLogReadRange(filter, now, maxRange, false)
@@ -240,22 +257,31 @@ func GetLogRangeStatistics(ctx context.Context, userID int, filter LogFilter, ma
 	if filter.EndTimestamp <= 0 || filter.StartTimestamp > filter.EndTimestamp || (maxRange > 0 && filter.StartTimestamp < min(now, filter.EndTimestamp)-maxRange) {
 		return result, common.NewMessage("Invalid time range")
 	}
-	query, err := filter.apply(LOG_DB.WithContext(ctx).Model(&Log{}))
+	observation := observeUsageLogRead("summary")
+	defer func() { observation.finish(ctx, err) }()
+	source, closeSource, err := archiveLogDB(ctx, filter, userID)
+	if err != nil {
+		return result, err
+	}
+	defer closeSource()
+	query, err := filter.apply(source.Model(&Log{}))
 	if err != nil {
 		return result, err
 	}
 	if userID > 0 {
 		query = query.Where("logs.user_id = ?", userID)
 	}
+	observation.stage("summary")
 	if err := query.Session(&gorm.Session{}).Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN type = ? THEN quota ELSE 0 END), 0) AS quota", LogTypeConsume).Scan(&result).Error; err != nil {
 		return result, err
 	}
-	if filter.Type != LogTypeUnknown && filter.Type != LogTypeConsume {
+	if !includeRate || (filter.Type != LogTypeUnknown && filter.Type != LogTypeConsume) {
 		return result, nil
 	}
+	observation.stage("rate")
 	var rate Stat
 	err = query.Where("logs.type = ? AND logs.created_at >= ?", LogTypeConsume, now-60).
-		Select("COUNT(*) AS rpm, COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tpm").
+		Select(usageLogRateColumns).
 		Scan(&rate).Error
 	result.Rpm, result.Tpm = rate.Rpm, rate.Tpm
 	return result, err
@@ -274,7 +300,12 @@ func GetLogCursorDetail(ctx context.Context, userID int, reference string) (*Log
 	if err != nil || common.UnmarshalJsonStr(raw, &pointer) != nil || pointer.End < time.Now().Unix() {
 		return nil, common.NewMessage("Invalid log reference")
 	}
-	query := LOG_DB.WithContext(ctx).Model(&Log{})
+	source, closeSource, err := archiveLogDB(ctx, LogFilter{StartTimestamp: pointer.Time, EndTimestamp: pointer.Time}, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	query := source.Model(&Log{})
 	if userID > 0 {
 		query = query.Where("user_id = ?", userID)
 	}
@@ -286,6 +317,7 @@ func GetLogCursorDetail(ctx context.Context, userID int, reference string) (*Log
 	if len(rows) != 1 {
 		return nil, common.NewMessage("Log record is unavailable")
 	}
+	closeSource()
 	if err := attachUsageLogBillingFacts(rows[0], DB.WithContext(ctx)); err != nil {
 		return nil, err
 	}

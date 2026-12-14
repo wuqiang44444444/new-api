@@ -61,7 +61,7 @@ func verifyCustomerOriginalCoverage(ctx context.Context, stage dailyReportStage,
 		err := executeDailyReportBatch(ctx, func(ctx context.Context) error {
 			batch, cancel := context.WithTimeout(ctx, dailyReportBatchTimeout(ctx))
 			defer cancel()
-			err := db.WithContext(batch).Select(columns).
+			err := billingLinesForDay(db.WithContext(batch), stage.Start).Select(columns).
 				Where("generation = ? AND source_id > ?", previous, cursor).
 				Order("source_id").Limit(size).Find(&prior).Error
 			if err != nil || len(prior) == 0 {
@@ -72,7 +72,7 @@ func verifyCustomerOriginalCoverage(ctx context.Context, stage dailyReportStage,
 			for i := range prior {
 				sourceIDs[i] = prior[i].SourceID
 			}
-			return db.WithContext(batch).Select(columns).
+			return billingLinesForDay(db.WithContext(batch), stage.Start).Select(columns).
 				Where("generation = ? AND source_id IN ?", candidate, sourceIDs).
 				Order("source_id").Find(&next).Error
 		})
@@ -86,45 +86,8 @@ func verifyCustomerOriginalCoverage(ctx context.Context, stage dailyReportStage,
 			return 0, errDailyReportCoverageDecreased
 		}
 		for i, old := range prior {
-			current := &next[i]
-			if current.SourceID != old.SourceID ||
-				current.UserID != old.UserID || current.LogType != old.LogType ||
-				current.TokenID != old.TokenID || current.ChannelID != old.ChannelID || current.CreatedAt != old.CreatedAt ||
-				current.CustomerModel != old.CustomerModel || current.FundGroup != old.FundGroup {
-				return 0, errDailyReportCoverageDecreased
-			}
-			if current.CustomerCharge != old.CustomerCharge {
-				return 0, errDailyReportCoverageDecreased
-			}
-			if old.RequestID != "" && current.RequestID != old.RequestID {
-				return 0, errDailyReportCoverageDecreased
-			}
-			if old.Customer == "" || current.Customer == old.Customer {
-				continue
-			}
-			detail, err := old.customerDetail()
-			if err != nil {
+			if err := checkOriginalLineCoverage(old, &next[i], allowReplayCorrection); err != nil {
 				return 0, err
-			}
-			if detail.Export.HasStatementInputTokenUsage() || detail.Export.RecordedOriginal != "" {
-				current, err := current.customerDetail()
-				if err != nil {
-					return 0, err
-				}
-				if detail.Export.HasStatementInputTokenUsage() && !statementPreservesInputUsage(detail.Export, current.Export) {
-					return 0, errDailyReportCoverageDecreased
-				}
-				if detail.Export.RecordedOriginal != "" && current.Export.RecordedOriginal != detail.Export.RecordedOriginal {
-					// A versioned replay may correct a previously derived
-					// amount with new proof, or record a quality reason when
-					// historical inputs are incomplete. Settlement evidence
-					// remains authoritative.
-					wasReplay := detail.Export.OriginalSource == customerOriginalReplayed ||
-						detail.Export.OriginalSource == customerOriginalUniqueSettlement
-					if !allowReplayCorrection || !wasReplay {
-						return 0, errDailyReportCoverageDecreased
-					}
-				}
 			}
 		}
 		matchedRows += int64(len(prior))
@@ -154,4 +117,49 @@ func verifyCustomerOriginalCoverage(ctx context.Context, stage dailyReportStage,
 			return matchedRows, nil
 		}
 	}
+}
+
+// Apply the exact publication veto during comparison, before allocating
+// a new generation. Versioned corrections retain the original exception.
+func checkOriginalLineCoverage(old billingReportLine, current *billingReportLine, allowReplayCorrection bool) error {
+	if current.SourceID != old.SourceID ||
+		current.UserID != old.UserID || current.LogType != old.LogType ||
+		current.TokenID != old.TokenID || current.ChannelID != old.ChannelID || current.CreatedAt != old.CreatedAt ||
+		current.CustomerModel != old.CustomerModel || current.FundGroup != old.FundGroup {
+		return errDailyReportCoverageDecreased
+	}
+	if current.CustomerCharge != old.CustomerCharge {
+		return errDailyReportCoverageDecreased
+	}
+	if old.RequestID != "" && current.RequestID != old.RequestID {
+		return errDailyReportCoverageDecreased
+	}
+	if old.Customer == "" || current.Customer == old.Customer {
+		return nil
+	}
+	detail, err := old.customerDetail()
+	if err != nil {
+		return err
+	}
+	if detail.Export.HasStatementInputTokenUsage() || detail.Export.RecordedOriginal != "" {
+		current, err := current.customerDetail()
+		if err != nil {
+			return err
+		}
+		if detail.Export.HasStatementInputTokenUsage() && !statementPreservesInputUsage(detail.Export, current.Export) {
+			return errDailyReportCoverageDecreased
+		}
+		if detail.Export.RecordedOriginal != "" && current.Export.RecordedOriginal != detail.Export.RecordedOriginal {
+			// A versioned replay may correct a previously derived
+			// amount with new proof, or record a quality reason when
+			// historical inputs are incomplete. Settlement evidence
+			// remains authoritative.
+			wasReplay := detail.Export.OriginalSource == customerOriginalReplayed ||
+				detail.Export.OriginalSource == customerOriginalUniqueSettlement
+			if !allowReplayCorrection || !wasReplay {
+				return errDailyReportCoverageDecreased
+			}
+		}
+	}
+	return nil
 }

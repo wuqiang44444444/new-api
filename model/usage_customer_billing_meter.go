@@ -51,15 +51,6 @@ func customerUsageLogMeter(row usageLogRow) (mode string, imageCount int64, imag
 	}
 	snapshotMode := billingBreakdownString(facts.snapshot["billing_mode"])
 	price, priced := facts.float("model_price")
-	if priced && price > 0 && (snapshotMode == "" || snapshotMode == BillingReconciliationModePerCall) {
-		// The native fixed-price Images path multiplies its model price by n.
-		// Its recorded completion count replaces that multiplier when observed.
-		switch facts.string("request_path") {
-		case "/v1/images/generations", "/v1/images/edits":
-			count, known := billingBreakdownNonNegativeInt(facts.raw("completed_image_count"))
-			return customerUsagePerImage, count, known && count > 0 && count <= int64(dto.MaxImageN)
-		}
-	}
 	if ValidBillingReconciliationMode(snapshotMode) {
 		return snapshotMode, 0, false
 	}
@@ -80,7 +71,7 @@ const (
 	usageTokenTier
 )
 
-func customerUsageFixedTierMeter(expression, tier string) string {
+func CustomerUsageFixedTierMeter(expression, tier string) string {
 	if tier == "" || !billingexpr.UsesFixedPricing(expression) {
 		return BillingReconciliationModeUnknown
 	}
@@ -255,7 +246,7 @@ func setCustomerUsageMeter(metrics *UsageAnalyticsMetrics, mode string, imageCou
 	metrics.InputTokens, metrics.OutputTokens = 0, 0
 	metrics.CacheReadTokens, metrics.CacheWriteTokens = 0, 0
 	metrics.RowsMissingTokens = 0
-	metrics.retainObservedImageTokens()
+	metrics.clearImageTokenUsage()
 	metrics.ImageCountKnown = imageKnown
 	if imageKnown {
 		metrics.ImageCount = imageCount

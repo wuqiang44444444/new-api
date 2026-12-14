@@ -445,10 +445,28 @@ export type BillingReportManifest = {
   version: string
   published_days: number
   incomplete_days?: number
+  incomplete_dates?: string[]
   expected_days: number
   as_of: number
   estimated?: boolean
   estimated_at?: number
+}
+
+export type IncompleteBillingDay = {
+  summary_only?: boolean
+  customer_rows: number
+  net_quota: number
+  total: number
+  page: number
+  page_size: number
+  items: {
+    task_row_id: string
+    user_id: number
+    event: string
+    created_at: number
+    before_quota: number
+    after_quota: number
+  }[]
 }
 
 export type BillingEnvelope<T> = {
@@ -464,6 +482,7 @@ export type BillingEnvelope<T> = {
 export type ApiResponse<T> = {
   success: boolean
   message: string
+  message_key?: string
   data?: T
 }
 

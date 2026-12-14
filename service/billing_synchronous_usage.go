@@ -25,18 +25,16 @@ func settleSynchronousUsage(ctx *gin.Context, info *relaycommon.RelayInfo, expec
 	if funded {
 		bookedQuota = expectedQuota
 	}
+	recordSynchronousTotals(info, bookedQuota, hasUsage)
+	return bookedQuota, funded
+}
+
+func recordSynchronousTotals(info *relaycommon.RelayInfo, bookedQuota int, hasUsage bool) {
 	if hasUsage {
 		model.UpdateUserUsedQuotaAndRequestCount(info.UserId, bookedQuota)
 		model.UpdateChannelUsedQuota(info.ChannelId, bookedQuota)
 	} else if bookedQuota > 0 {
 		model.UpdateUserUsedQuota(info.UserId, bookedQuota)
 		model.UpdateChannelUsedQuota(info.ChannelId, bookedQuota)
-	}
-	return bookedQuota, funded
-}
-
-func markUnsettledUsage(other *model.LogOther, funded bool) {
-	if !funded {
-		other.SetAdmin(model.StatementFundingAdjustmentFailedKey, true)
 	}
 }

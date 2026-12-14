@@ -16,11 +16,17 @@ import {
   requestExportDownload,
   type CustomerExportArtifactFileDto,
 } from '../export-api'
+import { statementFilePickers } from '../statement-range-download'
+import { StatementRangeDownload } from './statement-range-download'
 
 export function ExportArtifactFiles(props: {
   jobId: string
   files: CustomerExportArtifactFileDto[]
   coverageFile?: boolean
+  statement?: boolean
+  zip?: boolean
+  prepareArchive?: (download: boolean) => void
+  busy?: boolean
 }) {
   const { t } = useTranslation()
   const download = useMutation({
@@ -36,19 +42,29 @@ export function ExportArtifactFiles(props: {
     let label = singleFile
       ? t('Download CSV')
       : t('Download {{file}}', { file: file.file_name })
+    if (props.zip) label = t('Download ZIP')
     if (download.isPending && download.variables === index) {
       label = t('Loading...')
     }
     return (
-      <Button
-        size='sm'
-        variant={singleFile ? 'default' : 'outline'}
-        className='h-auto min-h-9 max-w-full break-all whitespace-normal'
-        disabled={download.isPending}
-        onClick={() => download.mutate(index)}
-      >
-        {label}
-      </Button>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Button
+          size='sm'
+          variant={singleFile ? 'default' : 'outline'}
+          className='h-auto min-h-9 max-w-full break-all whitespace-normal'
+          disabled={download.isPending}
+          onClick={() => download.mutate(index)}
+        >
+          {label}
+        </Button>
+        {props.statement && (
+          <StatementRangeDownload
+            jobId={props.jobId}
+            index={index}
+            file={file}
+          />
+        )}
+      </div>
     )
   }
 
@@ -59,7 +75,27 @@ export function ExportArtifactFiles(props: {
       ) : (
         <Collapsible>
           <div className='flex flex-wrap items-start gap-2'>
-            <ExportArchiveDownload jobId={props.jobId} />
+            {props.prepareArchive ? (
+              <Button
+                size='sm'
+                disabled={props.busy}
+                onClick={() => props.prepareArchive?.(true)}
+              >
+                {t('Download all (ZIP)')}
+              </Button>
+            ) : (
+              <ExportArchiveDownload jobId={props.jobId} />
+            )}
+            {props.prepareArchive && statementFilePickers() && (
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={props.busy}
+                onClick={() => props.prepareArchive?.(false)}
+              >
+                {t('Prepare ZIP for resumable download')}
+              </Button>
+            )}
             <CollapsibleTrigger
               render={
                 <Button size='sm' variant='outline' className='group min-h-9' />

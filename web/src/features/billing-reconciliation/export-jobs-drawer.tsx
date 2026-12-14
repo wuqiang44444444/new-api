@@ -24,7 +24,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -59,6 +59,7 @@ import {
   activeExportStatuses,
   cancelExport,
   createExportShareArchive,
+  downloadPreparedArchive,
   hasExportCoverageFile,
   getExport,
   isExportJobActive,
@@ -103,9 +104,15 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [activeJobId, setActiveJobId] = useState<string>()
+  const downloadWhenReady = useRef<string | undefined>(undefined)
   const [busyJobId, setBusyJobId] = useState<string>()
   useEffect(() => {
-    if (!props.open || !props.focusedJobId) return
+    if (!props.open) {
+      downloadWhenReady.current = undefined
+      return
+    }
+    if (!props.focusedJobId) return
+    downloadWhenReady.current = props.focusedJobId
     setActiveJobId(props.focusedJobId)
     setPage(1)
   }, [props.focusedJobId, props.open])
@@ -118,6 +125,24 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
         ? 5_000
         : false,
   })
+  useEffect(() => {
+    const job = focusedQuery.data
+    if (
+      !props.open ||
+      !job ||
+      job.job_id !== downloadWhenReady.current ||
+      job.job_type !== 'statement_archive' ||
+      isExportJobActive(job)
+    ) {
+      return
+    }
+    downloadWhenReady.current = undefined
+    if (job.status === 'succeeded') {
+      void downloadPreparedArchive(job.job_id).catch(() =>
+        toast.error(t('Unable to download export.'))
+      )
+    }
+  }, [focusedQuery.data, props.open, t])
   const jobsQuery = useQuery({
     queryKey: ['customer-export-jobs', page, pageSize],
     queryFn: async () => {
@@ -156,7 +181,8 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
 
   const handleResubmit = async (
     job: CustomerExportJobView,
-    createShareArchive = false
+    createShareArchive = false,
+    download = false
   ) => {
     setBusyJobId(job.job_id)
     try {
@@ -167,9 +193,16 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
         ['customer-export-job', submitted.job_id],
         submitted
       )
+      downloadWhenReady.current = download ? submitted.job_id : undefined
+      if (download && submitted.status === 'succeeded') {
+        downloadWhenReady.current = undefined
+        await downloadPreparedArchive(submitted.job_id)
+      }
       setActiveJobId(submitted.job_id)
       setPage(1)
-      toast.success(t('Export submitted. Track it in export jobs.'))
+      if (!download) {
+        toast.success(t('Export submitted. Track it in export jobs.'))
+      }
       await queryClient.invalidateQueries({
         queryKey: ['customer-export-jobs'],
       })
@@ -234,7 +267,9 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
                 busy={!!busyJobId}
                 onCancel={() => handleCancel(focusedQuery.data)}
                 onResubmit={() => handleResubmit(focusedQuery.data)}
-                onCreateArchive={() => handleResubmit(focusedQuery.data, true)}
+                onCreateArchive={(download) =>
+                  handleResubmit(focusedQuery.data, true, download)
+                }
               />
             </section>
           )}
@@ -271,7 +306,9 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
                   busy={!!busyJobId}
                   onCancel={() => handleCancel(job)}
                   onResubmit={() => handleResubmit(job)}
-                  onCreateArchive={() => handleResubmit(job, true)}
+                  onCreateArchive={(download) =>
+                    handleResubmit(job, true, download)
+                  }
                 />
               ))}
         </div>
@@ -399,7 +436,7 @@ function ExportJobCard(props: {
   adminCustomerUsage?: boolean
   onCancel: () => void
   onResubmit: () => void
-  onCreateArchive: () => void
+  onCreateArchive: (download: boolean) => void
   busy: boolean
 }) {
   const { t, i18n } = useTranslation()
@@ -716,22 +753,36 @@ function ExportJobCard(props: {
             size='sm'
             variant='outline'
             disabled={props.busy}
-            onClick={props.onCreateArchive}
+            onClick={() => props.onCreateArchive(false)}
           >
             {t('Create 7-day download link')}
           </Button>
         )}
       {status === 'succeeded' && shareArchive && !!files?.length && (
-        <ExportShareLink jobId={job.job_id} />
-      )}
-      {status === 'succeeded' &&
-        !shareArchive &&
-        !!files?.length &&
-        (compact ? (
+        <>
           <ExportArtifactFiles
             key={job.job_id}
             jobId={job.job_id}
             files={files}
+            statement
+            zip
+          />
+          <ExportShareLink jobId={job.job_id} />
+        </>
+      )}
+      {status === 'succeeded' &&
+        !shareArchive &&
+        !!files?.length &&
+        (compact || job.prepared_archive ? (
+          <ExportArtifactFiles
+            key={job.job_id}
+            jobId={job.job_id}
+            files={files}
+            statement={job.job_type === 'statement_details'}
+            prepareArchive={
+              job.prepared_archive ? props.onCreateArchive : undefined
+            }
+            busy={props.busy}
             coverageFile={hasExportCoverageFile(job)}
           />
         ) : (

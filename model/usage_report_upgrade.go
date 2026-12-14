@@ -37,7 +37,7 @@ type usageLateTaskRefund struct {
 
 // Compare against exactly the prior log boundary. The candidate still uses
 // the current sources, including deliveries published after that boundary.
-func verifyUsageMeterUpgrade(ctx context.Context, db *gorm.DB, prior usageReportDay, candidate *usageAggregation) error {
+func verifyUsageMeterUpgrade(ctx context.Context, db *gorm.DB, prior usageReportDay, candidate *usageAggregation, restoring bool) error {
 	baseline := candidate
 	compareV10Refunds := prior.MeterVersion == usageReportBeforeImageRefundGrouping && candidate.hasV10ImageRefundGroupChange
 	if candidate.sourceLogMaxID > prior.UpperLogID || compareV10Refunds {
@@ -56,7 +56,7 @@ func verifyUsageMeterUpgrade(ctx context.Context, db *gorm.DB, prior usageReport
 	if baseline.scannedLogRows != prior.SourceRows {
 		return fmt.Errorf("%w: old_source_rows (published=%d replay=%d)", errRetainedUsageEvidenceInsufficient, prior.SourceRows, baseline.scannedLogRows)
 	}
-	if prior.MeterVersion != usageReportMeterVersion {
+	if prior.MeterVersion != usageReportMeterVersion || restoring {
 		return verifyRetainedUsageCoverage(ctx, db, prior.Generation, baseline, prior.MeterVersion)
 	}
 	changes := make(historicalImageChanges)

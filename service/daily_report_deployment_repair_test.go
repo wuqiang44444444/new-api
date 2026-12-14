@@ -14,7 +14,7 @@ func TestDailyReportDeploymentRepairsMonthlyCoverageWithoutManualQueue(t *testin
 	db := setupVersionServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}))
 	prepareDailyReportExportTest(t)
-	require.NoError(t, model.InitBillingStatementSourceTracking())
+
 	ctx := model.WithLowPriorityDailyReport(t.Context())
 	now := time.Now().In(model.UsageAnalyticsZone())
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())

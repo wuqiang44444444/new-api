@@ -16,6 +16,20 @@ func confirmDailyReportPublication(db *gorm.DB, stages []dailyReportStage, prese
 		if stage.Kind == DailyReportUsage {
 			head = db.Model(&usageReportDay{})
 		}
+		if stage.restoration != nil {
+			var retries int64
+			if err := db.Model(&dailyReportRetry{}).Where("start=? AND kind=?", stage.Start, stage.Kind).Count(&retries).Error; err != nil || retries != 0 {
+				return false
+			}
+			if stage.Kind == DailyReportUsage {
+				head = head.Where("incomplete=? AND COALESCE(historical_source,'')=''", stage.Incomplete)
+			} else {
+				head = head.Where("EXISTS (SELECT 1 FROM billing_report_generations g WHERE g.id=? AND g.incomplete=? AND COALESCE(g.historical_source,'')='')", expected, stage.Incomplete)
+			}
+		}
+		if stage.reused {
+			head = head.Where("checked_at=?", stage.AsOf)
+		}
 		var matches int64
 		if err := head.Where("start = ? AND generation = ?", stage.Start, expected).Count(&matches).Error; err != nil || matches != 1 {
 			return false

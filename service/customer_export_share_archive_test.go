@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,6 +43,9 @@ func TestCustomerExportShareArchivePublishesAndReusesExistingCSV(t *testing.T) {
 		})
 	}
 	var mu sync.Mutex
+	blocks := map[string][]byte{}
+	var commits int
+	var checksum string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -49,16 +53,39 @@ func TestCustomerExportShareArchivePublishesAndReusesExistingCSV(t *testing.T) {
 		case http.MethodPut:
 			archiveJobID := path.Base(path.Dir(r.URL.Path))
 			job, err := model.GetCustomerExportJob(archiveJobID)
-			if assert.NoError(t, err) {
+			if assert.NoError(t, err) && r.URL.Query().Get("comp") == "blocklist" {
 				assert.Equal(t, model.CustomerExportJobStatusRunning, job.Status)
-				assert.Equal(t, &model.CustomerExportArchiveProgress{PackagedFiles: 2, TotalFiles: 2, Uploading: true}, job.DecodeProgress().Archive)
+				assert.Equal(t, &model.CustomerExportArchiveProgress{Attempts: 1, PackagedFiles: 2, TotalFiles: 2, Uploading: true}, job.DecodeProgress().Archive)
 			}
 			content, err := io.ReadAll(r.Body)
 			if !assert.NoError(t, err) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			objects[r.URL.Path] = content
+			switch r.URL.Query().Get("comp") {
+			case "block":
+				blocks[r.URL.Query().Get("blockid")] = content
+			case "blocklist":
+				assert.Equal(t, "*", r.Header.Get("If-None-Match"))
+				var list struct {
+					IDs []string `xml:"Latest"`
+				}
+				if !assert.NoError(t, xml.Unmarshal(content, &list)) {
+					w.WriteHeader(400)
+					return
+				}
+				for _, id := range list.IDs {
+					assert.Contains(t, blocks, id)
+					objects[r.URL.Path] = append(objects[r.URL.Path], blocks[id]...)
+				}
+				checksum = r.Header.Get("x-ms-meta-sha256")
+				commits++
+				// The object is complete but the commit response is lost.
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			default:
+				t.Error("expected streaming block upload")
+			}
 			w.Header().Set("ETag", `"fixture"`)
 			w.WriteHeader(http.StatusCreated)
 		case http.MethodGet, http.MethodHead:
@@ -67,6 +94,9 @@ func TestCustomerExportShareArchivePublishesAndReusesExistingCSV(t *testing.T) {
 				w.Header().Set("x-ms-error-code", "BlobNotFound")
 				w.WriteHeader(http.StatusNotFound)
 				return
+			}
+			if path.Ext(r.URL.Path) == ".zip" {
+				w.Header().Set("x-ms-meta-sha256", checksum)
 			}
 			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 			w.WriteHeader(http.StatusOK)
@@ -130,7 +160,10 @@ func TestCustomerExportShareArchivePublishesAndReusesExistingCSV(t *testing.T) {
 	assert.Greater(t, expiresAt, common.GetTimestamp()+int64((7*24*time.Hour-3*time.Minute)/time.Second))
 	assert.NotEmpty(t, parsed.Query().Get("sig"))
 	mu.Lock()
+	assert.Equal(t, 1, commits)
 	data := objects[parsed.Path]
+	assert.EqualValues(t, len(data), finished.DecodeArtifact().SizeBytes)
+	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256(data)), finished.DecodeArtifact().Files[0].Sha256)
 	mu.Unlock()
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	require.NoError(t, err)
@@ -147,6 +180,33 @@ func TestCustomerExportShareArchivePublishesAndReusesExistingCSV(t *testing.T) {
 	again, err := SubmitCustomerExportShareArchive(t.Context(), source)
 	require.NoError(t, err)
 	assert.Equal(t, job.JobID, again.JobID)
+	short, expiry, err := PresignStatementArchive(t.Context(), finished, 5*time.Minute)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, expiry, common.GetTimestamp()+300)
+	shortURL, err := url.Parse(short)
+	require.NoError(t, err)
+	assert.Equal(t, parsed.Path, shortURL.Path)
+	assert.Equal(t, "r", shortURL.Query().Get("sp"))
+	// A committed blob can outlive the source CSVs. Restart recovery keeps the original retention.
+	require.NoError(t, db.Model(source).Update("expires_at", common.GetTimestamp()-1).Error)
+	scope, err := finished.DecodeFilters()
+	require.NoError(t, err)
+	recovered, err := executeCustomerExportShareArchive(t.Context(), finished, scope)
+	require.NoError(t, err)
+	assert.Equal(t, finished.ExpiresAt, recovered.ExpiresAt)
+	require.NoError(t, db.Model(source).Update("expires_at", artifact.ExpiresAt).Error)
+	mu.Lock()
+	checksum = "changed"
+	mu.Unlock()
+	_, _, err = PresignStatementArchive(t.Context(), finished, 5*time.Minute)
+	require.ErrorIs(t, err, ErrCustomerExportArchiveUnavailable)
+	mu.Lock()
+	delete(objects, parsed.Path)
+	mu.Unlock()
+	replacement, err := SubmitCustomerExportShareArchive(t.Context(), source)
+	require.NoError(t, err)
+	assert.NotEqual(t, finished.JobID, replacement.JobID)
+	assert.Equal(t, model.CustomerExportJobStatusQueued, replacement.Status)
 	require.NoError(t, db.Model(&version).Update("status", model.BillingStatementVersionInvalid).Error)
 	_, _, err = PresignCustomerExportShareArchive(t.Context(), finished)
 	assert.ErrorIs(t, err, model.ErrCustomerExportNotFound)

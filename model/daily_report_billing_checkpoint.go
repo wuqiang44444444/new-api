@@ -24,6 +24,15 @@ type billingReportCheckpoint struct {
 	runnerID       string
 }
 
+func (s dailyReportStage) replayableBillingCheckpoint(ctx context.Context) bool {
+	return lowPriorityDailyReport(ctx) && time.Since(time.Unix(s.AsOf, 0)) > dailyReportWorkerReuseWindow &&
+		s.Kind == DailyReportBilling && s.HistoricalSource == "" &&
+		s.BillingBuildVersion == billingReportCheckpointVersion && s.BillingBuildSummaries &&
+		s.BillingBuildRows == s.SourceRows && s.CopyingStartedAt > 0 &&
+		s.CopyingReleaseVersion == s.buildRevision() && dailyReportStageVersionCurrent(s) &&
+		usageReportMainDB(ctx).Dialector.Name() == "postgres" && usageReportMainDB(ctx) == usageReportLogDB(ctx)
+}
+
 func beginBillingReportCheckpoint(ctx context.Context, db *gorm.DB, generation *billingReportGeneration, previous, dependencies, taskID, runnerID string, started time.Time) (*billingReportCheckpoint, error) {
 	var stage dailyReportStage
 	readCtx, cancel := context.WithTimeout(ctx, dailyReportBatchTimeout(ctx))
@@ -32,10 +41,19 @@ func beginBillingReportCheckpoint(ctx context.Context, db *gorm.DB, generation *
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	resumed := stage.matchesRequest(dailyReportRequestRevision(ctx, generation.Start)) && stage.unfinished() && stage.BillingBuildVersion == billingReportCheckpointVersion &&
+	resumed := stage.matchesRequest(dailyReportRequestRevision(ctx, generation.Start)) && (stage.unfinished() || stage.replayableBillingCheckpoint(ctx)) && stage.BillingBuildVersion == billingReportCheckpointVersion &&
 		dailyReportStageVersionCurrent(stage) && stage.Previous == previous && stage.Dependencies == dependencies &&
 		stage.Incomplete == generation.Incomplete && stage.UpperLogID <= generation.UpperLogID
 	if resumed {
+		if !stage.unfinished() {
+			// Replay against the new boundary. Any extra or changed
+			// projected row invalidates the completed checkpoint.
+			stage.AsOf, stage.UpperLogID = generation.AsOf, generation.UpperLogID
+			stage.CopyingGeneration = stage.Generation
+			if err := persistDailyReportStage(ctx, db, stage, taskID, runnerID, nil); err != nil {
+				return nil, err
+			}
+		}
 		generation.ID, generation.AsOf, generation.UpperLogID = stage.Generation, stage.AsOf, stage.UpperLogID
 	} else {
 		var issues int64

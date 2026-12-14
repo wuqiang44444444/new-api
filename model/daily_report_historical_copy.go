@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +34,9 @@ func copyDailyReportProjection(ctx context.Context, db *gorm.DB, projection any,
 	values := make([]string, 0, len(stmt.Schema.DBNames))
 	for _, name := range stmt.Schema.DBNames {
 		columns = append(columns, stmt.Quote(name))
-		if name == "generation" {
+		if name == "month_start" && stmt.Schema.Table == "billing_report_lines" {
+			values = append(values, strconv.FormatInt(naturalMonthStartAt(stage.Start), 10))
+		} else if name == "generation" {
 			values = append(values, "?")
 		} else {
 			values = append(values, stmt.Quote(name))
@@ -59,10 +62,18 @@ func copyDailyReportProjection(ctx context.Context, db *gorm.DB, projection any,
 	insertSQL := "INSERT INTO " + table + " (" + strings.Join(columns, ", ") + ") SELECT " +
 		strings.Join(values, ", ") + " FROM " + table + " WHERE generation = ? AND "
 
+	if countIssues && db.Dialector.Name() == "postgres" {
+		predicate := " (month_start = " + strconv.FormatInt(naturalMonthStartAt(stage.Start), 10) + " OR month_start IS NULL OR month_start = 0)"
+		selectSQL += " AND" + predicate
+		insertSQL += predicate + " AND "
+	}
 	if err := usageReportBeforeBatch(ctx); err != nil {
 		return historicalProjectionCopy{}, err
 	}
 	latest := "SELECT " + order + " FROM " + table + " WHERE generation = ?"
+	if countIssues && db.Dialector.Name() == "postgres" {
+		latest += " AND (month_start = " + strconv.FormatInt(naturalMonthStartAt(stage.Start), 10) + " OR month_start IS NULL OR month_start = 0)"
+	}
 	if excludeUsageMarker {
 		latest += " AND user_id <> -1"
 	}

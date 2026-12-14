@@ -48,7 +48,7 @@ func TestDailyReportUpgradePreservesVerifiedDayWhileMonthRevisionIsUnverified(t 
 		t.Run(tc.name, func(t *testing.T) {
 			db, start, _ := setupBillingReportTest(t)
 			require.NoError(t, migrateBillingStatementVersionDB())
-			require.NoError(t, InitBillingStatementSourceTracking())
+
 			ctx := t.Context()
 			const taskID, runnerID, userID = "billing-test", "runner", 7
 			date := time.Unix(start, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)

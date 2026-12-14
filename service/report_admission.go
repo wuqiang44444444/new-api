@@ -125,12 +125,15 @@ func checkReportAdmission(ctx context.Context, sample func(context.Context) ([]m
 		return previous
 	}
 	quietAt := state.quietAt
-	startQuiet := state.lastQuiet.IsZero() || (elapsed <= 4*reportObservationInterval && now.Sub(state.lastQuiet) >= reportBaselineInterval)
+	// Snapshot reads, final validation and SQLite structure checks cannot park. Postpone periodic calibration,
+	// keeping all live pressure checks and the initial calibration.
+	comparing := model.BillingComparisonSnapshotActive() || model.DailyReportValidationActive() || model.ArchiveStructureCheckActive()
+	startQuiet := state.lastQuiet.IsZero() || (!comparing && elapsed <= 4*reportObservationInterval && now.Sub(state.lastQuiet) >= reportBaselineInterval)
 	if startQuiet {
 		quietAt = now
 	}
 	quiet := now.Sub(quietAt) < reportBaselineQuietWindow
-	learning := (quiet && now.Sub(quietAt) >= reportBaselineDrainTime) || (elapsed > 4*reportObservationInterval && reportArtifactUploads.Load() == 0)
+	learning := !comparing && ((quiet && now.Sub(quietAt) >= reportBaselineDrainTime) || (elapsed > 4*reportObservationInterval && reportArtifactUploads.Load() == 0))
 	priorForeground := state.local
 	currentForeground := common.CurrentReportForeground()
 	state.local.observe(now, currentForeground, false)

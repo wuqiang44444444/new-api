@@ -43,11 +43,6 @@ func SettleArkSessionInference(ctx context.Context, id string, now int64) error 
 				fields["held_quota"], fields["next_hour"], fields["next_action_at"] = held, firstHour, firstHour+3600
 			}
 			if common.LogConsumeEnabled {
-				if ShouldTrackBillingStatementRevision() {
-					if err := lockBillingSourceUser(tx, row.UserID); err != nil {
-						return err
-					}
-				}
 				fields["inference_log_due_at"] = now
 			} else {
 				fields["inference_log"] = ""

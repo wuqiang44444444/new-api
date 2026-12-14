@@ -43,7 +43,7 @@ func checkDailyReportPublicationCompleteness(ctx context.Context, db *gorm.DB, s
 				}
 				if !loadedMonth && billingRetentionReadable() {
 					return db.WithContext(readCtx).Model(&BillingStatementRetention{}).
-						Where("period_start = ? AND status = ?", month, BillingStatementRetentionPartial).
+						Where("period_start IN ? AND status = ?", []int64{0, month}, BillingStatementRetentionPartial).
 						Select("COUNT(*) AS total, COUNT(CASE WHEN detail = ? THEN 1 END) AS revision_unverified", billingStatementSourceRevisionUnavailable).
 						Scan(&markers).Error
 				}
@@ -54,11 +54,19 @@ func checkDailyReportPublicationCompleteness(ctx context.Context, db *gorm.DB, s
 			}
 			months[month] = markers
 		}
+		stage.monthPartial = markers.Total > 0 || pendingReportLogFailure(month)
+		if stage.restoration != nil {
+			if (stage.monthPartial && !stage.restoration.partial) || cleanupCutoff != stage.restoration.cutoff {
+				return nil, errDailyReportSourceChanged
+			}
+			stage.Incomplete = stage.restoration.partial
+			continue
+		}
 		cleaned := cleanupCutoff > stage.Start
 		// A usage day rebuilt from retained cross-day deliveries can fully cover
 		// its old zero-log boundary even when cleanup overlaps its calendar date.
 		cleanupAffectsCoverage := cleaned && (stage.Kind != DailyReportUsage || stage.SourceRows > 0 || stage.Previous == "")
-		incomplete := cleanupAffectsCoverage || markers.Total > 0
+		incomplete := cleanupAffectsCoverage || stage.monthPartial
 		if stage.Incomplete && !incomplete && stage.SourceRows > 0 {
 			// Rebuild using fresh evidence before withdrawing a frozen warning.
 			staleGenerations = append(staleGenerations, stage.Generation)

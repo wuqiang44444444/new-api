@@ -51,6 +51,22 @@ func TestBillingReportBacklogPostgresWindow(t *testing.T) {
 	}
 }
 
+// Run each arm in its own process with a fresh loopback database. Keep the
+// schema (including log indexes), settlement mix and arrival times identical.
+func TestSettlementWriteBaseline(t *testing.T) {
+	dsn := os.Getenv("TEST_DAILY_REPORT_WORKER_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("requires an isolated report_backlog_bench database per run")
+	}
+	for _, mode := range []string{"untracked"} {
+		for _, clients := range []int{1, 4} {
+			t.Run(fmt.Sprintf("%s-%d", mode, clients), func(t *testing.T) {
+				runBillingBacklogWindow(t, dsn, clients, 0, 0, mode, nil)
+			})
+		}
+	}
+}
+
 func runBillingBacklogWindow(t *testing.T, dsn string, clients, capRows, idleSeconds int, shape string, replay *billingCNReplay) {
 	u, err := url.Parse(dsn)
 	require.NoError(t, err)
@@ -69,8 +85,16 @@ func runBillingBacklogWindow(t *testing.T, dsn string, clients, capRows, idleSec
 	require.NoError(t, db.Raw("SELECT EXISTS (SELECT FROM channels WHERE name='backlog synthetic requests')").Scan(&used).Error)
 	require.False(t, used, "restore the isolated database before each replay arm")
 	common.SetDatabaseTypes(common.DatabaseTypePostgreSQL, common.DatabaseTypePostgreSQL)
-	require.NoError(t, model.InitBillingStatementSourceTracking())
-	require.True(t, model.ShouldTrackBillingStatementRevision())
+	foregroundOnly := shape == "tracked" || shape == "untracked"
+	tracked := shape == "tracked"
+	if foregroundOnly {
+		// The WAL sample and revision count require a schema-only template.
+		var populated bool
+		require.NoError(t, db.Raw("SELECT EXISTS (SELECT FROM logs) OR EXISTS (SELECT FROM users)").Scan(&populated).Error)
+		require.False(t, populated, "use an empty schema for each foreground measurement")
+	}
+	require.False(t, tracked, "legacy tracking is no longer supported")
+
 	common.LogConsumeEnabled = true
 	const initial = 10000000
 	type customer struct {
@@ -106,12 +130,7 @@ func runBillingBacklogWindow(t *testing.T, dsn string, clients, capRows, idleSec
 	warm, _ := gin.CreateTestContext(httptest.NewRecorder())
 	warm.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	model.RecordConsumeLog(warm, seed.user.Id, model.RecordConsumeLogParams{Quota: 0, TokenId: seed.token.Id, ModelName: "fixture"})
-	var proof []model.BillingStatementRevision
-	require.NoError(t, db.Where("scope = ? OR scope LIKE ?", fmt.Sprintf("ev:%d:0", seed.user.Id), fmt.Sprintf("cm:%d:%%", seed.user.Id)).Find(&proof).Error)
-	require.Len(t, proof, 2)
-	for _, rev := range proof {
-		require.EqualValues(t, 1, rev.Revision)
-	}
+	require.Nil(t, db.Callback().Create().Get("billing_statement:created"))
 	type measurement struct {
 		settle, log, request time.Duration
 		cost                 int
@@ -251,6 +270,11 @@ func runBillingBacklogWindow(t *testing.T, dsn string, clients, capRows, idleSec
 	}()
 	done := make(chan error, 1)
 	go func() {
+		if foregroundOnly {
+			<-window.Done()
+			done <- nil
+			return
+		}
 		if replay != nil {
 			done <- replay.runScheduled(window, capRows)
 			return
@@ -474,6 +498,9 @@ func runBillingBacklogWindow(t *testing.T, dsn string, clients, capRows, idleSec
 	}
 	var wal int64
 	require.NoError(t, db.Raw("SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), ?::pg_lsn)::bigint", walStart).Scan(&wal).Error)
+	if foregroundOnly {
+		t.Logf("BASELINE mode=%s requests_per_second=%.2f wal_bytes_per_request=%.2f", shape, float64(totalRequests)/elapsed.Seconds(), float64(wal)/float64(totalRequests))
+	}
 	idx95, idx99 := (len(settled)*95+99)/100-1, (len(settled)*99+99)/100-1
 	t.Logf("WINDOW clients=%d cap=%d requests=%d elapsed=%s deleted=%d rows_per_second=%.1f request_p95=%s request_p99=%s settle_p95=%s settle_p99=%s log_p95=%s log_p99=%s wal_bytes=%d foreground_pool_waits=%d first_request=%s first_wave_max=%s batches=%d select_ms=%d quota_ms=%d slot_ms=%d delete_ms=%d", clients, capRows, len(settled), elapsed, budget.deletedLines, float64(budget.deletedLines)/elapsed.Seconds(), requestsElapsed[idx95], requestsElapsed[idx99], settled[idx95], settled[idx99], written[idx95], written[idx99], wal, pool.Stats().WaitCount-waits, first, firstWave, budget.cleanupBatches, budget.cleanupTimings.Selection.Milliseconds(), budget.cleanupTimings.QuotaWait.Milliseconds(), budget.cleanupTimings.SlotWait.Milliseconds(), budget.cleanupTimings.Delete.Milliseconds())
 }

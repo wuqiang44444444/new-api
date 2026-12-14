@@ -12,8 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// This release pauses reporting in the Gateway only. Offline tools must not
-// enter maintenance by importing model. There is no runtime resume operation.
+// The gateway starts closed until the durable handoff is verified.
 var statementPause atomic.Bool
 
 func BillingStatementsPaused() bool { return statementPause.Load() }
@@ -44,6 +43,9 @@ func recordStatementPause(ctx context.Context, db *gorm.DB, started int64) (int6
 			var audit BillingStatementAudit
 			return tx.Where("idempotency_key = ? AND action = ? AND actor_id = ? AND reason = ?",
 				fmt.Sprintf("statement-pause:%d", m.Generation), "maintenance_begin", 0, statementPauseReason).First(&audit).Error
+		}
+		if active, err := statementHandoffRecorded(tx, m.Generation); err != nil || active {
+			return err
 		}
 		var earlier BillingStatementAudit
 		if err := tx.Where("action = ? AND actor_id = ? AND reason = ?", "maintenance_begin", 0, statementPauseReason).
@@ -78,6 +80,7 @@ func StartStatementPauseAudit(started int64) {
 	if !BillingStatementsPaused() {
 		return
 	}
+	startStatementFailureWorker(DB)
 	registered := statementCallbacksRegistered(DB) || (LOG_DB != DB && statementCallbacksRegistered(LOG_DB))
 	if registered {
 		common.SysError("statement pause: unexpected source callbacks registered, verify gateway deployment")
@@ -103,6 +106,9 @@ func persistStatementPause(db *gorm.DB, started int64) {
 		generation, err := recordStatementPause(ctx, db, started)
 		cancel()
 		if err == nil {
+			if err := resumeRecordedHandoff(db, generation); err == nil && !BillingStatementsPaused() {
+				return
+			}
 			common.SysLog(fmt.Sprintf("statement pause active: maintenance_generation=%d", generation))
 			return
 		}
@@ -124,11 +130,11 @@ func persistStatementPause(db *gorm.DB, started int64) {
 // Source retention is still authoritative when writers no longer maintain
 // revisions. Preserve the former behavior of unrelated, untracked databases.
 func billingRetentionReadable() bool {
-	return ShouldTrackBillingStatementRevision() || (BillingStatementsPaused() && DB != nil && BillingStatementVersionTopologyOK())
+	return DB != nil && BillingStatementVersionTopologyOK() && DB.Migrator().HasTable(&BillingStatementRetention{})
 }
 
 func StatementTaskPaused(kind string) bool {
-	return BillingStatementsPaused() && (kind == UsageReportTaskType || kind == SystemTaskTypeLogCleanup || kind == SystemTaskTypeUsageReportMail)
+	return kind == SystemTaskTypeLogCleanup || BillingStatementsPaused() && (kind == UsageReportTaskType || kind == SystemTaskTypeUsageReportMail)
 }
 
 var pausedStatementExports = []string{

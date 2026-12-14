@@ -45,42 +45,17 @@ func TestBillingStatementMonthConcurrentAcquire(t *testing.T) {
 	assert.Error(t, db.Create(&BillingStatementMonth{UserId: 11, PeriodStart: 1756656000}).Error)
 }
 
-func TestBillingStatementCleanupKeepsLimitAndAllCustomers(t *testing.T) {
+func TestBillingStatementLegacyCleanupCannotDeleteLogs(t *testing.T) {
 	db := setupBillingStatementVersionTestDB(t)
-	require.NoError(t, db.AutoMigrate(&Log{}))
-	timestamp := int64(1756656100)
-	month := naturalMonthStartAt(timestamp)
 	for _, user := range []int{11, 12} {
-		require.NoError(t, db.Create(&Log{UserId: user, Type: LogTypeConsume, Quota: 10, CreatedAt: timestamp}).Error)
+		require.NoError(t, db.Create(&Log{UserId: user, Type: LogTypeConsume, Quota: 10, CreatedAt: 1756656100}).Error)
 	}
-	ctx := context.Background()
-	deleted, err := DeleteOldLogBatch(ctx, timestamp+1, 1)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, deleted)
+	n, err := DeleteOldLogBatch(t.Context(), 1756656200, 1)
+	require.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
+	assert.Zero(t, n)
 	var count int64
 	require.NoError(t, db.Model(&Log{}).Count(&count).Error)
-	assert.EqualValues(t, 1, count)
-	deleted, err = DeleteOldLogBatch(ctx, timestamp+1, 10)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, deleted)
-	for _, user := range []int{11, 12} {
-		r, err := GetBillingStatementRetention(ctx, user, month)
-		require.NoError(t, err)
-		require.NotNil(t, r)
-		assert.Equal(t, BillingStatementRetentionPartial, r.Status)
-	}
-	// 同一批命中多个客户不能按月份覆盖。
-	for _, user := range []int{13, 14} {
-		require.NoError(t, db.Create(&Log{UserId: user, Type: LogTypeConsume, Quota: 10, CreatedAt: timestamp}).Error)
-	}
-	_, err = DeleteOldLogBatch(ctx, timestamp+1, 10)
-	require.NoError(t, err)
-	for _, user := range []int{13, 14} {
-		r, err := GetBillingStatementRetention(ctx, user, month)
-		require.NoError(t, err)
-		require.NotNil(t, r)
-		assert.Equal(t, BillingStatementRetentionPartial, r.Status)
-	}
+	assert.EqualValues(t, 2, count)
 }
 
 func TestBillingStatementSourceChangesBlockOldDraft(t *testing.T) {
@@ -95,9 +70,8 @@ func TestBillingStatementSourceChangesBlockOldDraft(t *testing.T) {
 			task := Task{UserId: 11, AppID: 1, TaskID: "source-task"}
 			require.NoError(t, db.Create(&task).Error)
 			require.NoError(t, db.Create(&Log{UserId: 11, TokenId: 1, Type: LogTypeRefund, CreatedAt: month + 101, Quota: 10, Other: `{"task_id":"source-task","model_price":0}`}).Error)
-			_, draft, err := AcquireBillingStatementDraft(ctx, 11, month, "Asia/Shanghai", 7)
+			before, err := GetBillingSourceReview(ctx, 11, month, statementMonthEnd(month)-1)
 			require.NoError(t, err)
-			markDraftPendingWithVector(t, ctx, 11, month, draft)
 			switch change {
 			case "log_create":
 				require.NoError(t, db.Create(&Log{UserId: 11, Type: LogTypeConsume, Quota: 5, CreatedAt: month + 200}).Error)
@@ -110,8 +84,9 @@ func TestBillingStatementSourceChangesBlockOldDraft(t *testing.T) {
 			case "task_delete":
 				require.NoError(t, db.Delete(&task).Error)
 			}
-			_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", "", "", 7)
-			assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
+			after, err := GetBillingSourceReview(ctx, 11, month, statementMonthEnd(month)-1)
+			require.NoError(t, err)
+			assert.NotEqual(t, before.Fingerprint, after.Fingerprint)
 		})
 	}
 }
@@ -123,19 +98,19 @@ func TestBillingStatementConfirmationRequiresDraftQualityAndArtifacts(t *testing
 	_, draft, err := AcquireBillingStatementDraft(ctx, 11, month, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	markDraftPendingWithVector(t, ctx, 11, month, draft)
-	projection, err := FreezeBillingStatementProjection(BillingCustomerStatement{DataQuality: &BillingReconciliationDataQuality{Status: "partial", UnavailableRequests: 1}})
+	projection, err := FreezeBillingStatementProjection(BillingCustomerStatement{UserId: 11, Dimension: "api_key", DataQuality: &BillingReconciliationDataQuality{Status: "partial", UnavailableRequests: 1}})
 	require.NoError(t, err)
 	require.NoError(t, db.Model(draft).Update("summary_projection", projection).Error)
 	for _, ack := range []string{"", `{"acknowledged":true,"draft_public_id":"another"}`} {
-		_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", ack, "", 7)
+		_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", ack, "", 7, confirmationFixture(t, draft.DraftPublicId))
 		require.Error(t, err)
 	}
 	ack := fmt.Sprintf(`{"acknowledged":true,"draft_public_id":%q}`, draft.DraftPublicId)
 	require.NoError(t, db.Model(&BillingStatementArtifact{}).Where("version_id = ?", draft.ID).Update("staged", true).Error)
-	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", ack, "", 7)
+	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", ack, "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.Error(t, err)
 	require.NoError(t, db.Model(&BillingStatementArtifact{}).Where("version_id = ?", draft.ID).Update("staged", false).Error)
-	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", ack, "", 7)
+	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", ack, "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.True(t, committed)
 	var artifacts []BillingStatementArtifact
@@ -153,7 +128,7 @@ func TestBillingStatementInvalidDraftCannotConfirm(t *testing.T) {
 	require.NoError(t, err)
 	markDraftPendingWithVector(t, ctx, 11, month, d)
 	require.NoError(t, MarkBillingStatementDraftInvalid(ctx, d.DraftPublicId, "source changed"))
-	_, _, err = ConfirmBillingStatementVersion(ctx, d.DraftPublicId, nil, "test", "", "", 7)
+	_, _, err = ConfirmBillingStatementVersion(ctx, d.DraftPublicId, nil, "test", "", "", 7, confirmationFixture(t, d.DraftPublicId))
 	require.Error(t, err)
 	v, err := GetBillingStatementVersion(ctx, d.ID)
 	require.NoError(t, err)
@@ -217,7 +192,7 @@ func TestBillingStatementTaskPollingDoesNotInvalidateDraft(t *testing.T) {
 	won, err := task.UpdateWithStatus(from)
 	require.NoError(t, err)
 	require.True(t, won)
-	_, committed, err := ConfirmBillingStatementVersion(ctx, d.DraftPublicId, nil, "polling", "", "", 7)
+	_, committed, err := ConfirmBillingStatementVersion(ctx, d.DraftPublicId, nil, "polling", "", "", 7, confirmationFixture(t, d.DraftPublicId))
 	require.NoError(t, err)
 	assert.True(t, committed)
 }
@@ -237,7 +212,7 @@ func TestBillingStatementRevisionFailurePreservesSourceAndBlocksConfirmation(t *
 	}))
 	err = db.Create(&Log{UserId: 11, Type: LogTypeConsume, Quota: 17, CreatedAt: 1756656100}).Error
 	require.NoError(t, err)
-	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", "", "", 7)
+	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "test", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	assert.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
 	var count int64
 	require.NoError(t, db.Model(&Log{}).Count(&count).Error)
@@ -245,8 +220,7 @@ func TestBillingStatementRevisionFailurePreservesSourceAndBlocksConfirmation(t *
 	end := time.Unix(month, 0).In(billingStatementLocation).AddDate(0, 1, 0).Unix() - 1
 	report, err := GetBillingSourceReview(ctx, 11, month, end)
 	require.NoError(t, err)
-	assert.Equal(t, "revision_write_failed", report.RetentionReason)
-	assert.NotZero(t, report.RetentionUpdatedAt)
+	assert.True(t, report.RetentionNeedsReview)
 }
 
 func TestBillingStatementCurrentMonthConsumptionDoesNotBlockConfirmation(t *testing.T) {
@@ -259,7 +233,7 @@ func TestBillingStatementCurrentMonthConsumptionDoesNotBlockConfirmation(t *test
 	markDraftPendingWithVector(t, ctx, 11, month, draft)
 	require.NoError(t, db.Create(&Log{UserId: 11, TokenId: 7, Type: LogTypeConsume, Quota: 10, CreatedAt: month + 32*86400}).Error)
 	require.NoError(t, db.Create(&Task{UserId: 11, AppID: 7, TaskID: "new-unrelated-task"}).Error)
-	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "current-month", "", "", 7)
+	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "current-month", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.True(t, committed)
 }
@@ -300,12 +274,14 @@ func TestBillingStatementKnownLogWriteFailureBlocksConfirmation(t *testing.T) {
 		}
 	}))
 	require.ErrorContains(t, createLog(&Log{UserId: 11, Type: LogTypeConsume, Quota: 17, CreatedAt: month + 100}), "source write rejected")
-	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "confirm", "", "", 7)
-	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict, "failure generation invalidates the pending draft")
+	_, _, err = ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "confirm", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
+	assert.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
 	retention, err := GetBillingStatementRetention(ctx, 11, month)
 	require.NoError(t, err)
 	require.NotNil(t, retention)
-	assert.Equal(t, BillingStatementRetentionPartial, retention.Status)
+	status, err := BillingStatementEffectiveRetention(ctx, retention)
+	require.NoError(t, err)
+	assert.Equal(t, BillingStatementRetentionUnknown, status)
 	var count int64
 	require.NoError(t, db.Model(&Log{}).Count(&count).Error)
 	assert.Zero(t, count, "failure fence must not replay a settled consumption")

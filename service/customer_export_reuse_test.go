@@ -32,7 +32,7 @@ func TestCustomerStatementExportWorkerReuse(t *testing.T) {
 			db := setupVersionServiceTestDB(t)
 			require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}))
 			store := setupCustomerExportServiceTest(t)
-			require.NoError(t, model.InitBillingStatementSourceTracking())
+
 			const start = int64(1785513600)
 			log := model.Log{UserId: 42, TokenId: 7, TokenName: "key", ModelName: "test-model", Type: model.LogTypeConsume, CreatedAt: start + 100, Quota: 100, PromptTokens: 10, RequestId: "req-export", Other: `{"group_ratio":0.5}`}
 			require.NoError(t, db.Create(&log).Error)

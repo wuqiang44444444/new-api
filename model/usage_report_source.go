@@ -57,7 +57,7 @@ func OpenUsageReportSource(ctx context.Context) (context.Context, func(), error)
 			_ = mainSQL.Close()
 		}
 	}
-	if source.logs.Dialector.Name() == "postgres" {
+	if source.logs.Dialector.Name() == "postgres" || (BillingStatementsPaused() && source.main == source.logs) {
 		// Admission needs a fresh connection while the coverage reader holds
 		// the log snapshot on the first connection.
 		logPool.SetMaxOpenConns(2)

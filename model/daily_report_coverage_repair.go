@@ -70,7 +70,7 @@ func resumeMonthlySourceCoverageFailures(tx *gorm.DB, before, now int64) (int64,
 	if BillingStatementsPaused() {
 		return 0, nil
 	}
-	if billingReportReleaseVersion != monthlySourceBillingRepairVersion || !ShouldTrackBillingStatementRevision() {
+	if billingReportReleaseVersion != monthlySourceBillingRepairVersion || !billingRetentionReadable() {
 		return 0, nil
 	}
 	candidates := func(kind string, releaseVersion int) *gorm.DB {

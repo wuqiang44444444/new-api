@@ -31,6 +31,9 @@ func TestCustomerStatementExportDaysRequiresAdministratorAndBillingRead(t *testi
 		{name: "customer with billing read", scope: "billing:read", role: common.RoleCommonUser, rejection: "AUTH_INSUFFICIENT_PRIVILEGE"},
 		{name: "self detail dates", scope: "usage:read", role: common.RoleCommonUser, detailPath: "/statement/self/detail-export-days"},
 		{name: "self detail dates without scope", scope: "profile:read", role: common.RoleCommonUser, detailPath: "/statement/self/detail-export-days", rejection: "ACCESS_TOKEN_SCOPE_DENIED"},
+		{name: "admin review requires published date", scope: "billing:read", role: common.RoleAdminUser, detailPath: "/admin/customer-statement-incomplete-day"},
+		{name: "customer denied incomplete entries", scope: "billing:read", role: common.RoleCommonUser, detailPath: "/admin/customer-statement-incomplete-day", rejection: "AUTH_INSUFFICIENT_PRIVILEGE"},
+		{name: "administrator missing incomplete entry scope", scope: "profile:read", role: common.RoleAdminUser, detailPath: "/admin/customer-statement-incomplete-day", rejection: "ACCESS_TOKEN_SCOPE_DENIED"},
 		{name: "admin detail dates", scope: "billing:read", role: common.RoleAdminUser, detailPath: "/admin/customer-detail-export-days"},
 		{name: "customer denied admin detail dates", scope: "billing:read", role: common.RoleCommonUser, detailPath: "/admin/customer-detail-export-days", rejection: "AUTH_INSUFFICIENT_PRIVILEGE"},
 	} {
@@ -45,7 +48,7 @@ func TestCustomerStatementExportDaysRequiresAdministratorAndBillingRead(t *testi
 			require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
 			url := path
 			if tc.detailPath != "" {
-				url = "/api/billing" + tc.detailPath + "?start_timestamp=1788192000&end_timestamp=1790783999&report_version=-&user_id=" + strconv.Itoa(user.Id)
+				url = "/api/billing" + tc.detailPath + "?start_timestamp=1788192000&end_timestamp=1790783999&date=2026-09-01&report_version=-&user_id=" + strconv.Itoa(user.Id)
 			}
 			request := httptest.NewRequest(http.MethodGet, url, nil)
 			request.Header.Set("Authorization", "Bearer "+raw)
@@ -54,6 +57,11 @@ func TestCustomerStatementExportDaysRequiresAdministratorAndBillingRead(t *testi
 
 			if tc.rejection == "" {
 				assert.Equal(t, http.StatusOK, response.Code)
+				if tc.detailPath == "/admin/customer-statement-incomplete-day" {
+					assert.Contains(t, response.Body.String(), `"success":false`)
+					assert.NotContains(t, response.Body.String(), "task_row_id")
+					return
+				}
 				assert.Contains(t, response.Body.String(), `"success":true`)
 				if tc.detailPath != "" {
 					assert.Contains(t, response.Body.String(), `"days":[]`)

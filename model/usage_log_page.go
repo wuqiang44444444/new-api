@@ -82,6 +82,7 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 	}
 	newSnapshot := snapshot.Until <= now
 	updateToken := newSnapshot
+	latest := filter.StartTimestamp == 0 && filter.EndTimestamp == 0 && filter.RequestId == ""
 	if newSnapshot {
 		start, end := usageLogReadRange(filter, now, maxRange, mode != "")
 		snapshot = usageLogPageSnapshot{
@@ -95,6 +96,8 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 		return result, common.NewMessage("Invalid log pagination")
 	}
 
+	observation := observeUsageLogRead("page")
+	defer func() { observation.finish(ctx, err) }()
 	readPage := func(db *gorm.DB) error {
 		query, err := filter.apply(db.Model(&Log{}))
 		if err != nil {
@@ -108,12 +111,14 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 			reverseOrder = "logs.id ASC"
 		}
 		if newSnapshot {
-			if err := db.Model(&Log{}).Select("COALESCE(MAX(id), 0)").Scan(&snapshot.MaxID).Error; err != nil {
+			snapshot.MaxID, err = usageLogPageUpperID(db, snapshot.Start, snapshot.End, latest, &observation)
+			if err != nil {
 				return err
 			}
 		}
 		query = query.Where("logs.id <= ?", snapshot.MaxID)
 		if mode == UsageLogLastPage {
+			observation.stage("count")
 			if err := query.Session(&gorm.Session{}).Count(&snapshot.Total).Error; err != nil {
 				return err
 			}
@@ -127,11 +132,13 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 				return common.NewMessage("Invalid log pagination")
 			}
 			result.Page, offset = int(lastIndex)+1, int(lastIndex)*size
+			observation.stage("page")
 			lastIDs := query.Session(&gorm.Session{}).Select("logs.id", "logs.created_at").Order(reverseOrder).Limit(int(snapshot.Total - int64(offset)))
-			return db.Model(&Log{}).Joins("JOIN (?) AS page_ids ON page_ids.id = logs.id", lastIDs).
+			return db.Model(&Log{}).Joins("JOIN (?) AS page_ids ON page_ids.id = logs.id AND page_ids.created_at = logs.created_at", lastIDs).
 				Order(order).Omit("ip", "content").Find(&result.Items).Error
 		}
 		if mode == UsageLogTotalOnly {
+			observation.stage("count")
 			if snapshot.TotalPending {
 				if err := query.Count(&snapshot.Total).Error; err != nil {
 					return err
@@ -151,6 +158,7 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 			limit++
 		}
 		if (newSnapshot && !probe) || (snapshot.TotalPending && mode == "") {
+			observation.stage("count")
 			if err := query.Session(&gorm.Session{}).Count(&snapshot.Total).Error; err != nil {
 				return err
 			}
@@ -161,14 +169,15 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 			}
 		}
 
+		observation.stage("page")
 		if offset == 0 {
 			if err := query.Session(&gorm.Session{}).Order(order).Omit("ip", "content").Limit(limit).Find(&result.Items).Error; err != nil {
 				return err
 			}
 		} else {
-			// Skip rows using only the sort keys, then load the selected summaries by primary key.
+			// Skip rows using only the sort keys, then load exactly the selected identities.
 			pageIDs := query.Session(&gorm.Session{}).Select("logs.id", "logs.created_at").Order(order).Offset(offset).Limit(limit)
-			if err := db.Model(&Log{}).Joins("JOIN (?) AS page_ids ON page_ids.id = logs.id", pageIDs).
+			if err := db.Model(&Log{}).Joins("JOIN (?) AS page_ids ON page_ids.id = logs.id AND page_ids.created_at = logs.created_at", pageIDs).
 				Order(order).Omit("ip", "content").Find(&result.Items).Error; err != nil {
 				return err
 			}
@@ -185,6 +194,7 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 			case mode == UsageLogTotalDeferred:
 				snapshot.TotalPending = true
 			default:
+				observation.stage("count")
 				return query.Session(&gorm.Session{}).Count(&snapshot.Total).Error
 			}
 		}
@@ -193,7 +203,11 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 		}
 		return nil
 	}
-	db := LOG_DB.WithContext(ctx)
+	db, closeSource, err := archiveLogDB(ctx, filter, userID)
+	if err != nil {
+		return result, err
+	}
+	defer closeSource()
 	if newSnapshot || mode == UsageLogLastPage {
 		options := sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
 		if db.Dialector.Name() == "sqlite" {
@@ -207,7 +221,8 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 		return result, err
 	}
 	if updateToken {
-		raw, err := common.Marshal(snapshot)
+		var raw []byte
+		raw, err = common.Marshal(snapshot)
 		if err != nil {
 			return result, err
 		}
@@ -220,6 +235,8 @@ func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token st
 	result.TotalPending = snapshot.TotalPending
 	result.RangeStart, result.RangeEnd = snapshot.Start, snapshot.End
 	result.PageSnapshot = token
+	closeSource()
+	observation.stage("format")
 	result.DetailRefs, err = formatLogPage(ctx, result.Items, userID, offset, role)
 	return result, err
 }

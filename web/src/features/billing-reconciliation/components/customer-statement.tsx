@@ -14,6 +14,7 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -138,6 +139,9 @@ type VersionBoundEnvelope = {
   pending_refund_count?: number
 }
 
+const reportChangedKey =
+  'This billing report has changed. Refresh the report and try again.'
+
 export function CustomerStatementView(props: CustomerStatementProps) {
   return (
     <CustomerStatementBody
@@ -195,19 +199,19 @@ function CustomerStatementBody(props: CustomerStatementProps) {
 
   const scopeStart = props.period.start_timestamp
   const scopeEnd = props.period.end_timestamp
-  const statementQueryKey = [
+  const statementQueryKey = (dimension: BillingDimension) => [
     'billing-customer-reconciliation',
     props.isAdmin,
     selectedUserId,
-    props.dimension,
+    dimension,
     props.period.start_timestamp,
     props.period.end_timestamp,
     previewVersionId,
   ]
   const statementQuery = useQuery({
     queryKey: props.reportVersion
-      ? [...statementQueryKey, props.reportVersion]
-      : statementQueryKey,
+      ? [...statementQueryKey(props.dimension), props.reportVersion]
+      : statementQueryKey(props.dimension),
     queryFn: async () => {
       if (props.isAdmin && selectedUserId == null) {
         throw new Error(t('Select customer'))
@@ -226,6 +230,9 @@ function CustomerStatementBody(props: CustomerStatementProps) {
           })
         : await getSelfCustomerStatement(statementParams)
       if (!response.success || !response.data) {
+        if (!response.success && response.message_key === reportChangedKey) {
+          throw new Error(t(reportChangedKey), { cause: reportChangedKey })
+        }
         throw new Error(
           response.message || t('Unable to load customer billing.')
         )
@@ -233,6 +240,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
       return response.data as typeof response.data & VersionBoundEnvelope
     },
     enabled: !props.isAdmin || selectedUserId != null,
+    meta: { errorToast: !props.reportVersion },
     staleTime: 30_000,
     retry: false,
   })
@@ -255,6 +263,7 @@ function CustomerStatementBody(props: CustomerStatementProps) {
     detailPeriod === 'month' &&
     (!detailVersion || reportVersion === '-')
   const detailDates = useQuery({
+    meta: { errorToast: false, redirectOnInternalServerError: false },
     queryKey: [
       'customer-statement-detail-export-days',
       props.isAdmin,
@@ -300,6 +309,41 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   const reportSnapshot = Boolean(
     props.reportVersion && !previewVersionId && !versionBound
   )
+  const expiredSnapshot =
+    props.isAdmin &&
+    reportSnapshot &&
+    !!props.onViewLatest &&
+    statementQuery.error?.cause === reportChangedKey
+  const viewLatest = () => {
+    for (const dimension of ['api_key', 'channel'] as const) {
+      queryClient.removeQueries({
+        queryKey: statementQueryKey(dimension),
+        exact: true,
+        type: 'inactive',
+      })
+    }
+    if (expiredSnapshot) {
+      queryClient.removeQueries({
+        queryKey: ['billing-customer-statements', scopeStart, scopeEnd],
+        type: 'inactive',
+      })
+    }
+    props.onViewLatest?.()
+  }
+  // A dimension change starts a new query but keeps the same bill under review.
+  const [hasDisplayedBill, setHasDisplayedBill] = useState(false)
+  useEffect(() => {
+    if (props.reportVersion && statement) setHasDisplayedBill(true)
+  }, [props.reportVersion, statement])
+  const recovering =
+    expiredSnapshot && statementQuery.isLoadingError && !hasDisplayedBill
+  const recoverSnapshot = useEffectEvent(() => {
+    toast.info(t('The billing report has changed. Loading the latest bill.'))
+    viewLatest()
+  })
+  useEffect(() => {
+    if (recovering) recoverSnapshot()
+  }, [recovering])
   const versionDownload = useMutation({
     mutationFn: async (draftPublicId: string) => {
       const response = props.isAdmin
@@ -422,19 +466,8 @@ function CustomerStatementBody(props: CustomerStatementProps) {
   const actions = (
     <>
       {props.toolbar}
-      {reportSnapshot && props.onViewLatest && (
-        <Button
-          variant='outline'
-          size='sm'
-          onClick={() => {
-            queryClient.removeQueries({
-              queryKey: statementQueryKey,
-              exact: true,
-              type: 'inactive',
-            })
-            props.onViewLatest?.()
-          }}
-        >
+      {reportSnapshot && props.onViewLatest && !expiredSnapshot && (
+        <Button variant='outline' size='sm' onClick={viewLatest}>
           {t('View latest bill')}
         </Button>
       )}
@@ -583,7 +616,8 @@ function CustomerStatementBody(props: CustomerStatementProps) {
           )}
         />
 
-        {statementQuery.isError && (
+        {recovering && <StatementSkeleton />}
+        {statementQuery.isError && !recovering && (
           <ErrorState
             title={t('Unable to load customer billing')}
             description={
@@ -591,7 +625,16 @@ function CustomerStatementBody(props: CustomerStatementProps) {
                 ? statementQuery.error.message
                 : t('Please try again later.')
             }
-            onRetry={() => statementQuery.refetch()}
+            onRetry={
+              expiredSnapshot ? undefined : () => statementQuery.refetch()
+            }
+            action={
+              expiredSnapshot && (
+                <Button variant='outline' size='sm' onClick={viewLatest}>
+                  {t('View latest bill')}
+                </Button>
+              )
+            }
           />
         )}
         {!statementQuery.isError &&

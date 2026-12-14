@@ -101,6 +101,7 @@ export type CustomerExportArtifactDto = {
 }
 
 export type CustomerExportJobView = {
+  prepared_archive?: boolean
   paused?: boolean
   confirm_existing?: boolean
   job_id: string
@@ -427,6 +428,12 @@ export async function requestExportDownload(
     emptyResult: data.empty_result === true,
     generatedAt: data.generated_at ?? 0,
   }
+}
+
+export async function downloadPreparedArchive(jobId: string) {
+  const { files } = await requestExportDownload(jobId)
+  if (files.length !== 1 || !files[0].url) throw new Error('Missing ZIP')
+  downloadExportFile(files[0].url)
 }
 
 export async function downloadExportArchive(jobId: string) {

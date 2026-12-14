@@ -23,12 +23,17 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatLogQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatLogQuota,
+  formatNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getLogStats, getUserLogStats } from '../api'
+import { getLogStats, getUsageLogRate, getUserLogStats } from '../api'
 import { DEFAULT_LOG_STATS } from '../constants'
 import { buildApiParams } from '../lib/utils'
 import type { GetLogStatsParams } from '../types'
@@ -64,15 +69,92 @@ export function CommonLogsStats(props: {
   const { viewAccess, isAdminView } = useLogsViewScope()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const scope = hashKey([userId, viewAccess, searchParams, props.window])
+  const rateScope = hashKey([userId, viewAccess, searchParams])
   return (
-    <RangeStatistics
-      key={searchParams.billing ? 'billing' : scope}
-      scope={scope}
-      isAdmin={isAdminView}
-      searchParams={searchParams}
-      window={props.window}
-      windowPending={props.windowPending}
-    />
+    <>
+      {!searchParams.billing && (
+        <LiveRates
+          key={rateScope}
+          scope={rateScope}
+          isAdmin={isAdminView}
+          searchParams={searchParams}
+        />
+      )}
+      <RangeStatistics
+        key={searchParams.billing ? 'billing' : scope}
+        scope={scope}
+        isAdmin={isAdminView}
+        searchParams={searchParams}
+        window={props.window}
+        windowPending={props.windowPending}
+      />
+    </>
+  )
+}
+
+type StatisticsScope = {
+  scope: string
+  isAdmin: boolean
+  searchParams: Omit<ReturnType<typeof route.useSearch>, 'page' | 'pageSize'>
+}
+
+function LiveRates(props: StatisticsScope) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { data, isFetching, isError, refetch, isFetchedAfterMount } = useQuery({
+    queryKey: ['usage-logs-rate', props.scope],
+    enabled: false,
+    retry: false,
+    gcTime: 0,
+    queryFn: ({ signal }) =>
+      getUsageLogRate(
+        buildApiParams({
+          page: 1,
+          pageSize: 1,
+          searchParams: props.searchParams,
+          isAdmin: props.isAdmin,
+        }),
+        props.isAdmin,
+        signal
+      ),
+  })
+  const rate = isFetchedAfterMount ? data : undefined
+
+  return (
+    <div className='flex flex-wrap items-center gap-2' aria-live='polite'>
+      <StatBadge
+        label={t('RPM')}
+        value={rate ? formatNumber(rate.rpm, locale) : '—'}
+        accent='bg-rose-500/65'
+      />
+      <StatBadge
+        label={t('TPM')}
+        value={rate ? formatNumber(rate.tpm, locale) : '—'}
+        accent='bg-slate-400/70'
+      />
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        disabled={isFetching}
+        aria-busy={isFetching}
+        onClick={() => void refetch({ cancelRefetch: false })}
+      >
+        {t('Refresh rates')}
+      </Button>
+      {rate && (
+        <span className='text-muted-foreground text-xs tabular-nums'>
+          {t('Last 60 seconds · {{time}}', {
+            time: formatTimestampToDate(rate.end_timestamp),
+          })}
+        </span>
+      )}
+      {isError && !isFetching && (
+        <span role='alert' className='text-destructive text-xs'>
+          {t('Could not refresh rates.')}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -82,10 +164,7 @@ function RangeStatistics({
   searchParams,
   window,
   windowPending,
-}: {
-  scope: string
-  isAdmin: boolean
-  searchParams: Omit<ReturnType<typeof route.useSearch>, 'page' | 'pageSize'>
+}: StatisticsScope & {
   window?: { start: number; end: number }
   windowPending?: boolean
 }) {
@@ -113,7 +192,7 @@ function RangeStatistics({
 
       if (!searchParams.billing) {
         if (!window) throw new Error('Missing usage log statistics window')
-        params.range_count = true
+        params.mode = 'summary'
         params.start_timestamp = window.start
         params.end_timestamp = window.end
         params.resolved_log_range = true
@@ -122,6 +201,14 @@ function RangeStatistics({
         ? requireServerSuccess(await getLogStats(params, signal))
         : requireServerSuccess(await getUserLogStats(params, signal))
 
+      if (
+        !billing &&
+        (!result.data ||
+          typeof result.data.total !== 'number' ||
+          typeof result.data.quota !== 'number')
+      ) {
+        throw new Error('Missing usage log summary')
+      }
       return result.success
         ? result.data || DEFAULT_LOG_STATS
         : DEFAULT_LOG_STATS
@@ -158,7 +245,7 @@ function RangeStatistics({
       <div className='flex items-center gap-2' aria-busy='true'>
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
-        <Skeleton className='h-7 w-[120px] rounded-md' />
+        {billing && <Skeleton className='h-7 w-[120px] rounded-md' />}
       </div>
     )
   }
@@ -177,16 +264,20 @@ function RangeStatistics({
           accent='bg-slate-400/70'
         />
       )}
-      <StatBadge
-        label={t('RPM')}
-        value={stats?.rpm || 0}
-        accent='bg-rose-500/65'
-      />
-      <StatBadge
-        label={t('TPM')}
-        value={stats?.tpm || 0}
-        accent='bg-slate-400/70'
-      />
+      {billing && (
+        <>
+          <StatBadge
+            label={t('RPM')}
+            value={stats?.rpm || 0}
+            accent='bg-rose-500/65'
+          />
+          <StatBadge
+            label={t('TPM')}
+            value={stats?.tpm || 0}
+            accent='bg-slate-400/70'
+          />
+        </>
+      )}
     </div>
   )
 }

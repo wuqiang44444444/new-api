@@ -14,6 +14,7 @@ func setUpstreamUsageMeter(metrics *UsageAnalyticsMetrics, mode string, imageCou
 		metrics.retainObservedImageTokens()
 	}
 	if mode == customerUsagePerImage {
+		metrics.clearImageTokenUsage()
 		var count *int64
 		if imageKnown {
 			count = &imageCount

@@ -134,11 +134,11 @@ func TestPublishedCustomerUsageSplitsSameModelBySettledMeter(t *testing.T) {
 
 func TestCustomerUsageFixedTierMeterUsesSettledBranch(t *testing.T) {
 	const expression = `param("quality") == "fixed" ? tier("image", fixed(0.04)) * image_count : tier("flat", fixed(0.1))`
-	assert.Equal(t, customerUsagePerImage, customerUsageFixedTierMeter(expression, "image"))
-	assert.Equal(t, BillingReconciliationModePerCall, customerUsageFixedTierMeter(expression, "flat"))
-	assert.Equal(t, BillingReconciliationModeUnknown, customerUsageFixedTierMeter(expression, "missing"))
+	assert.Equal(t, customerUsagePerImage, CustomerUsageFixedTierMeter(expression, "image"))
+	assert.Equal(t, BillingReconciliationModePerCall, CustomerUsageFixedTierMeter(expression, "flat"))
+	assert.Equal(t, BillingReconciliationModeUnknown, CustomerUsageFixedTierMeter(expression, "missing"))
 	const ambiguous = `param("quality") == "fixed" ? tier("same", fixed(0.04)) * image_count : tier("same", fixed(0.1))`
-	assert.Equal(t, BillingReconciliationModeUnknown, customerUsageFixedTierMeter(ambiguous, "same"))
+	assert.Equal(t, BillingReconciliationModeUnknown, CustomerUsageFixedTierMeter(ambiguous, "same"))
 }
 
 func TestPublishedCustomerRankKeepsLegacyModelTotalsUnclassified(t *testing.T) {

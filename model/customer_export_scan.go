@@ -85,6 +85,7 @@ type CustomerExportRow struct {
 	TokenName                string                      `json:"token_name"`
 	CustomerModel            string                      `json:"customer_model"`
 	BillingMode              string                      `json:"billing_mode"`
+	CompletedImageCount      *int64                      `json:"completed_image_count,omitempty"`
 	BillableImageCount       *int64                      `json:"billable_image_count,omitempty"`
 	ImageTaskFullyRefunded   bool                        `json:"image_task_fully_refunded,omitempty"`
 	ImagePrecharge           *ImageStatementPrecharge    `json:"image_precharge,omitempty"`
@@ -311,6 +312,14 @@ func buildCustomerExportRow(scanned customerExportScanRow, fact billingReconcili
 		CacheWriteTokens:       parsed.cacheWrite.total,
 		Quota:                  int64(scanned.Quota),
 		HasAuxiliaryCharge:     parsed.hasAuxiliaryCharge,
+	}
+	if row.BillingMode == BillingReconciliationModePerImage {
+		row.InputTokens, row.OutputTokens, row.CacheReadTokens, row.CacheWriteTokens = 0, 0, 0, 0
+		row.CacheWrites = nil
+		if parsed.isRequest && parsed.completedImageCount > 0 {
+			row.CompletedImageCount = &parsed.completedImageCount
+		}
+		row.CacheReadUnknown, row.InputTokensUnavailable = false, false
 	}
 	status := billingBreakdownString(facts.other["billing_usage_status"])
 	if status == "confirmed" || status == "unverified" {

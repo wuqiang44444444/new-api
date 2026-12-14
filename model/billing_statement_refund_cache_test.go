@@ -50,7 +50,7 @@ func TestStatementRefundReferenceCacheReusesCompleteHistoryAcrossBatches(t *test
 }
 
 func TestStatementRefundReferenceCacheFailsClosed(t *testing.T) {
-	for _, scenario := range []string{"cancelled", "maintenance", "revision failure without retention"} {
+	for _, scenario := range []string{"cancelled", "maintenance", "late duplicate without retention"} {
 		t.Run(scenario, func(t *testing.T) {
 			db := setupBillingStatementVersionTestDB(t)
 			log := Log{UserId: 11, TokenId: 4, Type: LogTypeRefund, Other: `{"admin_info":{"original_preauth_log_id":1}}`}
@@ -65,15 +65,11 @@ func TestStatementRefundReferenceCacheFailsClosed(t *testing.T) {
 			case "maintenance":
 				_, err := BeginBillingStatementMaintenance(ctx, "verified repair", 7)
 				require.NoError(t, err)
-			case "revision failure without retention":
-				require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:revision_failure", func(tx *gorm.DB) {
-					if tx.Statement.Table == "billing_statement_revisions" {
-						tx.AddError(fmt.Errorf("revision unavailable"))
-					}
-				}))
+			case "late duplicate without retention":
 				log.Id = 0
 				require.NoError(t, db.Create(&log).Error, "source remains durable while retention fences confirmation")
 			}
+			require.Error(t, ValidateBillingStatementRefundReferenceCache(ctx))
 			counts, err := countBillingStatementRefundReferences(ctx, 11, 4, []int64{1})
 			require.Error(t, err)
 			assert.Nil(t, counts)

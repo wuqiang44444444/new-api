@@ -183,6 +183,11 @@ type usageRepairSumRow struct {
 // are read from logDB while user, channel, task, delivery and quota_data
 // facts are read from mainDB. The function never writes.
 func CollectUserUsageRepairEvidence(mainDB *gorm.DB, logDB *gorm.DB, userID int) (*UsageRepairEvidence, error) {
+	if cutoff, err := usageRepairArchiveCutoff(logDB); err != nil {
+		return nil, err
+	} else if cutoff > 0 {
+		return nil, errUsageRepairArchived
+	}
 	e := &UsageRepairEvidence{UserID: userID}
 	var userRow struct {
 		UsedQuota    int64

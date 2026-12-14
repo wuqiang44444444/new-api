@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-13
 ---
 
 # Seedance 专用渠道与 Link 架构
@@ -306,7 +306,14 @@ ModelArk 视频，过期、停用、IP 限制和用户及应用归属继续校�
 `bitrate_mode` 为已发布的条件扩展，仅 `jdcloud_modelark_v3` 在客户传入时转发原 JSON 值，包括显式 `null`。
 其它视频协议忽略该扩展。生成请求可同时提供两个字段。样片转成片的字段范围见第 6.2 节。
 
-京东云视频创建与客户 DELETE 转发当次 `Trace-Id`。查询按网关任务号授权，所有 JD Seedance 线路的 `ark_task_id` 取冻结的 JD 创建号原值，仅在其以 `cgt-` 开头时返回，`upstream_task_id` 来自查询观察。删除前以冻结连接刷新活动任务；上游操作回执与任务终态分别落库。回查缺失和超时不能凭空产生退款，可信终态沿用原资金事务。
+京东云视频创建与客户 DELETE 转发当次 `Trace-Id`。查询按网关任务号授权，所有 JD Seedance 线路的 `ark_task_id` 取冻结的 JD 创建号原值，仅在其以 `cgt-` 开头时返回，`upstream_task_id` 来自查询观察。
+[ModelArk 任务列表](../../controller/video_modelark.go)默认第 1 页、每页 20 条，允许每页 1–500 条。超出结果范围时返回空列表。
+
+[京东云删除](../../controller/jdcloud_video_delete.go)按冻结连接刷新活动任务。成片缺少计费用量时不发送 DELETE，
+返回 `409 delete_awaiting_usage`。操作回执和任务终态分别落库。活动任务收到成功回执时保留预扣，
+后续查无任务或超时不能触发退款。结果不明时不自动重发。发起删除超过 24 小时仍无可信终态的活动任务进入
+[运营核对清单](../40-operations/02-视频与素材渠道运维手册.md)。终态删除回执与结算事实齐备后才对客户隐藏任务，
+保留原账单和审计。
 
 模型目录的 `api.video.creation.parameters` 与 `content_types` 描述已确认的客户模型参数和媒体约束。
 调用方可据此生成表单或请求，字段范围、生效条件和组合以统一北向合同为准。通用模型列表、单模型详情、ModelArk 专用模型列表和

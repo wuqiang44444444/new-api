@@ -46,6 +46,7 @@ export function getLogCsvHeader(isAdmin: boolean, t: Translate): string[] {
     t('Output Tokens'),
     t('Cache Read'),
     t('Cache Write'),
+    t('Images generated'),
     t('Cost'),
     t('Duration'),
     t('IP'),
@@ -62,6 +63,8 @@ export function getLogCsvRow(
 ): string[] {
   const other = parseLogOther(log.other ?? '')
   const usage = isDisplayableLogType(log.type)
+  const perImage = usage && other?.billing_facts?.billing_mode === 'per_image'
+  const showTokens = usage && !perImage
   const cacheWrite =
     (other?.cache_creation_tokens_5m ?? 0) +
       (other?.cache_creation_tokens_1h ?? 0) ||
@@ -82,10 +85,11 @@ export function getLogCsvRow(
     log.model_name ?? '',
     ...(isAdmin ? [channel] : []),
     usage ? t(log.is_stream ? 'Yes' : 'No') : '',
-    usage ? String(log.prompt_tokens ?? 0) : '',
-    usage ? String(log.completion_tokens ?? 0) : '',
-    usage ? String(other?.cache_tokens ?? 0) : '',
-    usage ? String(cacheWrite) : '',
+    showTokens ? String(log.prompt_tokens ?? 0) : '',
+    showTokens ? String(log.completion_tokens ?? 0) : '',
+    showTokens ? String(other?.cache_tokens ?? 0) : '',
+    showTokens ? String(cacheWrite) : '',
+    perImage ? String(other?.completed_image_count ?? '') : '',
     usage ? formatLogQuota(log.quota ?? 0) : '',
     isTimingLogType(log.type) ? `${log.use_time ?? 0}s` : '',
     log.ip ?? '',

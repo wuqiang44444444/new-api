@@ -193,6 +193,10 @@ func projectUpstreamBillingDetail(log Log, fact billingReconciliationLog, parsed
 		OutputTokens: parsed.outputTokens, CacheReadTokens: parsed.cacheReadTokens, CacheWriteTokens: parsed.cacheWrite.total,
 		RequestId: upstreamRequestIDFromLog(log), UpstreamRequestId: log.UpstreamRequestId, requestUserID: log.UserId,
 	}
+	if parsed.billingMode == BillingReconciliationModePerImage {
+		item.RecordedInputTokens, item.OutputTokens, item.CacheReadTokens, item.CacheWriteTokens = 0, 0, 0, 0
+		item.CacheWrites = nil
+	}
 	item.BillableImageCount = parsed.billableImageCount
 	item.BillableImageMissing = parsed.billableImageApplicable && parsed.billableImageCount == nil
 	if parsed.isRequest && parsed.completedImageCount > 0 {

@@ -89,9 +89,6 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 	if result.RowsAffected != 1 {
 		return model.ErrBillingStatementVersionConflict
 	}
-	if err := model.VerifyBillingStatementRetention(ctx, v.UserId, v.PeriodStart); err != nil {
-		return err
-	}
 	gate := customerExportSummaryGate(pressure, job, nil)
 	beforeBatch := func(ctx context.Context) error {
 		if err := model.CheckBillingStatementGeneration(ctx, v, job); err != nil {
@@ -170,9 +167,8 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 	}
 	result = model.DB.WithContext(ctx).Model(&model.BillingStatementVersion{}).Where("id = ? AND status = ?", v.ID, model.BillingStatementVersionGenerating).Updates(map[string]interface{}{
 		"summary_projection": summaryJSON, "channel_projection": channelJSON, "integrity": string(integrityJSON),
-		"rev_scope_customer_month": vec.ScopeCustomerMonth, "rev_customer_month": vec.RevCustomerMonth,
-		"dependencies":          vec.Dependencies,
-		"rev_scope_maintenance": vec.ScopeMaintenance, "rev_maintenance": vec.RevMaintenance, "updated_at": common.GetTimestamp(),
+		"dependencies":    vec.Dependencies,
+		"rev_maintenance": vec.RevMaintenance, "updated_at": common.GetTimestamp(),
 	})
 	if result.Error != nil {
 		return result.Error
@@ -188,9 +184,6 @@ func runBillingStatementVersionGeneration(ctx context.Context, job *model.Custom
 		return err
 	}
 	if err := model.CheckBillingStatementGeneration(ctx, v, job); err != nil {
-		return err
-	}
-	if err := model.VerifyBillingStatementRetention(ctx, v.UserId, v.PeriodStart); err != nil {
 		return err
 	}
 	changed, err := model.BillingStatementVectorChanged(ctx, vec)

@@ -212,8 +212,6 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
 	}
 
-	bookedQuota, funded := settleSynchronousUsage(ctx, relayInfo, quota, totalTokens != 0)
-
 	logModel := modelName
 	logContent = append(logContent, extraContent...)
 	other := GenerateWssOtherInfo(ctx, relayInfo, usage, modelRatio, groupRatio,
@@ -223,16 +221,15 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	}
 	appendCustomerContractBillingInfo(other, relayInfo.ContractBillingFact)
 	appendBillingStatementSnapshot(relayInfo, other)
-	appendSynchronousStatementOriginal(other, funded && relayInfo.QuotaClamp == nil, totalTokens != 0, tieredOk, tieredResult, originalQuota)
-	markUnsettledUsage(other, funded)
+	appendSynchronousStatementOriginal(other, relayInfo.QuotaClamp == nil, totalTokens != 0, tieredOk, tieredResult, originalQuota)
 	attachQuotaSaturation(ctx, relayInfo, other)
-	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+	recordSynchronousUsage(ctx, relayInfo, totalTokens != 0, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.InputTokens,
 		CompletionTokens: usage.OutputTokens,
 		ModelName:        logModel,
 		TokenName:        tokenName,
-		Quota:            bookedQuota,
+		Quota:            quota,
 		Content:          logContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(useTimeSeconds),
@@ -351,8 +348,6 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, billingModelName, relayInfo.FinalPreConsumedQuota))
 	}
 
-	bookedQuota, funded := settleSynchronousUsage(ctx, relayInfo, quota, totalTokens != 0 || fixedPriceBilling)
-
 	logModel := billingModelName
 	logContent = append(logContent, extraContent...)
 	other := GenerateAudioOtherInfo(ctx, relayInfo, usage, modelRatio, groupRatio,
@@ -362,16 +357,15 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	}
 	appendCustomerContractBillingInfo(other, relayInfo.ContractBillingFact)
 	appendBillingStatementSnapshot(relayInfo, other)
-	appendSynchronousStatementOriginal(other, funded && relayInfo.QuotaClamp == nil, totalTokens != 0 || fixedPriceBilling, tieredOk, tieredResult, originalQuota)
-	markUnsettledUsage(other, funded)
+	appendSynchronousStatementOriginal(other, relayInfo.QuotaClamp == nil, totalTokens != 0 || fixedPriceBilling, tieredOk, tieredResult, originalQuota)
 	attachQuotaSaturation(ctx, relayInfo, other)
-	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+	recordSynchronousUsage(ctx, relayInfo, totalTokens != 0 || fixedPriceBilling, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
 		ModelName:        logModel,
 		TokenName:        tokenName,
-		Quota:            bookedQuota,
+		Quota:            quota,
 		Content:          logContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(useTimeSeconds),

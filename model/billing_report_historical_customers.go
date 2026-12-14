@@ -20,7 +20,7 @@ func rebuildMissingHistoricalBillingCustomers(ctx context.Context, db *gorm.DB, 
 		}
 		var rows []billingReportLine
 		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := db.WithContext(readCtx).Select(`source_id, user_id, token_id, channel_id, created_at, log_type, replay_issue,
+		err := billingLinesForGeneration(db.WithContext(readCtx), generation).Select(`source_id, user_id, token_id, channel_id, created_at, log_type, replay_issue,
 			CASE WHEN user_id <= 0 OR EXISTS (SELECT 1 FROM billing_report_customer_days d
 			WHERE d.generation = billing_report_lines.generation AND d.user_id = billing_report_lines.user_id)
 			THEN '' ELSE customer END AS customer`).

@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import {
+  createExportShareArchive,
   downloadExportArchive,
+  downloadPreparedArchive,
   downloadExportFile,
   hasExportCoverageFile,
   requestExportDownload,
@@ -23,6 +25,24 @@ export function useBillingExportJob<T = void>(
   }>()
   const existingDownload = useMutation({
     mutationFn: async (job: CustomerExportJobView) => {
+      if (
+        job.prepared_archive &&
+        ((job.artifact?.files.length ?? 0) > 1 || hasExportCoverageFile(job))
+      ) {
+        const archive = await createExportShareArchive(job.job_id)
+        if (archive.status === 'succeeded') {
+          return downloadPreparedArchive(archive.job_id)
+        }
+        queryClient.setQueryData(
+          ['customer-export-job', archive.job_id],
+          archive
+        )
+        setFocusedJobId(archive.job_id)
+        void queryClient.invalidateQueries({
+          queryKey: ['customer-export-jobs'],
+        })
+        return
+      }
       const download = await requestExportDownload(job.job_id, true)
       if (download.files.length > 1 || hasExportCoverageFile(job)) {
         await downloadExportArchive(job.job_id)

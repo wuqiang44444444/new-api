@@ -82,7 +82,7 @@ async function renderMobileFilter() {
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
       success: true,
-      data: url === '/api/user/self/groups' ? {} : { quota: 0, rpm: 0, tpm: 0 },
+      data: url === '/api/user/self/groups' ? {} : { quota: 0, total: 2 },
     },
   }))
   const root = createRootRoute()
@@ -263,6 +263,7 @@ it('collapses only date and statistics while keeping the right-hand quick action
       .getByRole('button', { name: /^\d{4}-\d{2}/ })
       .getAttribute('aria-label') ?? ''
   expect(screen.queryByText('Usage')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Refresh rates' })).toBeVisible()
   await user.click(
     screen.getByRole('button', { name: 'View range statistics' })
   )
@@ -274,6 +275,7 @@ it('collapses only date and statistics while keeping the right-hand quick action
   )
   expect(screen.queryByRole('button', { name: date })).not.toBeInTheDocument()
   expect(screen.queryByText('Usage')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Refresh rates' })).toBeNull()
   const actions = screen.getByRole('group', { name: 'Actions' })
   for (const name of ['Hide', 'Filter', 'Search', 'Export', 'View']) {
     expect(within(actions).getByRole('button', { name })).toBeVisible()

@@ -47,6 +47,12 @@ func newMiniMaxFundsFixtureWithQuery(t *testing.T, query func(http.ResponseWrite
 	}
 	fx := newSeedanceFundsFixture(t)
 	require.NoError(t, fx.db.AutoMigrate(&model.ErrorEvent{}))
+	configureMiniMaxFundsFixture(t, fx, query, heldQuota)
+	return fx
+}
+
+func configureMiniMaxFundsFixture(t *testing.T, fx *seedanceFundsFixture, query func(http.ResponseWriter), heldQuota int) {
+	t.Helper()
 	fx.createBodyRes.Store(`{"result":{"task_id":"jd-task-1","status":"pending"}}`)
 	fx.queryBodyRes.Store(`{"task_id":"jd-task-1","task_status":"pending"}`)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +123,6 @@ func newMiniMaxFundsFixtureWithQuery(t *testing.T, query func(http.ResponseWrite
 			c.Status(http.StatusNotFound)
 		}
 	})
-	return fx
 }
 
 func minimaxGet(t *testing.T, fx *seedanceFundsFixture, path string) *httptest.ResponseRecorder {

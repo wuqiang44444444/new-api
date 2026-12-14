@@ -25,7 +25,7 @@ func TestBillingStatementNonMasterWriterInvalidatesDraft(t *testing.T) {
 	DB, LOG_DB = master, master
 	require.NoError(t, migrateBillingStatementVersionDB())
 	require.NoError(t, master.AutoMigrate(&Log{}, &ArkPrefixCache{}, &ArkPrefixCacheHour{}))
-	require.NoError(t, InitBillingStatementSourceTracking())
+
 	ctx := context.Background()
 	month := int64(1756656000)
 	_, draft, err := AcquireBillingStatementDraft(ctx, 11, month, "Asia/Shanghai", 7)
@@ -37,12 +37,11 @@ func TestBillingStatementNonMasterWriterInvalidatesDraft(t *testing.T) {
 	require.NoError(t, err)
 	defer slaveSQL.Close()
 	DB, LOG_DB, common.IsMasterNode = slave, slave, false
-	require.NoError(t, InitBillingStatementSourceTracking())
-	require.NoError(t, InitBillingStatementSourceTracking())
+
 	require.NoError(t, slave.Create(&Log{UserId: 11, Type: LogTypeConsume, CreatedAt: month + 60, Quota: 10}).Error)
 	DB, LOG_DB = master, master
-	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "check", "", "", 7)
-	assert.ErrorIs(t, err, ErrBillingStatementVersionConflict)
+	_, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "check", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
+	assert.ErrorIs(t, err, ErrBillingStatementSourceIncomplete)
 	assert.False(t, committed)
 }
 
@@ -52,12 +51,12 @@ func TestConfirmedBillingStatementRetrySurvivesMaintenance(t *testing.T) {
 	_, draft, err := AcquireBillingStatementDraft(ctx, 11, 1756656000, "Asia/Shanghai", 7)
 	require.NoError(t, err)
 	markDraftPendingWithVector(t, ctx, 11, 1756656000, draft)
-	first, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "same", "", "", 7)
+	first, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "same", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	require.True(t, committed)
 	_, err = BeginBillingStatementMaintenance(ctx, "verified maintenance", 7)
 	require.NoError(t, err)
-	second, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "same", "", "", 7)
+	second, committed, err := ConfirmBillingStatementVersion(ctx, draft.DraftPublicId, nil, "same", "", "", 7, confirmationFixture(t, draft.DraftPublicId))
 	require.NoError(t, err)
 	assert.False(t, committed)
 	assert.Equal(t, first.ID, second.ID)

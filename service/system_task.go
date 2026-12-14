@@ -177,7 +177,7 @@ func StartSystemTaskRunner() {
 }
 
 func StartLogCleanupTask(targetTimestamp int64) (*model.SystemTask, error) {
-	if model.BillingStatementsPaused() {
+	if model.StatementTaskPaused(model.SystemTaskTypeLogCleanup) {
 		return nil, model.ErrBillingStatementMaintenanceActive
 	}
 	if targetTimestamp <= 0 {
@@ -305,7 +305,7 @@ func runSystemTaskScheduler() {
 			if latest.Status == model.SystemTaskStatusPending || latest.Status == model.SystemTaskStatusRunning {
 				continue // an active row already exists
 			}
-			if now-latest.UpdatedAt < int64(scheduled.Interval().Seconds()) {
+			if now-latest.UpdatedAt < int64(scheduled.Interval().Seconds()) || comparisonCoolingDown(latest, now) {
 				continue // not due yet
 			}
 		}
@@ -349,7 +349,7 @@ func runWithLeaseHeartbeat(task *model.SystemTask, runnerID string, fn func(ctx 
 }
 
 func runLogCleanupTask(ctx context.Context, task *model.SystemTask, runnerID string) {
-	if model.BillingStatementsPaused() {
+	if model.StatementTaskPaused(model.SystemTaskTypeLogCleanup) {
 		return
 	}
 	payload := LogCleanupPayload{}
