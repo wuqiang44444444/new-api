@@ -302,6 +302,41 @@ export async function batchUpdateChannelStatus(
   return res.data
 }
 
+export type ChannelBatchEdit =
+  | { proxy: string }
+  | { clear: true }
+  | { fields: Record<string, unknown> }
+
+export async function saveChannelBatch(ids: number[], edit: ChannelBatchEdit) {
+  const url =
+    'fields' in edit
+      ? '/api/channel/batch/request-settings'
+      : '/api/channel/batch/proxy'
+  const response = await api.post<{
+    success: boolean
+    count?: number
+    error?: string
+  }>(url, { ids, ...edit }, channelActionConfig())
+  return response.data
+}
+
+export async function reviewChannels(
+  channels: Pick<Channel, 'id' | 'review_version'>[]
+) {
+  const response = await api.post<{ success: boolean; data: number }>(
+    '/api/channel/bulk/review',
+    {
+      ids: channels.map((channel) => channel.id),
+      versions: Object.fromEntries(
+        channels.map((channel) => [channel.id, channel.review_version])
+      ),
+      decision: 'approve',
+    },
+    channelActionConfig()
+  )
+  return requireServerSuccess(response.data).data
+}
+
 /**
  * Delete single channel
  */

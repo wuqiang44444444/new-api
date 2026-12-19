@@ -71,6 +71,9 @@ func UpdateChannelLocked(channelID int, update func(channel *Channel) error) (*C
 			updates["key"], keyChanged = channel.Key, true
 		}
 		if channel.Status != status {
+			if channel.ReviewBlocksActivation() {
+				return nil, ErrChannelReviewRequired
+			}
 			updates["status"], statusChanged = channel.Status, true
 		}
 		if channel.OtherInfo != otherInfo {

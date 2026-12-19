@@ -1066,6 +1066,16 @@ export function useChannelsColumns(
           }
 
           // Regular channel row
+          if (channel.review_status === 'pending') {
+            return (
+              <StatusBadge
+                label={t('Pending review')}
+                variant='warning'
+                size='sm'
+                copyable={false}
+              />
+            )
+          }
           const config =
             CHANNEL_STATUS_CONFIG[
               status as keyof typeof CHANNEL_STATUS_CONFIG
@@ -1153,7 +1163,10 @@ export function useChannelsColumns(
           if (value.includes('disabled')) {
             return status !== 1
           }
-          return false
+          return (
+            !!row.original.review_status &&
+            value.includes(row.original.review_status)
+          )
         },
         size: 120,
         enableSorting: false,
