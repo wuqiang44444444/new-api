@@ -59,13 +59,18 @@ func testClaudeRetryClientCancellationBilling(t *testing.T, path, body string, f
 	const requestID = "chat-retry-client-cancellation"
 	streaming := strings.Contains(body, `"stream":true`)
 
+	// RC53 refunds a failed first write when no billable output reached the client.
+	acceptedQuota := 40
+	if streaming {
+		acceptedQuota = 0
+	}
 	for _, tc := range []struct {
 		name             string
 		acceptBeforeDrop bool
 		wantQuota        int
 	}{
 		{name: "drop while waiting for retry headers"},
-		{name: "drop after 200 before first write", acceptBeforeDrop: true, wantQuota: 40},
+		{name: "drop after 200 before first write", acceptBeforeDrop: true, wantQuota: acceptedQuota},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newNativeRelayErrorFixture(t)
@@ -223,25 +228,15 @@ func testClaudeRetryClientCancellationBilling(t *testing.T, path, body string, f
 			}
 			var consume []model.Log
 			require.NoError(t, fx.db.Where("request_id = ? AND type = ?", requestID, model.LogTypeConsume).Find(&consume).Error)
-			if tc.acceptBeforeDrop {
-				if streaming {
-					require.True(t, recorder.dropped, "client must cancel at the first attempted SSE write")
-				} else {
-					assert.ErrorIs(t, downstream.Err(), context.Canceled)
-				}
+			if tc.acceptBeforeDrop && streaming {
+				require.True(t, recorder.dropped, "client must cancel at the first attempted SSE write")
+			}
+			if tc.wantQuota > 0 {
+				assert.ErrorIs(t, downstream.Err(), context.Canceled)
 				require.Len(t, consume, 1)
 				assert.Equal(t, tc.wantQuota, consume[0].Quota)
 				assert.Equal(t, 40, consume[0].PromptTokens)
 				assert.Zero(t, consume[0].CompletionTokens)
-				if streaming && format == types.RelayFormatOpenAIResponses {
-					var other map[string]any
-					require.NoError(t, common.UnmarshalJsonStr(consume[0].Other, &other))
-					streamStatus, ok := other["stream_status"].(map[string]any)
-					require.True(t, ok)
-					assert.Equal(t, "client_gone", streamStatus["end_reason"])
-					assert.NotEqual(t, "failed", streamStatus["response_status"])
-					assert.NotContains(t, streamStatus, "errors")
-				}
 			} else {
 				assert.Empty(t, consume)
 			}

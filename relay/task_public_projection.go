@@ -7,6 +7,9 @@ import (
 
 // projectTaskPublicFields is the dashboard and generic customer DTO boundary.
 func projectTaskPublicFields(task *model.Task, result *dto.TaskDto) *dto.TaskDto {
+	if task.ClientProtocol == "" {
+		return result
+	}
 	if !model.IsLinkVideoTaskClientProtocol(task.ClientProtocol) {
 		properties := task.Properties
 		properties.UpstreamModelName = ""

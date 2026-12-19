@@ -2,10 +2,8 @@ package controller
 
 import (
 	"errors"
-	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -18,17 +16,17 @@ func SendPasswordResetEmail(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	language := i18n.StatedLang(c)
-	if !service.EnqueueMailWork(func() { service.DeliverPasswordReset(email, language) }) {
-		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Mail delivery is busy"), nil)
+	if !requirePasswordLogin(c) {
 		return
 	}
-	// This response is the same for unknown, disabled and valid accounts.
-	common.ApiSuccess(c, nil)
+	dispatchAccountEmail(c, email, func(email, lang, _ string) { service.DeliverPasswordReset(email, lang) })
 }
 
 func ResetPassword(c *gin.Context) {
 	setAuthNoStore(c)
+	if !requirePasswordLogin(c) {
+		return
+	}
 	var request struct {
 		Token           string `json:"token"`
 		Password        string `json:"password"`

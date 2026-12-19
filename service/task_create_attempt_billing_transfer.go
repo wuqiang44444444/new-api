@@ -48,6 +48,6 @@ func FinalizeTaskCreateAttemptBillingTransfer(
 	if info.BillingSource == BillingSourceSubscription {
 		checkAndSendSubscriptionQuotaNotify(info)
 	} else {
-		checkAndSendQuotaNotify(info, delta, actualQuota-delta)
+		checkAndSendQuotaNotify(info)
 	}
 }

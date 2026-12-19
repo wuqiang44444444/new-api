@@ -22,7 +22,7 @@ import (
 func MidjourneyErrorWrapper(code int, desc string) *taskdto.MidjourneyResponse {
 	return &taskdto.MidjourneyResponse{
 		Code:        code,
-		Description: desc,
+		Description: common.PublicErrorText(desc),
 	}
 }
 
@@ -61,7 +61,7 @@ func MidjourneyErrorWithStatusCodeWrapper(code int, desc string, statusCode int)
 //}
 
 func ClaudeErrorWrapper(err error, code string, statusCode int) *dto.ClaudeErrorWithStatusCode {
-	text := err.Error()
+	text := common.PublicError(err).Error()
 	lowerText := strings.ToLower(text)
 	if !strings.HasPrefix(lowerText, "get file base64 from url") {
 		if strings.Contains(lowerText, "post") || strings.Contains(lowerText, "dial") || strings.Contains(lowerText, "http") {
@@ -210,7 +210,7 @@ func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.Task
 
 func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...string) *taskdto.TaskError {
 	code, text := taskErrorDetails(err, code, statusCode, "", "")
-	text = common.MaskSensitiveInfo(text, upstreamURLs...)
+	text = common.MaskSensitiveInfo(common.PublicErrorText(text), upstreamURLs...)
 	//避免暴露内部错误
 	taskError := &taskdto.TaskError{
 		Code:       code,
@@ -229,7 +229,7 @@ func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 	}
 	return &taskdto.TaskError{
 		Code:       string(apiErr.GetErrorCode()),
-		Message:    apiErr.Err.Error(),
+		Message:    common.PublicError(apiErr.Err).Error(),
 		StatusCode: apiErr.StatusCode,
 		LocalError: true,
 		Error:      apiErr.Err,

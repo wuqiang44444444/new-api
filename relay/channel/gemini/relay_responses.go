@@ -105,7 +105,13 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 		return delivered
 	}
 	failResponsesStream := func(code string, err error) bool {
-		failureResults, handled := state.FailResponsesStream(code, err.Error(), "")
+		var failureResults []relayconvert.ResponseResult
+		var handled bool
+		if code == "content_filter" {
+			failureResults, handled = state.FailResponsesStream(code, err.Error(), "")
+		} else {
+			failureResults, handled = service.FailResponsesStream(c, state, err)
+		}
 		if !handled {
 			return false
 		}

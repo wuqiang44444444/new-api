@@ -46,7 +46,8 @@ func TestClaudeChatCompletionsReasoningUsage(t *testing.T) {
 						ShouldIncludeUsage: true,
 						ChannelMeta:        &relaycommon.ChannelMeta{UpstreamModelName: "claude-sonnet-4-6"},
 					}
-					state := &ClaudeResponseInfo{Usage: &dto.Usage{}}
+					stream := NewStream(c, info)
+					state := stream.ClaudeResponseInfo
 					var displayUsage *dto.Usage
 					if mode == "json" {
 						body := `{"id":"msg_test","type":"message","model":"claude-sonnet-4-6","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"summary"},{"type":"text","text":"answer"}],"usage":{` + inputUsage + "," + outputUsage + tc.endDetails + `}}`
@@ -62,9 +63,10 @@ func TestClaudeChatCompletionsReasoningUsage(t *testing.T) {
 							`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{` + outputUsage + tc.endDetails + `}}`,
 							`{"type":"message_stop"}`,
 						} {
-							require.Nil(t, HandleStreamResponseData(c, info, state, event))
+							require.Nil(t, stream.HandleData(c, info, event))
 						}
-						HandleStreamFinalResponse(c, info, state)
+						_, streamErr := stream.Finish(c, info, nil)
+						require.Nil(t, streamErr)
 						for _, line := range strings.Split(recorder.Body.String(), "\n") {
 							data, ok := strings.CutPrefix(line, "data: ")
 							if !ok || data == "[DONE]" {

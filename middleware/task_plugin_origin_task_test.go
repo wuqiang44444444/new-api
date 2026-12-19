@@ -55,6 +55,7 @@ func insertOriginOwnedTask(t *testing.T, taskID string, userID, channelID int, p
 	task := &model.Task{
 		TaskID:    taskID,
 		UserId:    userID,
+		AppID:     11,
 		ChannelId: channelID,
 		Platform:  platform,
 		Action:    "text_to_video",
@@ -74,6 +75,7 @@ func originTaskTestContext(userID int) *gin.Context {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/jobs", nil)
+	c.Set("token_id", 11)
 	common.SetContextKey(c, constant.ContextKeyUserId, userID)
 	return c
 }
@@ -243,6 +245,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	reached := false
 	router := gin.New()
 	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), func(c *gin.Context) {
+		c.Set("token_id", 11)
 		common.SetContextKey(c, constant.ContextKeyUserId, 7)
 		c.Next()
 	}, PrepareTaskPluginRoute(), func(c *gin.Context) {
@@ -281,6 +284,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	reached := false
 	router := gin.New()
 	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), func(c *gin.Context) {
+		c.Set("token_id", 11)
 		common.SetContextKey(c, constant.ContextKeyUserId, 7)
 		c.Next()
 	}, PrepareTaskPluginRoute(), func(c *gin.Context) { reached = true })
@@ -310,6 +314,7 @@ func TestPrepareTaskPluginEndpointPinsOriginTaskChannel(t *testing.T) {
 	reached := false
 	router := gin.New()
 	router.POST("/v1/responses", func(c *gin.Context) {
+		c.Set("token_id", 11)
 		common.SetContextKey(c, constant.ContextKeyUserId, 7)
 		c.Next()
 	}, PinTaskPluginEndpoint(), PrepareTaskPluginEndpoint(), func(c *gin.Context) {
@@ -343,6 +348,7 @@ func TestPrepareTaskPluginEndpointRejectsUnknownOriginTask(t *testing.T) {
 	reached := false
 	router := gin.New()
 	router.POST("/v1/responses", func(c *gin.Context) {
+		c.Set("token_id", 11)
 		common.SetContextKey(c, constant.ContextKeyUserId, 7)
 		c.Next()
 	}, PinTaskPluginEndpoint(), PrepareTaskPluginEndpoint(), func(c *gin.Context) { reached = true })
@@ -447,4 +453,17 @@ func TestDistributePinViolatingIdentityFilterErrors(t *testing.T) {
 	assert.True(t, c.IsAborted())
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), string(dto.FilterTaskPluginIdentity))
+}
+
+func TestOriginTaskIntentRejectsAnotherApplicationOfSameUser(t *testing.T) {
+	setupOriginTaskDB(t)
+	channel := insertOriginTaskChannel(t, common.ChannelStatusEnabled)
+	insertOriginOwnedTask(t, "other-app", 7, channel.Id, "origin-test")
+	c := originTaskTestContext(7)
+	c.Set("token_id", 12)
+	err := applyOriginTaskIntent(c, map[string]any{"originTaskIds": []any{"other-app"}}, jsplugin.Meta{Key: "origin-test"})
+	require.NotNil(t, err)
+	assert.Equal(t, "origin_task_not_found", err.Code)
+	_, pinned := resolvedOriginPin(c)
+	assert.False(t, pinned)
 }

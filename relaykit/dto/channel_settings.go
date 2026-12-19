@@ -40,6 +40,10 @@ type ChannelSettings struct {
 	UpstreamResponseHeaderFilters []string `json:"upstream_response_header_filters,omitempty"`
 	// ResponseUsageFilters contains exact usage-relative JSON paths for client delivery.
 	ResponseUsageFilters []string `json:"response_usage_filters,omitempty"`
+	// NoChargeEmptyFailure refunds a stream the upstream ends without sending
+	// a single event, for upstreams that do not bill such failures. Off keeps
+	// charging the estimate.
+	NoChargeEmptyFailure bool `json:"no_charge_empty_failure,omitempty"`
 	// RequestPlugins lists the request plugin instances the channel binds,
 	// by instance id, in run order.
 	RequestPlugins []string `json:"request_plugins,omitempty"`

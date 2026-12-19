@@ -138,7 +138,7 @@ func TestOperationalMailReachesLocalInbox(t *testing.T) {
 
 	checkAndSendSubscriptionQuotaNotify(&relaycommon.RelayInfo{
 		UserId: root.Id, UserEmail: root.Email, UserSetting: root.GetSetting(),
-		SubscriptionId: 1, SubscriptionAmountTotal: 100, SubscriptionAmountUsedAfterPreConsume: 95,
+		SubscriptionId: 1, SubscriptionAmountTotal: 100, SubscriptionAmountUsedAfterPreConsume: 95, SubscriptionPreConsumed: 10,
 	})
 	subscription := requireLocalMail(t, inbox, "subscription quota", root.Email)
 	assert.Contains(t, subscription.body, "Remaining subscription quota")
@@ -223,7 +223,7 @@ func TestWalletLowQuotaMailShowsPostChargeBalanceAndEffectiveThreshold(t *testin
 	checkAndSendQuotaNotify(&relaycommon.RelayInfo{
 		UserId: 7043, UserEmail: "wallet@example.com", UserQuota: 1000000,
 		UserSetting: dto.UserSetting{Language: "en"},
-	}, 500000, 250000)
+	})
 	message := requireLocalMail(t, inbox, "wallet balance is low", "wallet@example.com")
 	assert.Contains(t, message.body, "wallet balance is "+formatWalletMailQuota(250000))
 	assert.Contains(t, message.body, "warning threshold is "+formatWalletMailQuota(500000))
@@ -236,7 +236,7 @@ func TestWalletLowQuotaMailShowsPostChargeBalanceAndEffectiveThreshold(t *testin
 	checkAndSendQuotaNotify(&relaycommon.RelayInfo{
 		UserId: 7044, UserEmail: "personal@example.com", UserQuota: 1000000,
 		UserSetting: dto.UserSetting{Language: "en", QuotaWarningThreshold: 750000},
-	}, -100000, 500000)
+	})
 	personal := requireLocalMail(t, inbox, "wallet balance is low", "personal@example.com")
 	assert.Contains(t, personal.body, "wallet balance is "+formatWalletMailQuota(550000))
 	assert.Contains(t, personal.body, "warning threshold is "+formatWalletMailQuota(750000))

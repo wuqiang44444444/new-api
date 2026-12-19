@@ -961,7 +961,7 @@ function FullLogDetailsDialog(props: DetailsDialogProps) {
   const evidenceTaskId = props.log.request_id?.startsWith('task-billing:')
     ? other?.task_id
     : undefined
-  const typeConfig = getLogTypeConfig(props.log.type)
+  const typeConfig = getLogTypeConfig(props.log.type, other)
 
   const isViolation = isViolationFeeLog(other)
   const isRefund = props.log.type === 6

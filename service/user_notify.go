@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -108,6 +109,8 @@ func notifyAdmins(kind model.MailType, notifyType string, receives func(role int
 	return sentCount
 }
 
+var errNotificationLimitExceeded = errors.New("notification limit exceeded")
+
 func notifyUser(kind model.MailType, queuedAt time.Time, userId int, userEmail string, userSetting dto.UserSetting, data dto.Notify, plainText bool) error {
 	notifyType := userSetting.NotifyType
 	if notifyType == "" {
@@ -134,7 +137,7 @@ func notifyUser(kind model.MailType, queuedAt time.Time, userId int, userEmail s
 		return err
 	}
 	if !canSend {
-		return fmt.Errorf("notification limit exceeded for user %d with type %s", userId, notifyType)
+		return fmt.Errorf("%w for user %d with type %s", errNotificationLimitExceeded, userId, notifyType)
 	}
 
 	switch notifyType {

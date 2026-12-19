@@ -138,3 +138,29 @@ func TestSubscriptionFullReturnClearsProvisionalConsumption(t *testing.T) {
 	assert.EqualValues(t, -100, values["subscription_post_delta"])
 	assert.EqualValues(t, 1000, values["subscription_remain"])
 }
+
+func TestSynchronousSubscriptionOverrunRecordsOnlyAppliedDelta(t *testing.T) {
+	ctx, info := synchronousWalletFixture(t, 0)
+	sub := model.UserSubscription{UserId: info.UserId, AmountTotal: 100, AmountUsed: 90}
+	require.NoError(t, model.DB.Create(&sub).Error)
+	t.Cleanup(func() { require.NoError(t, model.DB.Delete(&sub).Error) })
+	session := info.Billing.(*BillingSession)
+	session.funding = &SubscriptionFunding{userId: info.UserId, subscriptionId: sub.Id, AmountTotal: 100, AmountUsedAfter: 90}
+	session.syncRelayInfo()
+	params := model.RecordConsumeLogParams{ChannelId: info.ChannelId, TokenId: info.TokenId, Quota: 25, Other: model.NewLogOther()}
+	recordSynchronousUsage(ctx, info, true, params)
+	recordSynchronousUsage(ctx, info, true, params)
+	require.NoError(t, model.DB.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 100, sub.AmountUsed)
+	assert.EqualValues(t, 10, info.SubscriptionPostDelta)
+	assert.Equal(t, 975, getTokenRemainQuota(t, info.TokenId))
+	var logs []model.Log
+	require.NoError(t, model.DB.Where("user_id = ?", info.UserId).Find(&logs).Error)
+	require.Len(t, logs, 1)
+	assert.Equal(t, 25, logs[0].Quota)
+	var values map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &values))
+	assert.EqualValues(t, 10, values["subscription_post_delta"])
+	assert.EqualValues(t, 10, values["subscription_consumed"])
+	assert.EqualValues(t, 0, values["subscription_remain"])
+}

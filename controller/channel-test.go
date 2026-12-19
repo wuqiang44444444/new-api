@@ -995,7 +995,7 @@ func TestChannel(c *gin.Context) {
 		}
 		resp := gin.H{
 			"success": false,
-			"message": result.localErr.Error(),
+			"message": common.PublicError(result.localErr).Error(),
 			"time":    0.0,
 		}
 		if result.newAPIError != nil {
@@ -1013,7 +1013,7 @@ func TestChannel(c *gin.Context) {
 		service.RecordManualChannelTestFailureEvent(c, channel, result.testedModel, endpointType, isStream, result.context, result.localErr, result.newAPIError, result.upstreamStatus, milliseconds)
 		c.JSON(http.StatusOK, gin.H{
 			"success":    false,
-			"message":    result.newAPIError.Error(),
+			"message":    common.PublicError(result.newAPIError).Error(),
 			"time":       consumedTime,
 			"error_code": result.newAPIError.GetErrorCode(),
 		})

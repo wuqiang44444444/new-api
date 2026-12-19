@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/clickhouse"
-	"gorm.io/gorm"
 )
 
 func TestGetUserBillingStatementWithClickHouse(t *testing.T) {
@@ -24,7 +23,7 @@ func TestGetUserBillingStatementWithClickHouse(t *testing.T) {
 	main := setupBillingReconciliationTestDB(t)
 	require.NoError(t, main.Create(&Channel{Id: 31, Name: "test channel", BaseURL: common.GetPointer("https://billing.example")}).Error)
 
-	db, err := gorm.Open(clickhouse.Open(dsn), newGormConfig(false))
+	db, err := openDatabase(clickHouseDialector{&clickhouse.Dialector{Config: &clickhouse.Config{DSN: dsn}}}, false)
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)

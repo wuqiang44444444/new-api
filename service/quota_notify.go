@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -16,21 +17,19 @@ import (
 var quotaMailWork = mailWorkQueue{jobs: make(chan func(), 16), workers: 1}
 var quotaMailDropped atomic.Uint64
 
-func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota, preConsumedQuota int) {
-	remaining := relayInfo.UserQuota - (quota + preConsumedQuota)
-	threshold := common.EffectiveQuotaWarningThreshold(relayInfo.UserSetting.QuotaWarningThreshold)
-	if remaining >= threshold {
+func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo) {
+	if relayInfo == nil {
+		return
+	}
+	threshold, on := quotaReminderThreshold(relayInfo.UserSetting)
+	if !on {
 		return
 	}
 	if relayInfo.UserSetting.NotifyType == "" || relayInfo.UserSetting.NotifyType == dto.NotifyTypeEmail {
-		var pendingBalance *int
-		if common.BatchUpdateEnabled && !common.RedisEnabled {
-			pendingBalance = &remaining
-		}
-		enqueueWalletNotice(relayInfo.UserId, false, pendingBalance)
+		enqueueWalletNotice(relayInfo.UserId, false, nil)
 		return
 	}
-	enqueueQuotaNotification(model.MailWalletLow, relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, i18n.MsgNotifyQuotaLowTitle, remaining, threshold)
+	enqueueQuotaNotification(model.MailWalletLow, relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, i18n.MsgNotifyQuotaLowTitle, 0, common.EffectiveQuotaWarningThreshold(threshold))
 }
 
 func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
@@ -39,7 +38,8 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 	}
 	remaining := relayInfo.SubscriptionAmountTotal - (relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta)
 	threshold := common.EffectiveQuotaWarningThreshold(relayInfo.UserSetting.QuotaWarningThreshold)
-	if remaining >= int64(threshold) {
+	before := relayInfo.SubscriptionAmountTotal - (relayInfo.SubscriptionAmountUsedAfterPreConsume - relayInfo.SubscriptionPreConsumed)
+	if !quotaReminderDue(relayInfo.UserSetting, before, remaining) {
 		return
 	}
 	enqueueQuotaNotification(model.MailSubscriptionLow, relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, i18n.MsgNotifySubscriptionQuotaLowTitle, int(remaining), threshold)
@@ -48,17 +48,12 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 func enqueueQuotaNotification(kind model.MailType, userID int, email string, setting dto.UserSetting, titleKey string, remaining, threshold int) {
 	queuedAt := time.Now()
 	send := func() {
-		if titleKey == i18n.MsgNotifyQuotaLowTitle && (!common.BatchUpdateEnabled || common.RedisEnabled) {
-			// Legacy wallet deductions can be waiting for the batch writer.
-			currentQuota, err := model.GetUserQuota(userID, !common.BatchUpdateEnabled)
-			if err != nil {
-				common.SysError(common.LogText("failed to read wallet balance for quota notification (user %d)", userID))
+		if kind == model.MailWalletLow {
+			var due bool
+			remaining, due = walletQuotaReminderDue(userID, float64(threshold))
+			if !due {
 				return
 			}
-			if currentQuota >= threshold {
-				return
-			}
-			remaining = currentQuota
 		}
 		lang := setting.Language
 		prompt := i18n.Translate(lang, titleKey)
@@ -68,6 +63,11 @@ func enqueueQuotaNotification(kind model.MailType, userID int, email string, set
 			content, values = renderSubscriptionQuotaMail(balance, warning, queuedAt), nil
 		}
 		if err := notifyUser(kind, queuedAt, userID, email, setting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values), false); err != nil {
+			if kind == model.MailWalletLow && !errors.Is(err, errNotificationLimitExceeded) {
+				if clearErr := model.ClearWalletQuotaReminder(userID); clearErr != nil {
+					common.SysError(common.LogText("failed to clear the quota reminder mark of user %d: %s", userID, clearErr.Error()))
+				}
+			}
 			common.SysError(common.LogText("failed to send quota notify to user %d: %s", userID, err.Error()))
 		}
 	}

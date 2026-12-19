@@ -21,9 +21,10 @@ func TestGPTChatLatestMappedRequestCompatibility(t *testing.T) {
 		origin, upstream string
 		converted        bool
 	}{
-		{origin: "gpt-chat-latest", upstream: "gpt-chat-latest", converted: true},
-		{origin: "chat-latest", upstream: "gpt-chat-latest", converted: true},
-		{origin: "customer-chat", upstream: "gpt-chat-latest", converted: true},
+		{origin: "gpt-chat-latest", upstream: "gpt-chat-latest"},
+		{origin: "chat-latest", upstream: "gpt-chat-latest"},
+		{origin: "customer-chat", upstream: "gpt-chat-latest"},
+		{origin: "gpt-chat-latest", upstream: "gpt-5.6", converted: true},
 		{origin: "gpt-chat-latest", upstream: "deployment-a"},
 		{origin: "chat-latest", upstream: "chat-latest"},
 	} {
