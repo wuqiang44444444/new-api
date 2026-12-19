@@ -20,54 +20,52 @@ import (
 // Customer export CSV streaming writer. Rows are written sequentially to
 // bounded temp shards (plan 7.3.6); a new file starts at a row boundary once
 // the shard cap is reached, and the file list is only published after every
-// shard finished. Usage exports keep versioned machine columns; customer
-// statement details use a localized projection over those same safe values.
+// shard finished. Usage exports keep versioned machine columns.
 
 const (
-	customerExportFieldVersion          = 28
-	customerStatementExportFieldVersion = 28
-	customerExportCsvBOM                = "\xEF\xBB\xBF"
+	customerExportFieldVersion = 29
+
+	customerExportCsvBOM = "\xEF\xBB\xBF"
 	// Plan-suggested starting cap for one CSV shard (100 MiB).
 	customerExportCsvShardBytes = 100 << 20
 )
 
 type customerExportScopeColumns struct {
-	Language       string
-	QuotaPerUnit   float64
-	Currency       string
-	CurrencyRate   float64
-	JobID          string
-	ExportType     string
-	GeneratedAt    int64
-	PeriodStart    int64
-	PeriodEnd      int64
-	Timezone       string
-	CustomerId     int
-	CustomerName   string
-	ReportCoverage *model.BillingExportCoverage
-	fieldVersion   int
+	Language     string
+	QuotaPerUnit float64
+	Currency     string
+	CurrencyRate float64
+	JobID        string
+	ExportType   string
+	GeneratedAt  int64
+	PeriodStart  int64
+	PeriodEnd    int64
+	Timezone     string
+	CustomerId   int
+	CustomerName string
+
+	fieldVersion int
 }
 
 // customerExportCsvWriter writes rows sequentially to bounded temp shards.
 type customerExportCsvWriter struct {
-	header                []string
-	statementLanguage     *string
-	statementFieldVersion int
-	dir                   string
-	prefix                string
-	maxShardBytes         int64
-	statementPart         bool
-	files                 []model.CustomerExportArtifactFile
-	writer                *csv.Writer
-	buffered              *bufio.Writer
-	file                  *os.File
-	path                  string
-	bytesInShard          int64
-	shardIndex            int
-	shardLines            int64
-	totalLines            int64
-	totalBytes            int64
-	paths                 []string
+	header []string
+
+	dir           string
+	prefix        string
+	maxShardBytes int64
+	statementPart bool
+	files         []model.CustomerExportArtifactFile
+	writer        *csv.Writer
+	buffered      *bufio.Writer
+	file          *os.File
+	path          string
+	bytesInShard  int64
+	shardIndex    int
+	shardLines    int64
+	totalLines    int64
+	totalBytes    int64
+	paths         []string
 }
 
 func newCustomerExportCsvWriter(dir string, prefix string, maxShardBytes int64) (*customerExportCsvWriter, error) {
@@ -164,14 +162,10 @@ func (w *customerExportCsvWriter) closeShard() error {
 }
 
 func (w *customerExportCsvWriter) AppendRow(row model.CustomerExportRow, scope customerExportScopeColumns) error {
-	if w.statementLanguage != nil {
-		scope.fieldVersion = w.statementFieldVersion
-		return w.AppendRecord(customerStatementDetailRecord(*w.statementLanguage, row, scope, false))
-	}
 	if w.header == nil {
 		w.header = csvLabels("zh", scope.Currency, adminUsageRecordExportColumns(scope.fieldVersion))
 	}
-	return w.AppendRecord(customerStatementDetailRecord("zh", row, scope, true))
+	return w.AppendRecord(usageLogRecord("zh", row, scope))
 }
 
 // AppendRecord applies the shared size, sharding and durability limits to a CSV schema.
@@ -237,13 +231,6 @@ func (w *customerExportCsvWriter) Cleanup() {
 	if w.dir != "" {
 		_ = os.RemoveAll(w.dir)
 	}
-}
-
-func exportYesNo(value bool) string {
-	if value {
-		return "yes"
-	}
-	return "no"
 }
 
 func exportRatio(ratio *float64) string {

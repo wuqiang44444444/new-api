@@ -1,11 +1,9 @@
 package model
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -18,11 +16,6 @@ const MaxProviderURLGroupNameLength = 255
 // maxBillingURLGroupKeyLength matches the controller-side bound for URL
 // grouping filters; grouping keys can carry long base paths.
 const maxBillingURLGroupKeyLength = 2048
-
-const (
-	providerURLGroupNameEntity     = "url_group_name"
-	reasonURLGroupNameManualUpdate = "admin update of upstream display name"
-)
 
 // ProviderURLGroupDisplayName is the admin-defined alias of one upstream URL
 // grouping key. It is a pure reporting label: it never re-groups channels,
@@ -59,64 +52,11 @@ func providerURLGroupHash(urlKey string) string {
 	return fmt.Sprintf("%x", common.Sha256Raw([]byte(urlKey)))
 }
 
-// SaveProviderURLGroupName stores or clears the display name of one grouping
-// key in the same transaction as its audit row. An empty name clears the
-// alias and restores the default label; saving is idempotent on content.
-func SaveProviderURLGroupName(urlKey string, name string, operatorId int) error {
-	urlKey = strings.TrimSpace(urlKey)
-	if !validBillingURLGroupKey(urlKey) {
-		return errors.New("invalid upstream URL grouping key")
-	}
-	name = strings.TrimSpace(name)
-	if utf8.RuneCountInString(name) > MaxProviderURLGroupNameLength {
-		return errors.New("upstream name is too long")
-	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var existing ProviderURLGroupDisplayName
-		err := lockForUpdate(tx).Where("url_hash = ?", providerURLGroupHash(urlKey)).First(&existing).Error
-		found := err == nil
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if name == "" {
-			if !found {
-				return nil
-			}
-			if err := tx.Delete(&existing).Error; err != nil {
-				return err
-			}
-			return createProviderBillingAudit(tx, providerURLGroupNameEntity, urlKey, "delete", &existing, nil, reasonURLGroupNameManualUpdate, operatorId)
-		}
-		if found && existing.Name == name {
-			return nil
-		}
-		if found {
-			before := existing
-			result := tx.Model(&existing).Updates(map[string]interface{}{"name": name, "updated_by": operatorId})
-			if result.Error != nil {
-				return result.Error
-			}
-			after := existing
-			after.Name = name
-			after.UpdatedBy = operatorId
-			return createProviderBillingAudit(tx, providerURLGroupNameEntity, urlKey, "update", &before, &after, reasonURLGroupNameManualUpdate, operatorId)
-		}
-		record := ProviderURLGroupDisplayName{
-			URLHash: providerURLGroupHash(urlKey), URLKey: urlKey, Name: name,
-			CreatedBy: operatorId, UpdatedBy: operatorId,
-		}
-		if err := tx.Create(&record).Error; err != nil {
-			return err
-		}
-		return createProviderBillingAudit(tx, providerURLGroupNameEntity, urlKey, "create", nil, &record, reasonURLGroupNameManualUpdate, operatorId)
-	})
-}
-
 // Alias scans use bounded database pages; callers retain only the display map.
 func getProviderURLGroupNames() (map[string]string, error) {
 	var rows []ProviderURLGroupDisplayName
 	names := make(map[string]string)
-	if err := DB.Select("id, url_key, name").FindInBatches(&rows, 500, func(tx *gorm.DB, batch int) error {
+	if err := DB.Select("id, url_key, name").Where("name <> ?", "").FindInBatches(&rows, 500, func(tx *gorm.DB, batch int) error {
 		for _, row := range rows {
 			names[row.URLKey] = row.Name
 		}

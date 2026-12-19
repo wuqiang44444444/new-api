@@ -59,10 +59,3 @@ var billingUnitPriceChineseUnits = map[string]string{
 	"request": "次", "image": "张", "second": "秒", "token": "Token", "token-hour": "Token·小时",
 	"count": "个", "character": "字符", "call": "次", "minute": "分钟", "hour": "小时",
 }
-
-func csvStatementSummaryUnitPrice(language string, prices []model.BillingUnitPrice) string {
-	if len(prices) != 0 {
-		return csvBillingUnitPrices(language, prices)
-	}
-	return csvText(language, "See statement details", "见逐笔明细")
-}

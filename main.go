@@ -52,11 +52,12 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "migrate-months" {
-		os.Exit(runMonthMigrationCLI(os.Args[2:], os.Stdout, os.Stderr))
-	}
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		os.Exit(jsplugin.RunCLI(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		fmt.Fprintln(os.Stderr, "unknown command")
+		os.Exit(2)
 	}
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
@@ -70,7 +71,6 @@ func main() {
 		return
 	}
 
-	model.StartStatementPauseAudit(startTime.Unix())
 	common.SysLog(common.LogText("New API %s started", common.Version))
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)
@@ -406,10 +406,10 @@ func InitResources() error {
 	if err != nil {
 		return err
 	}
-	if err = model.InitUserUsageRepair(); err != nil {
+	if err = model.InitConsumption(context.Background()); err != nil {
 		return err
 	}
-	if err = model.InitProviderChannelBillingDiscounts(); err != nil {
+	if err = model.InitUserUsageRepair(); err != nil {
 		return err
 	}
 	// 视频创建占款资金保障：为存量 held 记录回填冻结的 24 小时保障期限。

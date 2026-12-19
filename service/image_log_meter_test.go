@@ -112,10 +112,6 @@ func TestImageDeliveryResumeChecksFrozenChargeAndFinalTier(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Positive(t, event.DeliveredAt)
-			statement, err := model.GetBillingCustomerStatement(t.Context(), task.UserId, 1000, 1200, "api_key", 0, "", "")
-			require.NoError(t, err)
-			assert.EqualValues(t, 100, statement.Summary.NetQuota)
-			assert.EqualValues(t, 1, statement.Summary.Requests)
 		})
 	}
 }

@@ -31,16 +31,3 @@ func TestReportExecutionLeaseSerializesWorkersAndAllowsTakeover(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, allowed)
 }
-
-func TestDailyReportBacklogRejectsAnOverlappingCleanup(t *testing.T) {
-	db, selected, _ := setupBillingReportTest(t)
-	older := selected - billingReportDaySeconds
-	require.NoError(t, db.Create(&billingReportRebuild{Start: older, RequestedAt: time.Now().UnixNano()}).Error)
-	cutoff := older + 1
-	_, err := CreateSystemTask(SystemTaskTypeLogCleanup, map[string]any{"target_timestamp": cutoff}, nil)
-	require.ErrorIs(t, err, ErrBillingStatementMaintenanceActive)
-	first, target, err := DailyReportSourceBacklog(t.Context(), selected)
-	require.NoError(t, err)
-	require.Equal(t, older, first)
-	require.Zero(t, target)
-}

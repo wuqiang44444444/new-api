@@ -28,7 +28,6 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { ResultPagination } from '@/components/data-table/core/result-pagination'
-import { ErrorState } from '@/components/error-state'
 import { PageFooterPortal } from '@/components/layout/components/page-footer'
 import { Button } from '@/components/ui/button'
 import {
@@ -54,9 +53,7 @@ import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
 import { fetchLogsByCategory, getDefaultTimeRange } from '../lib/utils'
 import type { GetLogsResponse, LogCategory } from '../types'
-import { BillingFundGroups } from './billing-fund-groups'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
-import { CommonLogsStats } from './common-logs-stats'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
 import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
@@ -209,20 +206,14 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const isCommon = logCategory === 'common'
-  const billingMode = isCommon && !!searchParams.billing
-  const numberedLogs = isCommon && !billingMode
   const deferredTotal =
-    numberedLogs &&
-    statusConfirmed &&
-    status?.log_deferred_total_enabled === true
+    isCommon && statusConfirmed && status?.log_deferred_total_enabled === true
   const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const maxLookupDays =
     role >= ROLE.ADMIN
       ? Infinity
       : Math.max(1, status?.log_max_range_days ?? 365)
   const pageIndex = pagination.pageIndex
-  const directBillingEvents =
-    billingMode && searchParams.billingView === 'events'
   const {
     page: _page,
     pageSize: _pageSize,
@@ -230,7 +221,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ...filters
   } = searchParams
   const effectiveUpstreamRequestId = isAdmin ? upstreamRequestId : undefined
-  const billingFilterKey = hashKey([filters, effectiveUpstreamRequestId])
+  const logFilterKey = hashKey([filters, effectiveUpstreamRequestId])
   const logSnapshots = useRef(new Map<string, string>())
   const legacyPagination = useRef(
     new Map<string, ReturnType<typeof legacyLogWindow> | undefined>()
@@ -243,41 +234,26 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       legacyPagination.current.set(scope, undefined)
     }
   }, [])
-  const [fundSelection, setFundSelection] = useState<{
-    key: string
-    group: string
-    page: number
-  }>()
-  const fundGroup =
-    fundSelection?.key === billingFilterKey ? fundSelection.group : undefined
-  const groupFunds =
-    billingMode &&
-    !directBillingEvents &&
-    !fundGroup &&
-    !searchParams.requestId &&
-    !effectiveUpstreamRequestId
   const listScope = [
     logCategory,
     viewAccess,
     userId,
-    groupFunds,
-    fundGroup,
     deferredTotal,
-    billingFilterKey,
-    numberedLogs ? null : columnFilters,
+    logFilterKey,
+    isCommon ? null : columnFilters,
   ]
   const listScopeKey = hashKey(listScope)
   const { data, isLoading, isFetching, isError, isPlaceholderData, refetch } =
     useQuery<NonNullable<GetLogsResponse['data']>>({
-      enabled: !numberedLogs || statusReady,
-      ...(numberedLogs ? { retry: false } : {}),
+      enabled: !isCommon || statusReady,
+      ...(isCommon ? { retry: false } : {}),
       queryKey: ['logs', listScopeKey, pageIndex, pagination.pageSize],
-      ...(numberedLogs ? { staleTime: 10_000 } : {}),
+      ...(isCommon ? { staleTime: 10_000 } : {}),
       queryFn: async ({ signal }) => {
         let legacyWindow = legacyPagination.current.get(listScopeKey)
         const useSnapshot =
           deferredTotal && !legacyPagination.current.has(listScopeKey)
-        if (!legacyWindow && numberedLogs && !useSnapshot) {
+        if (!legacyWindow && isCommon && !useSnapshot) {
           legacyWindow = legacyLogWindow(searchParams, maxLookupDays)
           legacyPagination.current.set(listScopeKey, legacyWindow)
         }
@@ -288,15 +264,13 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           logCategory,
           isAdmin,
           page: pageIndex + 1,
-          groupFunds,
-          fundGroup,
           signal,
           pageSize: pagination.pageSize,
           searchParams: {
             ...searchParams,
             ...legacyWindow,
           },
-          columnFilters: numberedLogs ? [] : columnFilters,
+          columnFilters: isCommon ? [] : columnFilters,
         }
         const pageTotal = deferredTotal && useSnapshot ? 'defer' : undefined
         let result = await fetchLogsByCategory({
@@ -498,16 +472,15 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   }
 
   const logs =
-    numberedLogs && (isError || isPlaceholderData) ? undefined : data?.items
+    isCommon && (isError || isPlaceholderData) ? undefined : data?.items
   const columns = useColumnsByCategory(
     logCategory,
     isAdmin,
     isRoot,
-    showBillingSource,
-    billingMode
+    showBillingSource
   )
   const isLoadingData =
-    (numberedLogs && (!statusReady || isPlaceholderData)) ||
+    (isCommon && (!statusReady || isPlaceholderData)) ||
     isLoading ||
     (isFetching && !data)
 
@@ -533,42 +506,16 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     manualPagination: true,
     manualFiltering: true,
     totalCount: data?.total || 0,
-    ensurePageInRange: numberedLogs ? ensureLogPageInRange : ensurePageInRange,
+    ensurePageInRange: isCommon ? ensureLogPageInRange : ensurePageInRange,
   })
 
-  if (billingMode && isError) {
-    return <ErrorState onRetry={() => void refetch()} />
-  }
-  if (groupFunds && data?.fund_groups) {
-    return (
-      <BillingFundGroups
-        rows={data.fund_groups}
-        quota={data.quota}
-        page={pageIndex + 1}
-        pageSize={pagination.pageSize}
-        total={data.total}
-        loading={isFetching}
-        onPage={(page, pageSize) =>
-          onPaginationChange({ pageIndex: page - 1, pageSize })
-        }
-        onSelect={(group) => {
-          setFundSelection({
-            key: billingFilterKey,
-            group,
-            page: pagination.pageIndex,
-          })
-          onPaginationChange({ ...pagination, pageIndex: 0 })
-        }}
-      />
-    )
-  }
   return (
     <DataTablePage
       table={table}
       compactPagination={isMobile && isCommon}
-      showPagination={!numberedLogs}
+      showPagination={!isCommon}
       afterTable={
-        numberedLogs && (
+        isCommon && (
           <PageFooterPortal>
             {isError && (
               <div className='flex items-center justify-end gap-2'>
@@ -647,10 +594,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       isLoading={isLoadingData}
       isFetching={isFetching}
       emptyTitle={
-        isError && numberedLogs ? t('Failed to load logs') : t('No Logs Found')
+        isError && isCommon ? t('Failed to load logs') : t('No Logs Found')
       }
       emptyDescription={
-        isError && numberedLogs
+        isError && isCommon
           ? ''
           : t(
               'No usage logs available. Logs will appear here once API calls are made.'
@@ -667,40 +614,14 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           isLoading={isLoadingData}
           logCategory={logCategory}
           emptyTitle={
-            isError && numberedLogs ? t('Failed to load logs') : undefined
+            isError && isCommon ? t('Failed to load logs') : undefined
           }
-          emptyDescription={isError && numberedLogs ? '' : undefined}
+          emptyDescription={isError && isCommon ? '' : undefined}
         />
       }
       toolbar={
         <>
-          {isCommon && searchParams.billing && (
-            <div className='space-y-2'>
-              <p className='text-muted-foreground text-sm'>
-                {t(
-                  'Customer billing details exclude channel tests and use the statement filters.'
-                )}
-              </p>
-              {fundGroup ? (
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={() => {
-                    onPaginationChange({
-                      ...pagination,
-                      pageIndex: fundSelection?.page ?? 0,
-                    })
-                    setFundSelection(undefined)
-                  }}
-                >
-                  {t('Back')}
-                </Button>
-              ) : (
-                !groupFunds && !directBillingEvents && <CommonLogsStats />
-              )}
-            </div>
-          )}
-          {isCommon && !searchParams.billing && (
+          {isCommon && (
             <>
               <CommonLogsFilterBar
                 table={table}

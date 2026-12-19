@@ -13,11 +13,6 @@ const reportExecutionLeaseType = "report_database_budget"
 // database. It uses existing background lease storage and never writes logs.
 func RenewReportExecutionLease(ctx context.Context, owner string, now time.Time, ttl time.Duration) (bool, error) {
 	db := usageReportMainDB(ctx).WithContext(ctx)
-	// Lease renewal is a background write. Never route it into the read-only
-	// transaction used to compare settlement evidence.
-	if snapshot, ok := ctx.Value(billingComparisonSnapshotKey{}).(*billingComparisonSnapshot); ok {
-		db = snapshot.pool.WithContext(ctx)
-	}
 	until := now.Add(ttl).Unix()
 	result := db.Model(&SystemTaskLock{}).
 		Where("type = ? AND (locked_by = ? OR locked_until < ?)", reportExecutionLeaseType, owner, now.Unix()).

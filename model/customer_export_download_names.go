@@ -40,40 +40,21 @@ func safeCustomerFilenameLabel(name string) string {
 
 // DownloadNames derives presentation names from the frozen export scope. Stored
 // filenames and object keys still identify files for retries, checks and cleanup.
-func (job *CustomerExportJob) DownloadNames(artifact *CustomerExportArtifact, customerName string) (archive string, files []string) {
-	files = make([]string, len(artifact.Files))
+func (job *CustomerExportJob) DownloadNames(artifact *CustomerExportArtifact, customerName string) []string {
+	files := make([]string, len(artifact.Files))
 	for i, file := range artifact.Files {
 		files[i] = file.FileName
 	}
-	archive = "customer-export.zip"
+	if job.JobType != CustomerExportJobTypeUsageLogs {
+		return files
+	}
 	filters, err := job.DecodeFilters()
 	if err != nil || filters.StartTimestamp <= 0 || filters.EndTimestamp <= filters.StartTimestamp {
-		if job.JobType == CustomerExportJobTypeStatementArchive && len(files) == 1 {
-			archive = files[0]
-		}
-		return archive, files
+		return files
 	}
-	var kind string
-	statementDetails := job.JobType == CustomerExportJobTypeStatementDetails || job.JobType == CustomerExportJobTypeStatementArchive
-	switch job.JobType {
-	case CustomerExportJobTypeStatementDetails, CustomerExportJobTypeStatementArchive:
-		kind = "statement-details"
-		if filters.Language == "zh" {
-			kind = "账单明细"
-		}
-	case CustomerExportJobTypeStatementSummary,
-		CustomerExportJobTypeCustomerStatements, CustomerExportJobTypeUsageLogs,
-		CustomerExportJobTypeUsageSummary, CustomerExportJobTypeUpstreamDetails, CustomerExportJobTypeUpstreamSummary:
-		kind = strings.ReplaceAll(job.JobType, "_", "-")
-	default:
-		return archive, files
-	}
+	kind := "usage-logs"
 	if customerName != "" {
-		if statementDetails {
-			kind = customerName + "-" + kind
-		} else {
-			kind += "-" + customerName
-		}
+		kind += "-" + customerName
 	}
 	zone := UsageAnalyticsZone()
 	start := time.Unix(filters.StartTimestamp, 0).In(zone)
@@ -87,12 +68,7 @@ func (job *CustomerExportJob) DownloadNames(artifact *CustomerExportArtifact, cu
 		period += "_to_" + last
 	}
 	base := kind + "-" + period
-	coverage := filters.BillingReportCoverage
-	if len(artifact.MissingDates) > 0 || len(filters.UsageIncompleteDates) > 0 ||
-		(coverage != nil && (coverage.PublishedDays < coverage.ExpectedDays || coverage.IncompleteDays > 0)) {
-		base += "-partial"
-	}
-	if !statementDetails && job.CreatedAt > 0 {
+	if job.CreatedAt > 0 {
 		base += "-" + time.Unix(job.CreatedAt, 0).In(zone).Format("20060102-150405")
 	}
 	for i, file := range artifact.Files {
@@ -102,5 +78,5 @@ func (job *CustomerExportJob) DownloadNames(artifact *CustomerExportArtifact, cu
 		}
 		files[i] = name + path.Ext(file.FileName)
 	}
-	return base + ".zip", files
+	return files
 }

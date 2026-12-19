@@ -1,5 +1,3 @@
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import {
   skipToken,
   useMutation,
@@ -24,7 +22,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -47,45 +45,26 @@ import {
 } from '@/components/ui/sheet'
 import { LOG_TYPES } from '@/features/usage-logs/constants'
 import { toIntlLocale } from '@/i18n/languages'
-import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { formatTimestampToDate } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { BillingPagination } from './components/billing-pagination'
 import {
-  ExportArchiveDownload,
-  ExportArtifactFiles,
-} from './components/export-artifact-files'
-import {
-  activeExportStatuses,
   cancelExport,
-  createExportShareArchive,
-  downloadPreparedArchive,
-  hasExportCoverageFile,
   getExport,
   isExportJobActive,
   listSelfExports,
   requestExportDownload,
-  requestExportShareLink,
   resubmitExport,
   type CustomerExportJobView,
 } from './export-api'
-import {
-  billingModeLabel,
-  formatBillingDate,
-  formatBillingMonth,
-  formatInteger,
-} from './lib'
+import { billingModeLabel, formatInteger } from './lib'
 
 type ExportJobsDrawerProps = {
+  adminExports?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
-  children?: ReactNode
   focusedJobId?: string
-  billingStatement?: boolean
-  upstreamBilling?: boolean
-  showCustomer?: boolean
-  personalUsage?: boolean
-  adminCustomerUsage?: boolean
 }
 
 /**
@@ -95,58 +74,37 @@ type ExportJobsDrawerProps = {
 export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const compactExports =
-    props.billingStatement ||
-    props.upstreamBilling ||
-    props.personalUsage ||
-    props.adminCustomerUsage
-
+  const actor = useAuthStore((state) => state.auth.user?.id)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [activeJobId, setActiveJobId] = useState<string>()
-  const downloadWhenReady = useRef<string | undefined>(undefined)
   const [busyJobId, setBusyJobId] = useState<string>()
   useEffect(() => {
-    if (!props.open) {
-      downloadWhenReady.current = undefined
-      return
-    }
-    if (!props.focusedJobId) return
-    downloadWhenReady.current = props.focusedJobId
+    if (!props.open || !props.focusedJobId) return
     setActiveJobId(props.focusedJobId)
     setPage(1)
   }, [props.focusedJobId, props.open])
   const focusedQuery = useQuery({
-    queryKey: ['customer-export-job', activeJobId],
-    queryFn: activeJobId ? () => getExport(activeJobId) : skipToken,
+    queryKey: ['customer-export-job', actor, props.adminExports, activeJobId],
+    queryFn: activeJobId
+      ? () => getExport(activeJobId, props.adminExports)
+      : skipToken,
     enabled: props.open && !!activeJobId,
     refetchInterval: (query) =>
       props.open && query.state.data && isExportJobActive(query.state.data)
         ? 5_000
         : false,
   })
-  useEffect(() => {
-    const job = focusedQuery.data
-    if (
-      !props.open ||
-      !job ||
-      job.job_id !== downloadWhenReady.current ||
-      job.job_type !== 'statement_archive' ||
-      isExportJobActive(job)
-    ) {
-      return
-    }
-    downloadWhenReady.current = undefined
-    if (job.status === 'succeeded') {
-      void downloadPreparedArchive(job.job_id).catch(() =>
-        toast.error(t('Unable to download export.'))
-      )
-    }
-  }, [focusedQuery.data, props.open, t])
   const jobsQuery = useQuery({
-    queryKey: ['customer-export-jobs', page, pageSize],
+    queryKey: [
+      'customer-export-jobs',
+      actor,
+      props.adminExports,
+      page,
+      pageSize,
+    ],
     queryFn: async () => {
-      const jobs = await listSelfExports(page, pageSize)
+      const jobs = await listSelfExports(page, pageSize, props.adminExports)
       return jobs
     },
     enabled: props.open,
@@ -162,13 +120,18 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
   const handleCancel = async (job: CustomerExportJobView) => {
     setBusyJobId(job.job_id)
     try {
-      await cancelExport(job.job_id)
+      await cancelExport(job.job_id, props.adminExports)
       toast.success(t('Export cancellation requested.'))
       await queryClient.invalidateQueries({
         queryKey: ['customer-export-jobs'],
       })
       await queryClient.invalidateQueries({
-        queryKey: ['customer-export-job', job.job_id],
+        queryKey: [
+          'customer-export-job',
+          actor,
+          props.adminExports,
+          job.job_id,
+        ],
       })
     } catch (error) {
       toast.error(
@@ -179,30 +142,17 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
     }
   }
 
-  const handleResubmit = async (
-    job: CustomerExportJobView,
-    createShareArchive = false,
-    download = false
-  ) => {
+  const handleResubmit = async (job: CustomerExportJobView) => {
     setBusyJobId(job.job_id)
     try {
-      const submitted = createShareArchive
-        ? await createExportShareArchive(job.job_id)
-        : await resubmitExport(job)
+      const submitted = await resubmitExport(job, props.adminExports)
       queryClient.setQueryData(
-        ['customer-export-job', submitted.job_id],
+        ['customer-export-job', actor, props.adminExports, submitted.job_id],
         submitted
       )
-      downloadWhenReady.current = download ? submitted.job_id : undefined
-      if (download && submitted.status === 'succeeded') {
-        downloadWhenReady.current = undefined
-        await downloadPreparedArchive(submitted.job_id)
-      }
       setActiveJobId(submitted.job_id)
       setPage(1)
-      if (!download) {
-        toast.success(t('Export submitted. Track it in export jobs.'))
-      }
+      toast.success(t('Export submitted. Track it in export jobs.'))
       await queryClient.invalidateQueries({
         queryKey: ['customer-export-jobs'],
       })
@@ -219,7 +169,7 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
     <Sheet
       open={props.open}
       onOpenChange={(open) => {
-        if (!open && compactExports) {
+        if (!open) {
           setActiveJobId(undefined)
           setPage(1)
         }
@@ -231,21 +181,14 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
         className='flex w-full flex-col gap-0 sm:max-w-md'
       >
         <SheetHeader>
-          <SheetTitle>
-            {props.billingStatement || props.upstreamBilling
-              ? t('Export and download')
-              : t('Export jobs')}
-          </SheetTitle>
+          <SheetTitle>{t('Export jobs')}</SheetTitle>
           <SheetDescription>
-            {compactExports
-              ? t('Track exports and download files when they are ready.')
-              : t(
-                  'Jobs you submitted. Files stay downloadable until they expire.'
-                )}
+            {t(
+              'Jobs you submitted. Files stay downloadable until they expire.'
+            )}
           </SheetDescription>
         </SheetHeader>
         <div className='flex-1 space-y-3 overflow-y-auto px-4 pb-6'>
-          {props.children}
           {activeJobId && focusedQuery.isError && (
             <ErrorState
               title={t('Unable to load export jobs.')}
@@ -254,27 +197,15 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
           )}
           {activeJobId && focusedQuery.data && (
             <section className='space-y-2' aria-live='polite'>
-              <h2 className='text-sm font-medium'>
-                {compactExports ? t('This export') : t('Current export')}
-              </h2>
+              <h2 className='text-sm font-medium'>{t('Current export')}</h2>
               <ExportJobCard
+                adminExports={props.adminExports}
                 job={focusedQuery.data}
-                billingStatement={props.billingStatement}
-                upstreamBilling={props.upstreamBilling}
-                showCustomer={props.showCustomer}
-                personalUsage={props.personalUsage}
-                adminCustomerUsage={props.adminCustomerUsage}
                 busy={!!busyJobId}
                 onCancel={() => handleCancel(focusedQuery.data)}
                 onResubmit={() => handleResubmit(focusedQuery.data)}
-                onCreateArchive={(download) =>
-                  handleResubmit(focusedQuery.data, true, download)
-                }
               />
             </section>
-          )}
-          {(props.billingStatement || props.upstreamBilling) && (
-            <h2 className='text-sm font-medium'>{t('Export jobs')}</h2>
           )}
           {jobsQuery.isPending && <LoadingState />}
           {jobsQuery.isError && (
@@ -296,19 +227,12 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
               .filter((job) => job.job_id !== focusedQuery.data?.job_id)
               .map((job) => (
                 <ExportJobCard
+                  adminExports={props.adminExports}
                   key={job.job_id}
                   job={job}
-                  billingStatement={props.billingStatement}
-                  upstreamBilling={props.upstreamBilling}
-                  showCustomer={props.showCustomer}
-                  personalUsage={props.personalUsage}
-                  adminCustomerUsage={props.adminCustomerUsage}
                   busy={!!busyJobId}
                   onCancel={() => handleCancel(job)}
                   onResubmit={() => handleResubmit(job)}
-                  onCreateArchive={(download) =>
-                    handleResubmit(job, true, download)
-                  }
                 />
               ))}
         </div>
@@ -340,9 +264,6 @@ function exportStatusLabel(
   job: CustomerExportJobView,
   translate: (key: string) => string
 ) {
-  if (job.paused && activeExportStatuses.includes(job.status)) {
-    return translate('Maintenance')
-  }
   if (isExportJobActive(job) && job.cancel_requested) {
     return translate('Cancelling')
   }
@@ -355,19 +276,8 @@ function exportStatusLabel(
       if (job.status === 'queued') {
         return translate('Queued')
       }
-      if (job.job_type === 'statement_archive') {
-        return job.progress.archive?.uploading
-          ? translate('Uploading ZIP')
-          : translate('Packaging ZIP')
-      }
       return translate('Generating')
     case 'succeeded':
-      if (
-        job.artifact?.missing_report_dates?.length &&
-        !job.artifact.files.length
-      ) {
-        return translate('Partial data')
-      }
       return translate('Ready to download')
     case 'failed':
       return translate('Failed')
@@ -382,189 +292,31 @@ function exportStatusLabel(
   }
 }
 
-function exportTypeLabel(
-  job: CustomerExportJobView,
-  translate: (key: string) => string
-) {
-  switch (job.job_type) {
-    case 'usage_summary':
-      return translate('Usage statistics')
-    case 'upstream_summary':
-      return translate('Upstream cost statement')
-    case 'upstream_details':
-      return translate('Upstream details')
-    case 'customer_statements':
-      return translate('Customer statements')
-    case 'statement_summary':
-      return translate('Statement summary')
-    case 'statement_details':
-      return translate('Statement details')
-    case 'statement_archive':
-      return translate('Statement archive (ZIP)')
-    default:
-      return translate('Usage records')
-  }
-}
-
-function exportAudienceLabel(
-  job: CustomerExportJobView,
-  translate: (key: string, params?: { id: number }) => string
-): string {
-  if (job.job_type === 'customer_statements') return translate('All customers')
-  if (job.job_type === 'usage_summary' && job.target_user_id === 0) {
-    return translate(
-      job.filters.usage_view === 'customers'
-        ? 'Customer usage'
-        : 'Upstream usage'
-    )
-  }
-  if (
-    job.job_type === 'upstream_summary' ||
-    job.job_type === 'upstream_details'
-  ) {
-    return translate('Upstream usage')
-  }
-  return translate('Customer #{{id}}', { id: job.target_user_id })
-}
-
 function ExportJobCard(props: {
+  adminExports?: boolean
   job: CustomerExportJobView
-  billingStatement?: boolean
-  upstreamBilling?: boolean
-  showCustomer?: boolean
-  personalUsage?: boolean
-  adminCustomerUsage?: boolean
   onCancel: () => void
   onResubmit: () => void
-  onCreateArchive: (download: boolean) => void
   busy: boolean
 }) {
   const { t, i18n } = useTranslation()
   const { job } = props
-  const shareArchive = job.job_type === 'statement_archive'
-  const archiveProgress = job.progress.archive
+  const { status } = job
   const usageRecords = job.job_type === 'usage_logs'
-  const allStatements = job.job_type === 'customer_statements'
-  const summary = job.job_type === 'statement_summary'
-  const upstreamExport =
-    job.job_type === 'upstream_details' || job.job_type === 'upstream_summary'
-  const personalUsage =
-    props.personalUsage &&
-    job.job_type === 'usage_summary' &&
-    job.user_id === job.target_user_id &&
-    job.filters.usage_view === 'self'
-  const adminCustomerUsage =
-    props.adminCustomerUsage &&
-    job.job_type === 'usage_summary' &&
-    (job.filters.usage_view === 'customers' ||
-      job.filters.usage_view === 'customer')
-  const compactUsage = personalUsage || adminCustomerUsage
-  const compact =
-    props.upstreamBilling ||
-    compactUsage ||
-    (props.billingStatement && allStatements) ||
-    (props.billingStatement &&
-      (props.showCustomer || job.user_id === job.target_user_id) &&
-      (summary ||
-        job.job_type === 'statement_details' ||
-        shareArchive ||
-        (props.showCustomer && usageRecords)))
-  const locale = compact ? toIntlLocale(i18n.language) : undefined
-  const dateFormat = new Intl.DateTimeFormat(locale, {
-    timeZone: job.filters.timezone,
-    dateStyle: 'short',
-    timeStyle: 'short',
-  })
-  const type = exportTypeLabel(job, t)
-  let title = type
-  if (compactUsage) title = t('Usage statistics')
-  if (adminCustomerUsage) {
-    title = exportAudienceLabel(job, t)
-    if (job.filters.usage_view === 'customers') {
-      title = job.filters.usage_search
-        ? t('Customer search results')
-        : t('All customers')
-    }
-  }
-  const { start_timestamp, end_timestamp, token_id, model_name } = job.filters
-  const singleDayDetail =
-    (job.job_type === 'statement_details' || shareArchive) &&
-    end_timestamp - start_timestamp === 86400
-  if (compact && !compactUsage) {
-    title = t('{{month}} {{statement}}', {
-      month:
-        job.filters.billing_date || singleDayDetail
-          ? formatBillingDate(start_timestamp, locale)
-          : formatBillingMonth(start_timestamp, locale),
-      statement: type,
-    })
-  }
-  const usageRange = compactUsage
-    ? new Intl.DateTimeFormat(locale, {
-        timeZone: job.filters.timezone,
-        dateStyle: 'medium',
-      }).formatRange(start_timestamp * 1000, (end_timestamp - 1) * 1000)
-    : undefined
-  const usageKey =
-    token_id === 0 ? t('No API Key') : t('API Key ID: {{id}}', { id: token_id })
+  const title = usageRecords ? t('Usage records') : t('Consumption details')
+  const audience = job.target_user_id
+    ? t('Customer #{{id}}', { id: job.target_user_id })
+    : t('All customers')
+  const statusLabel = exportStatusLabel(job, t)
   const files = job.artifact?.files
-  const rowCount = { rows: formatInteger(job.artifact?.line_count) }
-  let csvRows = t('CSV · {{rows}} rows', rowCount)
-  if (summary || allStatements || job.job_type === 'upstream_summary') {
-    csvRows = t('CSV · {{rows}} summary rows', rowCount)
-  } else if (job.job_type === 'statement_details') {
-    csvRows = t('CSV · {{rows}} billing entries', rowCount)
-  } else if (shareArchive) {
-    csvRows = t('ZIP · {{rows}} billing entries', rowCount)
-  }
-  const expiresAt = job.expires_at ?? job.artifact?.expires_at
-  const [expiredAt, setExpiredAt] = useState<number>()
-  useEffect(() => {
-    if (
-      (!compact && !shareArchive) ||
-      job.status !== 'succeeded' ||
-      !expiresAt ||
-      !files?.length
-    ) {
-      return
-    }
-    const remaining = expiresAt * 1000 - Date.now()
-    if (remaining <= 0) {
-      setExpiredAt(expiresAt)
-      return
-    }
-    const timer = window.setTimeout(() => setExpiredAt(expiresAt), remaining)
-    return () => window.clearTimeout(timer)
-  }, [compact, expiresAt, files?.length, job.status, shareArchive])
-
-  const status =
-    expiredAt != null && expiredAt === expiresAt && job.status === 'succeeded'
-      ? 'expired'
-      : job.status
-  let statusLabel = exportStatusLabel(job, t)
-  if (status === 'expired') statusLabel = t('Expired')
-  if (
-    compact &&
-    status === 'succeeded' &&
-    !files?.length &&
-    !job.artifact?.missing_report_dates?.length
-  ) {
-    statusLabel = t('No data')
-  }
-  const showAudience =
-    !compact ||
-    (!compactUsage &&
-      (props.showCustomer || (props.upstreamBilling && !upstreamExport)))
-  const upstreamName =
-    job.filters.upstream?.group_name || job.filters.upstream?.url_key
-  const cancelling = job.status === 'cancelling' || job.cancel_requested
-
+  const cancelling = status === 'cancelling' || job.cancel_requested
+  const dateFormat = new Intl.DateTimeFormat(toIntlLocale(i18n.language), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: job.filters.timezone,
+  })
   return (
-    <ReportCard
-      role='article'
-      className='block'
-      aria-label={compact ? title : exportAudienceLabel(job, t)}
-    >
+    <ReportCard role='article' className='block' aria-label={audience}>
       <div className='flex items-center justify-between gap-2'>
         <h3 className='text-sm font-medium'>{title}</h3>
         <Badge variant={exportStatusVariant(status)} className='shrink-0'>
@@ -572,59 +324,19 @@ function ExportJobCard(props: {
         </Badge>
       </div>
       <div className='text-muted-foreground mt-1 space-y-0.5 text-xs'>
-        {showAudience && (
-          <p className='font-medium'>{exportAudienceLabel(job, t)}</p>
-        )}
-        {!compact && (
-          <>
-            <p>
-              {dateFormat.format(job.filters.start_timestamp * 1000)} ~{' '}
-              {dateFormat.format((job.filters.end_timestamp - 1) * 1000)} ·{' '}
-              {job.filters.timezone}
-            </p>
-            <p>
-              {t('Created {{time}}', {
-                time: formatTimestampToDate(job.created_at),
-              })}
-            </p>
-          </>
-        )}
-        {upstreamName && <p className='break-all'>{upstreamName}</p>}
-        {compactUsage ? (
-          <p className='wrap-anywhere'>
-            {usageRange}
-            {job.filters.usage_view !== 'customers' &&
-              ` · ${model_name || t('All models')}`}
-            {job.filters.usage_search && ` · ${job.filters.usage_search}`}
-            {token_id != null && ` · ${usageKey}`}
-          </p>
-        ) : (
-          <ExportScope job={job} compact={compact} />
-        )}
-        {(hasExportCoverageFile(job) ||
-          (job.filters.billing_date &&
-            !!job.filters.billing_report_coverage?.incomplete_days)) && (
-          <p>{t('Partial data')}</p>
-        )}
-        {!compact &&
-          (job.filters.model_name || job.job_type === 'usage_summary') && (
-            <p>
-              {t('Model')}: {job.filters.model_name || t('All models')}
-            </p>
-          )}
-        {shareArchive && isExportJobActive(job) && (
-          <p>
-            {archiveProgress && job.status !== 'queued'
-              ? t('{{completed}} of {{total}} CSV files packaged', {
-                  completed: formatInteger(archiveProgress.packaged_files),
-                  total: formatInteger(archiveProgress.total_files),
-                })
-              : t('Reusing existing CSV files')}
-          </p>
-        )}
-        {job.job_type === 'statement_details' &&
-        isExportJobActive(job) &&
-        job.progress.files > 0 ? (
+        <p className='font-medium'>{audience}</p>
+        <p>
+          {dateFormat.format(job.filters.start_timestamp * 1000)} ~{' '}
+          {dateFormat.format((job.filters.end_timestamp - 1) * 1000)} ·{' '}
+          {job.filters.timezone}
+        </p>
+        <p>
+          {t('Created {{time}}', {
+            time: formatTimestampToDate(job.created_at),
+          })}
+        </p>
+        <ExportScope job={job} />{' '}
+        {!usageRecords && isExportJobActive(job) && job.progress.files > 0 ? (
           <p>
             {t('{{rows}} exported rows · {{parts}} CSV files', {
               rows: formatInteger(job.progress.written),
@@ -635,8 +347,6 @@ function ExportJobCard(props: {
               : ''}
           </p>
         ) : (
-          !job.paused &&
-          !shareArchive &&
           (job.status === 'running' || job.status === 'cancelling') && (
             <p>
               {t('Scanned {{scanned}} records · {{matched}} matched', {
@@ -651,71 +361,20 @@ function ExportJobCard(props: {
             {t('Net amount')} {job.artifact.request_net_amount}{' '}
             {job.filters.currency}
           </p>
-        )}
-        {job.job_type === 'usage_summary' && (
+        )}{' '}
+        {status === 'succeeded' && job.artifact && !!files?.length && (
           <p>
-            {job.filters.usage_export_grain === 'period'
-              ? t('Period total')
-              : t('Daily breakdown')}
+            {t('Historical export generated {{time}} · {{count}} records', {
+              time: formatTimestampToDate(job.artifact.generated_at),
+              count: formatInteger(job.artifact.line_count),
+            })}
           </p>
         )}
-        {compact &&
-          status === 'succeeded' &&
-          job.artifact &&
-          !!files?.length && (
-            <>
-              <p>{csvRows}</p>
-              <p>
-                {t('Generated {{time}}', {
-                  time: dateFormat.format(job.artifact.generated_at * 1000),
-                })}
-                {expiresAt
-                  ? ` · ${t('Downloadable until {{time}}', { time: dateFormat.format(expiresAt * 1000) })}`
-                  : ''}
-              </p>
-            </>
-          )}
-        {!compact &&
-          status === 'succeeded' &&
-          job.artifact &&
-          !!files?.length && (
-            <p>
-              {t('Historical export generated {{time}} · {{count}} records', {
-                time: formatTimestampToDate(job.artifact.generated_at),
-                count: formatInteger(job.artifact.line_count),
-              })}
-            </p>
-          )}
-        {status === 'succeeded' &&
-          !!job.artifact?.missing_report_dates?.length && (
-            <p>
-              {t('Days missing when requested · {{days}}', {
-                days: job.artifact.missing_report_dates.join(', '),
-              })}
-            </p>
-          )}
-        {status === 'succeeded' &&
-          !files?.length &&
-          !job.artifact?.missing_report_dates?.length && (
-            <p>{t('No records matched this export scope.')}</p>
-          )}
-        {!compact &&
-          status === 'succeeded' &&
-          job.expires_at != null &&
-          job.expires_at > 0 && (
-            <p>
-              {t('Downloadable until {{time}}', {
-                time: formatTimestampToDate(job.expires_at),
-              })}
-            </p>
-          )}
-        {job.status === 'failed' && (
-          <p className='text-destructive'>
-            {t(exportFailureMessage(job.error_code))}
-          </p>
-        )}
-        {compact && !compactUsage && status === 'expired' && (
-          <p>{t('A new export may include updated billing data.')}</p>
+        {status === 'succeeded' && !files?.length && (
+          <p>{t('No records matched this export scope.')}</p>
+        )}{' '}
+        {status === 'failed' && (
+          <p>{t(exportFailureMessage(job.error_code))}</p>
         )}
       </div>
       <div className='mt-2 flex justify-end gap-2 empty:hidden'>
@@ -729,98 +388,25 @@ function ExportJobCard(props: {
             {cancelling ? t('Cancelling') : t('Cancel')}
           </Button>
         )}
-        {!job.paused &&
-          !shareArchive &&
-          (status === 'failed' || status === 'expired') && (
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={props.busy}
-              onClick={props.onResubmit}
-            >
-              {compact
-                ? t('Export again with the same filters')
-                : t('Regenerate with original filters')}
-            </Button>
-          )}
-      </div>
-      {!job.paused &&
-        status === 'succeeded' &&
-        job.job_type === 'statement_details' &&
-        (files?.length ?? 0) > 1 && (
+        {usageRecords && (status === 'failed' || status === 'expired') && (
           <Button
-            className='mt-2'
             size='sm'
             variant='outline'
             disabled={props.busy}
-            onClick={() => props.onCreateArchive(false)}
+            onClick={props.onResubmit}
           >
-            {t('Create 7-day download link')}
+            {t('Regenerate with original filters')}
           </Button>
         )}
-      {status === 'succeeded' && shareArchive && !!files?.length && (
-        <>
-          <ExportArtifactFiles
-            key={job.job_id}
-            jobId={job.job_id}
-            files={files}
-            statement
-            zip
-          />
-          <ExportShareLink jobId={job.job_id} />
-        </>
+      </div>
+      {status === 'succeeded' && !!files?.length && (
+        <ExportFiles
+          adminExports={props.adminExports}
+          jobId={job.job_id}
+          fileCount={files.length}
+        />
       )}
-      {status === 'succeeded' &&
-        !shareArchive &&
-        !!files?.length &&
-        (compact || job.prepared_archive ? (
-          <ExportArtifactFiles
-            key={job.job_id}
-            jobId={job.job_id}
-            files={files}
-            statement={job.job_type === 'statement_details'}
-            prepareArchive={
-              job.prepared_archive ? props.onCreateArchive : undefined
-            }
-            busy={props.busy}
-            coverageFile={hasExportCoverageFile(job)}
-          />
-        ) : (
-          <ExportFiles
-            jobId={job.job_id}
-            fileCount={files.length}
-            coverageFile={hasExportCoverageFile(job)}
-          />
-        ))}
     </ReportCard>
-  )
-}
-
-function ExportShareLink(props: { jobId: string }) {
-  const { t } = useTranslation()
-  const copy = useMutation({
-    mutationFn: async () => {
-      const url = await requestExportShareLink(props.jobId)
-      if (!(await copyToClipboard(url))) {
-        throw new Error('Clipboard unavailable')
-      }
-    },
-    onSuccess: () => toast.success(t('Copied to clipboard')),
-  })
-  return (
-    <div className='mt-2 space-y-1'>
-      <Button size='sm' disabled={copy.isPending} onClick={() => copy.mutate()}>
-        {copy.isPending ? t('Loading...') : t('Copy download link')}
-      </Button>
-      <p className='text-muted-foreground text-xs'>
-        {t('Anyone with the link can download the ZIP until it expires.')}
-      </p>
-      {copy.isError && (
-        <p role='alert' className='text-destructive text-sm'>
-          {t('Unable to copy download link.')}
-        </p>
-      )}
-    </div>
   )
 }
 
@@ -841,23 +427,12 @@ function exportFailureMessage(code?: string): string {
   }
 }
 
-function ExportScope({
-  job,
-  compact,
-}: {
-  job: CustomerExportJobView
-  compact?: boolean
-}) {
+function ExportScope({ job }: { job: CustomerExportJobView }) {
   const { t } = useTranslation()
   const f = job.filters
   const fields = [
     [t('Username'), f.username],
-    [
-      t('Channel ID'),
-      f.channel_id ?? (f.upstream?.channel_ids ?? []).join(', '),
-    ],
-    [t('Channel'), f.upstream?.all_channels ? t('All channels') : undefined],
-    [t('Upstream URL'), f.usage_url_key],
+    [t('Channel ID'), f.channel_id],
     [t('API Key'), f.token_name],
     [t('Model'), f.model_name],
     [
@@ -875,23 +450,15 @@ function ExportScope({
         )
         .join(', '),
     ],
-    [t('Language'), compact ? undefined : f.language],
-    [t('Currency'), compact ? undefined : f.currency],
+    [t('Language'), f.language],
+    [t('Currency'), f.currency],
   ].filter(([, value]) => value != null && value !== '')
-  if (compact && f.token_id == null && fields.length === 0) return null
   return (
     <Collapsible>
       <CollapsibleTrigger
         render={<Button variant='ghost' size='sm' className='group' />}
       >
-        {compact ? t('Filters') : t('Export scope')}
-        {compact && (
-          <HugeiconsIcon
-            icon={ArrowDown01Icon}
-            aria-hidden='true'
-            className='transition-transform group-aria-expanded:rotate-180'
-          />
-        )}
+        {t('Export scope')}
       </CollapsibleTrigger>
       <CollapsibleContent>
         {f.token_id != null && (
@@ -911,14 +478,14 @@ function ExportScope({
 }
 
 function ExportFiles(props: {
+  adminExports?: boolean
   jobId: string
   fileCount: number
-  coverageFile?: boolean
 }) {
   const { t } = useTranslation()
   const [expired, setExpired] = useState(false)
   const download = useMutation({
-    mutationFn: () => requestExportDownload(props.jobId),
+    mutationFn: () => requestExportDownload(props.jobId, props.adminExports),
   })
   const files = download.data?.files
   useEffect(() => {
@@ -939,9 +506,6 @@ function ExportFiles(props: {
   return (
     <div className='mt-2 space-y-2' aria-live='polite'>
       <div className='flex flex-wrap items-start gap-2'>
-        {(props.fileCount > 1 || props.coverageFile) && (
-          <ExportArchiveDownload jobId={props.jobId} />
-        )}
         <Button
           size='sm'
           variant={props.fileCount > 1 ? 'outline' : 'default'}

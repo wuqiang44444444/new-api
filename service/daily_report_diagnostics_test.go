@@ -66,7 +66,7 @@ func TestDailyReportYieldLogsPressureDiagnostics(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := setupVersionServiceTestDB(t)
+			db := setupBillingServiceTestDB(t)
 			require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
 			logs := captureDailyReportLogs(t)
 
@@ -91,7 +91,7 @@ func TestDailyReportProbeFailureLogsWithoutYieldTransition(t *testing.T) {
 	for _, phase := range []string{"parent deadline", "already paused"} {
 		t.Run(phase, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				db := setupVersionServiceTestDB(t)
+				db := setupBillingServiceTestDB(t)
 				require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
 				logs := captureDailyReportLogs(t)
 				ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)

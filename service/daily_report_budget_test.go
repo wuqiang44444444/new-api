@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestDailyReportIsScheduledByDefaultForRelationalLogs(t *testing.T) {
-	setupVersionServiceTestDB(t)
+	setupBillingServiceTestDB(t)
 	main, logs := common.MainDatabaseType(), common.LogDatabaseType()
 	t.Cleanup(func() { common.SetDatabaseTypes(main, logs) })
 	common.SetDatabaseTypes(main, common.DatabaseTypeSQLite)
@@ -112,19 +111,8 @@ func TestDailyReportValidationYieldsAndRecentDeadlineKeepsPressureReason(t *test
 	require.ErrorIs(t, budget.gate(expired), context.DeadlineExceeded)
 }
 
-func TestDailyReportCleanupDefersDuringCalibration(t *testing.T) {
-	decision := reportAdmissionDecision{calibrating: true, pressure: reportPause, at: time.Now()}
-	budget := dailyReportBudget{admission: func(context.Context) reportAdmissionDecision {
-		current := decision
-		decision = reportAdmissionDecision{pressure: reportHealthy, at: current.at.Add(reportObservationInterval)}
-		return current
-	}}
-	ctx := context.WithValue(t.Context(), dailyReportCleanupWorkKey{}, true)
-	require.ErrorIs(t, budget.pace(ctx, 25), model.ErrDailyReportResourcePressure)
-}
-
 func TestSharedAdmissionStopsAtWALPressure(t *testing.T) {
-	db := setupVersionServiceTestDB(t)
+	db := setupBillingServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
 	now := time.Now()
 	require.NoError(t, sharedReportAdmission.lock.Acquire(t.Context(), 1))
@@ -143,7 +131,7 @@ func TestSharedAdmissionStopsAtWALPressure(t *testing.T) {
 }
 
 func TestSharedAdmissionStopsForAnotherNodesLogFailure(t *testing.T) {
-	db := setupVersionServiceTestDB(t)
+	db := setupBillingServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
 	now := time.Now().Truncate(time.Second)
 	node := "foreground-peer"
@@ -170,7 +158,7 @@ func TestSharedAdmissionStopsForAnotherNodesLogFailure(t *testing.T) {
 }
 
 func TestReportAdmissionKeepsCalibrationSeparateFromForegroundPressure(t *testing.T) {
-	db := setupVersionServiceTestDB(t)
+	db := setupBillingServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
 	for _, calibrating := range []bool{true, false} {
 		now := time.Now()
@@ -194,7 +182,7 @@ func TestReportAdmissionKeepsCalibrationSeparateFromForegroundPressure(t *testin
 }
 
 func TestReportAdmissionRecoveryNeedsConsecutiveHealthySamples(t *testing.T) {
-	db := setupVersionServiceTestDB(t)
+	db := setupBillingServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
 	now := time.Now()
 	prior := now.Add(-reportObservationInterval)
@@ -216,126 +204,34 @@ func TestReportAdmissionRecoveryNeedsConsecutiveHealthySamples(t *testing.T) {
 	assert.Contains(t, decision.reasons, "source=main_db trigger=db_probe_latency sample=55ms threshold=55ms")
 }
 
-func dueReportCalibration(t *testing.T) func(time.Duration) reportAdmissionDecision {
-	t.Helper()
-	db := model.DB
+func TestReportAdmissionDoesNotInheritStalePause(t *testing.T) {
+	db := setupBillingServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SystemInstance{}))
-	state := &sharedReportAdmission
 	now := time.Now()
-	require.NoError(t, state.lock.Acquire(t.Context(), 1))
-	state.db = db
-	state.lastQuiet = now.Add(-2 * reportBaselineInterval)
-	state.quietAt = state.lastQuiet
-	state.peerAt = now
-	state.peers = nil
-	state.peerPressure = reportPressureObservation{}
-	state.last = []model.DailyReportDatabaseLoad{{}}
-	state.local = reportForegroundWindow{at: now.Add(-time.Second), snapshot: common.CurrentReportForeground()}
-	state.decision = reportAdmissionDecision{}
-	state.lock.Release(1)
-	return func(latency time.Duration) reportAdmissionDecision {
-		require.NoError(t, state.lock.Acquire(t.Context(), 1))
-		state.decision.at = time.Now().Add(-reportObservationInterval)
-		state.lock.Release(1)
-		return checkReportAdmission(t.Context(), func(context.Context) ([]model.DailyReportDatabaseLoad, error) {
-			return []model.DailyReportDatabaseLoad{{Probe: latency}}, nil
-		})
-	}
-}
+	stale := now.Add(-10 * time.Minute)
+	require.NoError(t, sharedReportAdmission.lock.Acquire(t.Context(), 1))
+	sharedReportAdmission.db = model.DB
+	sharedReportAdmission.decision = reportAdmissionDecision{pressure: reportPause, at: stale}
+	sharedReportAdmission.local = reportForegroundWindow{at: stale, snapshot: common.CurrentReportForeground()}
+	sharedReportAdmission.last = []model.DailyReportDatabaseLoad{{}}
+	sharedReportAdmission.lastQuiet, sharedReportAdmission.quietAt = now, time.Time{}
+	sharedReportAdmission.peerAt, sharedReportAdmission.peerPressure = now, reportPressureObservation{}
+	sharedReportAdmission.healthy = 0
+	sharedReportAdmission.lock.Release(1)
 
-func TestFinalCoverageDefersOnlyCalibration(t *testing.T) {
-	db := setupDailyReportCoverageRetryDB(t)
-	require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}))
-	prepareDailyReportExportTest(t)
-	now := time.Now().In(model.UsageAnalyticsZone())
-	day := time.Date(now.Year(), now.Month(), now.Day()-4, 0, 0, 0, 0, now.Location()).Unix()
-	require.NoError(t, db.Create(&model.Log{UserId: 7, Type: model.LogTypeConsume, CreatedAt: day + 10, Quota: 40}).Error)
-	ctx := model.WithLowPriorityDailyReport(t.Context())
-	require.NoError(t, model.BuildBillingReportDay(model.StageDailyReport(ctx), day, "export-fixture", "runner", nil, nil))
-	scopes := []model.DailyReportScope{{Start: day, Kind: model.DailyReportBilling}}
-	var generations int64
-	for _, busy := range []bool{true, false} {
-		probe := dueReportCalibration(t)
-		sampled := false
-		work := model.WithDailyReportValidationGate(ctx, func(context.Context) error {
-			sampled = true
-			healthy := probe(0)
-			require.False(t, healthy.calibrating)
-			require.Equal(t, reportHealthy, healthy.pressure)
-			if busy {
-				pressure := probe(150 * time.Millisecond)
-				require.Equal(t, reportPause, pressure.pressure)
-				require.False(t, pressure.calibrating)
-				return model.ErrDailyReportResourcePressure
-			}
-			return nil
-		})
-		err := model.PublishScheduledDailyReport(work, scopes, "export-fixture", "runner", day, nil)
-		require.True(t, sampled)
-		if busy {
-			require.ErrorIs(t, err, model.ErrDailyReportResourcePressure)
-		} else {
-			require.NoError(t, err)
-		}
-		assert.True(t, probe(0).calibrating)
-		require.NoError(t, db.Table("billing_report_generations").Count(&generations).Error)
-		assert.EqualValues(t, 1, generations)
-		var heads int64
-		require.NoError(t, db.Table("billing_report_heads").Count(&heads).Error)
-		assert.Equal(t, !busy, heads == 1)
-	}
-}
-
-func TestReportAdmissionDefersCalibrationOnlyDuringSnapshot(t *testing.T) {
-	setupVersionServiceTestDB(t)
-	probe := dueReportCalibration(t)
-	now := time.Now()
-	work := model.WithDailyReportBatchExecutor(t.Context(), func(ctx context.Context, park bool, run func(context.Context) error) error {
-		require.False(t, park)
-		healthy := probe(0)
-		require.Equal(t, reportHealthy, healthy.pressure)
-		require.False(t, healthy.calibrating)
-		busy := probe(150 * time.Millisecond)
-		require.Equal(t, reportPause, busy.pressure)
-		require.False(t, busy.calibrating)
-		return model.ErrDailyReportResourcePressure
+	decision := checkReportAdmission(t.Context(), func(context.Context) ([]model.DailyReportDatabaseLoad, error) {
+		return []model.DailyReportDatabaseLoad{{}}, nil
 	})
-	start := time.Date(now.Year(), now.Month(), now.Day()-4, 0, 0, 0, 0, model.UsageAnalyticsZone())
-	partial, err := model.CompareBillingReportDay(work, start.Unix(), nil)
-	require.ErrorIs(t, err, model.ErrDailyReportResourcePressure)
-	require.Nil(t, partial)
-	next := probe(0)
-	assert.True(t, next.calibrating)
-	assert.Equal(t, reportPause, next.pressure)
+	// The first sample after a gap may still reduce pace, but must not pause.
+	assert.NotEqual(t, reportPause, decision.pressure, decision.reasons)
+	assert.False(t, decision.recovering)
 }
 
-func TestDailyReportAdmissionAndBoundedReviewWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		samples := 0
-		pressure := reportReduce
-		b := &dailyReportBudget{admission: func(context.Context) reportAdmissionDecision {
-			samples++
-			return reportAdmissionDecision{at: time.Now(), pressure: pressure}
-		}}
-		require.NoError(t, b.admitComparison(ctx, 2, 8*time.Minute))
-		require.Zero(t, samples)
-		require.ErrorIs(t, b.admitComparison(ctx, 24598, 8*time.Minute), model.ErrDailyReportResourcePressure)
-		require.Equal(t, 2, samples)
-		pressure = reportHealthy
-		require.NoError(t, b.admitComparison(ctx, 24598, 8*time.Minute))
-		resumed := 0
-		resume := func(context.Context) error { resumed++; return nil }
-		for range 5 {
-			require.NoError(t, b.waitForReview(ctx, resume))
-		}
-		require.Equal(t, 5, resumed)
-		require.Equal(t, 5*reportObservationInterval, b.reviewWait)
-		pressure = reportPause
-		require.ErrorIs(t, b.waitForReview(ctx, resume), model.ErrDailyReportResourcePressure)
-		require.Equal(t, 5*time.Minute, b.reviewWait)
-		require.Equal(t, 5, resumed)
-		pressure = reportHealthy
-		require.ErrorIs(t, b.waitForReview(ctx, resume), model.ErrDailyReportResourcePressure)
-	})
+func TestDailyReportBudgetsShareOneWriteSchedule(t *testing.T) {
+	lastReportBudget.Lock()
+	lastReportBudget.db, lastReportBudget.nextWriteAt = model.DB, time.Time{}
+	lastReportBudget.Unlock()
+	build, check := &dailyReportBudget{}, &dailyReportBudget{}
+	require.Zero(t, build.claimWrite(25, 25))
+	assert.Positive(t, check.claimWrite(25, 25))
 }

@@ -1,17 +1,12 @@
 package service
 
 import (
-	"bufio"
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +34,6 @@ const (
 	customerExportRunSlice           = 8 * time.Minute
 	customerExportFileRetention      = 24 * time.Hour
 	customerExportRecordRetention    = 7 * 24 * time.Hour
-	customerExportDownloadURLTTL     = 5 * time.Minute
 	customerExportProgressInterval   = 2 * time.Second
 	customerExportTotalBytes         = 512 << 20
 	customerExportCleanupLimitPerRun = 5
@@ -81,102 +75,25 @@ func init() {
 // SubmitCustomerExportJob 校验并规范化提交范围，原子受理后唤醒调度器。
 // 鉴权、目标客户与角色由调用方（controller）先行校验。
 func SubmitCustomerExportJob(initiatorId int, targetUserId int, request CustomerExportRequest) (*model.CustomerExportJob, error) {
-	if model.StatementExportPaused(request.JobType) {
-		return nil, model.ErrBillingStatementMaintenanceActive
-	}
-	if request.JobType == model.CustomerExportJobTypeCustomerStatements || request.BillingDate != "" || request.ExpectedIncomplete != nil || request.SourceJobID != "" {
+	if request.JobType != model.CustomerExportJobTypeUsageLogs {
 		return nil, ErrCustomerExportInvalidRequest
-	}
-	if len(request.ReportVersion) > billingExportVersionMaxBytes {
-		return nil, fmt.Errorf("%w: invalid billing report version", ErrCustomerExportInvalidRequest)
-	}
-	if err := model.AuthorizeCustomerExport(context.Background(), initiatorId, targetUserId); err != nil {
-		return nil, err
-	}
-	store, err := currentExportObjectStore()
-	if err != nil {
-		return nil, err
-	}
-	if request.StatementVersion == "" && common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		return nil, model.ErrCustomerExportBackendUnsupported
 	}
 	filters, err := normalizeCustomerExportFilters(request.JobType, request)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrCustomerExportInvalidRequest, err)
 	}
-	details := request.JobType == model.CustomerExportJobTypeStatementDetails
-	if (request.ConfirmExisting || request.ForceNew) && (!details || (request.ConfirmExisting && request.ForceNew)) {
-		return nil, ErrCustomerExportInvalidRequest
-	}
-	if details && filters.EndTimestamp-filters.StartTimestamp == int64(24*time.Hour/time.Second) {
-		filters.StatementPartLimits = &model.StatementExportPartLimits{Rows: statementDailyPartRows, Bytes: statementDailyPartBytes}
-	}
-	revisionCtx, cancel := context.WithTimeout(context.Background(), customerExportBatchTimeout)
-	defer cancel()
-	if request.StatementVersion != "" {
-		if request.JobType != model.CustomerExportJobTypeStatementDetails || request.ReportVersion != "" ||
-			len(request.StatementVersion) > 64 || filters.ChannelId != nil || filters.Group != "" || filters.Username != "" || filters.UpstreamRequestId != "" {
-			return nil, ErrCustomerExportInvalidRequest
-		}
-		filters.StatementDraftId = request.StatementVersion
-		version, err := authorizedStatementVersionExport(revisionCtx, initiatorId, targetUserId, filters, request.AllowPendingVersion)
-		if err != nil {
-			return nil, err
-		}
-		filters.Currency, filters.CurrencyRate, filters.QuotaPerUnit = version.Currency, version.CurrencyRate, version.QuotaPerUnit
-	} else if request.JobType == model.CustomerExportJobTypeStatementSummary || request.JobType == model.CustomerExportJobTypeStatementDetails {
-		version := request.ReportVersion
-		monthStart, monthEnd := customerExportMonth(filters.StartTimestamp)
-		if version != "" && (filters.StartTimestamp != monthStart || filters.EndTimestamp != monthEnd) {
-			_, report, err := model.ResolveBillingReport(revisionCtx, monthStart, monthEnd-1, version)
-			switch {
-			case err == nil:
-				version = report.VersionForDays(filters.StartTimestamp, filters.EndTimestamp)
-			case !errors.Is(err, model.ErrBillingReportChanged):
-				return nil, err
-			}
-			// A caller may also bind the selected dates directly. The freeze
-			// below requires that exact current range before accepting the job.
-		}
-		if _, err := freezeBillingExportReport(revisionCtx, &filters, version); err != nil {
-			return nil, err
-		}
-	}
-	sourceVersion, err := model.CustomerStatementExportSourceVersion(revisionCtx, targetUserId, request.JobType, filters)
-	if err != nil {
+	if err := model.AuthorizeLogExport(context.Background(), initiatorId, targetUserId, filters); err != nil {
 		return nil, err
 	}
-	reuse := model.CustomerExportReuse{SourceVersion: sourceVersion, StoreIdentity: store.ExportIdentity()}
-	azure, usingAzure := store.(*azureBlobArtifactStore)
-	checkAzureExisting := usingAzure && details && !request.ForceNew
-	if checkAzureExisting {
-		existing, err := findAvailableAzureStatementExport(revisionCtx, azure, initiatorId, targetUserId, filters, reuse)
-		if existing != nil {
-			existing.ConfirmExisting = request.ConfirmExisting
-		}
-		if err != nil || existing != nil {
-			return existing, err
-		}
-	}
-	if request.ForceNew {
-		reuse = model.CustomerExportReuse{}
-	}
-	job, created, err := model.CreateCustomerExportJob(initiatorId, targetUserId, request.JobType, filters, reuse)
-	if err != nil {
+	if _, err := currentExportObjectStore(); err != nil {
 		return nil, err
 	}
-	// A matching active job can finish between the availability check and
-	// creation. Validate all completed Azure files before returning the job.
-	if checkAzureExisting && !created && job.Status == model.CustomerExportJobStatusSucceeded {
-		available, err := offerAzureStatementExport(revisionCtx, azure, job)
-		job.ConfirmExisting = request.ConfirmExisting && available
-		if err != nil || available {
-			return job, err
-		}
-		job, created, err = model.CreateCustomerExportJob(initiatorId, targetUserId, request.JobType, filters)
-		if err != nil {
-			return nil, err
-		}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil, model.ErrCustomerExportBackendUnsupported
+	}
+	job, created, err := model.CreateCustomerExportJob(initiatorId, targetUserId, request.JobType, filters)
+	if err != nil {
+		return nil, err
 	}
 	if created {
 		if _, _, err := EnqueueSystemTask(SystemTaskTypeCustomerExport, nil); err != nil {
@@ -188,37 +105,22 @@ func SubmitCustomerExportJob(initiatorId int, targetUserId int, request Customer
 
 // CustomerExportRequest 是控制台提交的原始范围；规范化后冻结进任务行。
 type CustomerExportRequest struct {
-	ConfirmExisting        bool
-	ForceNew               bool
-	ReportVersion          string
-	StatementVersion       string
-	AllowPendingVersion    bool
-	BillingDate            string
-	ExpectedIncomplete     *bool
-	SourceJobID            string
-	UpstreamEvidenceFilter string
-	UpstreamAllChannels    bool
-	ProviderModelFallback  *bool
-	JobType                string
-	StartTimestamp         int64
-	EndTimestamp           int64
-	LogTypes               []int
-	TokenId                *int
-	ChannelId              *int   `json:"channel_id,omitempty"`
-	TokenName              string `json:"token_name,omitempty"`
-	Group                  string `json:"group,omitempty"`
-	RequestId              string `json:"request_id,omitempty"`
-	UpstreamRequestId      string `json:"upstream_request_id,omitempty"`
-	Username               string `json:"username,omitempty"`
-	ModelName              string
-	BillingMode            string
-	Language               string
+	JobType           string
+	StartTimestamp    int64
+	EndTimestamp      int64
+	LogTypes          []int
+	TokenId           *int
+	ChannelId         *int   `json:"channel_id,omitempty"`
+	TokenName         string `json:"token_name,omitempty"`
+	Group             string `json:"group,omitempty"`
+	RequestId         string `json:"request_id,omitempty"`
+	UpstreamRequestId string `json:"upstream_request_id,omitempty"`
+	Username          string `json:"username,omitempty"`
+	ModelName         string
+	BillingMode       string
+	Language          string
 }
 
-// normalizeCustomerExportFilters 冻结提交时的规范化范围。使用记录导出可跨月
-// 但不超过 31 天；账单类固定自然月，管理员全客户导出也支持显式自然日。
-// 账期按 Asia/Shanghai 左闭右开。
-// The estimate follows the console locale. New files use the billing export language.
 const billingExportLanguage = "zh"
 
 var customerExportLanguages = map[string]bool{
@@ -277,13 +179,6 @@ func normalizeCustomerExportFilters(jobType string, request CustomerExportReques
 	if filters.QuotaPerUnit <= 0 || math.IsNaN(filters.QuotaPerUnit) || math.IsInf(filters.QuotaPerUnit, 0) || filters.CurrencyRate <= 0 || math.IsNaN(filters.CurrencyRate) || math.IsInf(filters.CurrencyRate, 0) {
 		return filters, errors.New("invalid export currency settings")
 	}
-	if jobType == model.CustomerExportJobTypeStatementSummary {
-		filters.TokenId = nil
-		filters.ChannelId = nil
-		filters.TokenName, filters.Group, filters.RequestId, filters.UpstreamRequestId, filters.Username = "", "", "", "", ""
-		filters.ModelName = ""
-		filters.BillingMode = ""
-	}
 	if (filters.TokenId != nil && *filters.TokenId < 0) || (filters.ChannelId != nil && *filters.ChannelId < 0) {
 		return filters, errors.New("invalid export identity filter")
 	}
@@ -292,61 +187,33 @@ func normalizeCustomerExportFilters(jobType string, request CustomerExportReques
 			return filters, errors.New("invalid export text filter")
 		}
 	}
-	if jobType == model.CustomerExportJobTypeCustomerStatements && request.BillingDate != "" {
-		day, err := time.ParseInLocation(time.DateOnly, request.BillingDate, billingExportTimezone())
-		if err != nil || day.Format(time.DateOnly) != request.BillingDate || filters.StartTimestamp != 0 || filters.EndTimestamp != 0 {
-			return filters, errors.New("invalid billing date")
-		}
-		filters.BillingDate = request.BillingDate
-		filters.StartTimestamp, filters.EndTimestamp = day.Unix(), day.AddDate(0, 0, 1).Unix()
-	}
 	if filters.StartTimestamp <= 0 || filters.EndTimestamp <= filters.StartTimestamp {
 		return filters, errors.New("invalid export time range")
 	}
-	if jobType != model.CustomerExportJobTypeStatementSummary {
-		if len(request.LogTypes) > 7 {
-			return filters, errors.New("too many log type filters")
-		}
-		if len(request.LogTypes) > 0 {
-			for _, logType := range request.LogTypes {
-				switch logType {
-				case model.LogTypeConsume, model.LogTypeRefund, model.LogTypeError, model.LogTypeTopup, model.LogTypeSystem, model.LogTypeManage, model.LogTypeLogin:
-				default:
-					return filters, errors.New("invalid log type filter")
-				}
+	if len(request.LogTypes) > 7 {
+		return filters, errors.New("too many log type filters")
+	}
+	if len(request.LogTypes) > 0 {
+		for _, logType := range request.LogTypes {
+			switch logType {
+			case model.LogTypeConsume, model.LogTypeRefund, model.LogTypeError, model.LogTypeTopup, model.LogTypeSystem, model.LogTypeManage, model.LogTypeLogin:
+			default:
+				return filters, errors.New("invalid log type filter")
 			}
-			seen := make(map[int]bool, len(request.LogTypes))
-			for _, logType := range request.LogTypes {
-				if !seen[logType] {
-					filters.LogTypes = append(filters.LogTypes, logType)
-					seen[logType] = true
-				}
+		}
+		seen := make(map[int]bool, len(request.LogTypes))
+		for _, logType := range request.LogTypes {
+			if !seen[logType] {
+				filters.LogTypes = append(filters.LogTypes, logType)
+				seen[logType] = true
 			}
 		}
 	}
-	switch jobType {
-	case model.CustomerExportJobTypeUsageLogs:
-		if filters.EndTimestamp-filters.StartTimestamp > int64(31*24*time.Hour/time.Second) {
-			return filters, errors.New("usage log export range cannot exceed 31 days")
-		}
-	case model.CustomerExportJobTypeStatementSummary, model.CustomerExportJobTypeStatementDetails, model.CustomerExportJobTypeCustomerStatements:
-		if filters.BillingDate != "" {
-			break
-		}
-		monthStart, monthEnd := customerExportMonth(filters.StartTimestamp)
-		if jobType == model.CustomerExportJobTypeStatementDetails &&
-			(request.JobType == "" || request.JobType == model.CustomerExportJobTypeStatementDetails) {
-			if filters.EndTimestamp > monthEnd ||
-				time.Unix(filters.StartTimestamp, 0).In(billingExportTimezone()).Format("15:04:05") != "00:00:00" ||
-				time.Unix(filters.EndTimestamp, 0).In(billingExportTimezone()).Format("15:04:05") != "00:00:00" {
-				return filters, errors.New("statement details require whole days within one Shanghai calendar month")
-			}
-		} else if filters.StartTimestamp != monthStart || filters.EndTimestamp != monthEnd {
-			return filters, errors.New("billing export must cover one natural month in Asia/Shanghai")
-		}
-
-	default:
+	if jobType != model.CustomerExportJobTypeUsageLogs {
 		return filters, errors.New("invalid export job type")
+	}
+	if filters.EndTimestamp-filters.StartTimestamp > int64(31*24*time.Hour/time.Second) {
+		return filters, errors.New("usage log export range cannot exceed 31 days")
 	}
 	if filters.BillingMode != "" && !model.ValidBillingReconciliationMode(filters.BillingMode) {
 		return filters, errors.New("invalid billing mode filter")
@@ -355,13 +222,6 @@ func normalizeCustomerExportFilters(jobType string, request CustomerExportReques
 		return filters, errors.New("invalid model_name filter")
 	}
 	return filters, nil
-}
-
-func customerExportMonth(timestamp int64) (int64, int64) {
-	zone := billingExportTimezone()
-	date := time.Unix(timestamp, 0).In(zone)
-	start := time.Date(date.Year(), date.Month(), 1, 0, 0, 0, 0, zone)
-	return start.Unix(), start.AddDate(0, 1, 0).Unix()
 }
 
 // runCustomerExportScheduler 是 SystemTask 处理器主循环：先做小预算恢复与
@@ -376,69 +236,30 @@ func runCustomerExportScheduler(ctx context.Context, runnerID string) bool {
 	customerExportCleanupPass(maintenanceCtx)
 	stopMaintenance()
 	deadline := time.Now().Add(customerExportRunSlice)
-	policy := customerStatementExportPolicy{beforeBatch: func(context.Context) error { return errCustomerStatementExportPressure }}
-	sourceCtx, closeSource, sourceErr := model.OpenUsageReportSource(ctx)
-	if sourceErr == nil {
-		defer closeSource()
-		ctx = sourceCtx
-		policy = newCustomerStatementExportPolicy()
+	sourceCtx, closeSource, err := model.OpenUsageReportSource(ctx)
+	if err != nil {
+		logger.LogWarn(ctx, "customer export source unavailable")
+		return false
 	}
+	defer closeSource()
+	ctx = sourceCtx
+	policy := newCustomerStatementExportPolicy()
 	pressure := customerExportPressureTracker{statementPolicy: policy}
-	var archiveDone chan struct{}
-	defer func() {
-		if archiveDone != nil {
-			<-archiveDone
-		}
-	}()
-	for ctx.Err() == nil && (archiveDone != nil || time.Now().Before(deadline)) {
-		select {
-		case <-archiveDone:
-			archiveDone = nil
-			continue
-		default:
-		}
+	for ctx.Err() == nil && time.Now().Before(deadline) {
 		pressure.step(model.CustomerExportLogDatabasePressure())
-		if pressure.degraded && archiveDone == nil {
+		if pressure.degraded {
 			// 压力窗口内不领取新任务；排队任务由末尾重新唤醒在冷却后再处理。
 			logger.LogWarn(ctx, "customer export scheduler paused by database pressure")
 			return false
 		}
 		executor := "customer-export-" + runnerID + "-" + common.GetRandomString(8)
-		var job *model.CustomerExportJob
-		if !pressure.degraded {
-			claim := model.ClaimNextQueuedCustomerExportJob
-			if archiveDone != nil {
-				claim = model.ClaimQueuedDataExport
-			}
-			var err error
-			job, err = claim(executor, customerExportLeaseUntil(), int64(customerExportQueueWaitBudget.Seconds()))
-			if err != nil {
-				logger.LogWarn(ctx, fmt.Sprintf("customer export claim failed: %v", err))
-				break
-			}
-		}
-		// Keep sampling while the ZIP owns the scheduler lease. A brief
-		// spike must not stall the source queue for the rest of the ZIP.
-		if job == nil && archiveDone != nil {
-			select {
-			case <-archiveDone:
-				archiveDone = nil
-			case <-ctx.Done():
-				return false
-			case <-time.After(customerExportPressurePause):
-			}
-			continue
+		job, err := model.ClaimConsumptionExport(executor, customerExportLeaseUntil(), int64(customerExportQueueWaitBudget.Seconds()))
+		if err != nil {
+			logger.LogWarn(ctx, "customer export claim failed")
+			return false
 		}
 		if job == nil {
 			break
-		}
-		if job.JobType == model.CustomerExportJobTypeStatementArchive {
-			archiveDone = make(chan struct{})
-			go func(done chan struct{}) {
-				defer close(done)
-				runCustomerExportJob(ctx, job, executor, nil)
-			}(archiveDone)
-			continue
 		}
 		if runCustomerExportJob(ctx, job, executor, &pressure) {
 			if pressure.statementPolicy.beforeBatch(ctx) == nil {
@@ -507,7 +328,7 @@ func customerExportCleanupPass(ctx context.Context) {
 				break
 			}
 			deleteCtx, cancel := context.WithTimeout(ctx, customerExportBatchTimeout)
-			if err := store.ExportDeleteObject(deleteCtx, file.ObjectKey); err != nil {
+			if err := deleteExportFile(deleteCtx, store, job.JobID, job.JobType, file); err != nil {
 				failed = append(failed, file)
 			}
 			cancel()
@@ -531,10 +352,9 @@ func customerExportCleanupPass(ctx context.Context) {
 // runCustomerExportJob 执行单个任务：执行前再次校验存储能力；失败路径删除
 // 未发布产物并进入明确终态，不发布部分文件。
 func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, executor string, pressure *customerExportPressureTracker) bool {
-	if model.StatementExportPaused(job.JobType) {
-		return false
+	if job.JobType == model.CustomerExportJobTypeUsageLogs {
+		ctx = model.WithBillingStatementRefundReferenceCache(ctx)
 	}
-	ctx = model.WithBillingStatementRefundReferenceCache(ctx)
 	if err := model.CheckCustomerExportExecution(ctx, job.JobID, executor, common.GetTimestamp()); err != nil {
 		status := model.CustomerExportJobStatusFailed
 		if errors.Is(err, model.ErrCustomerExportCancelled) {
@@ -546,126 +366,60 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 	}
 	ctx, stop := monitorCustomerExport(ctx, job, executor)
 	filters, err := job.DecodeFilters()
-	if err == nil {
-		err = upgradeUnstagedBillingExport(ctx, job, &filters)
-	}
-	expectedFieldVersion := customerExportFormatVersion(job.JobType)
-	if supportsLegacyBillingExportFormat(job.JobType, filters) {
-		expectedFieldVersion = filters.FieldVersion
-	}
-	if err == nil && (filters.FieldVersion != expectedFieldVersion ||
-		(isDailyBillingExport(job.JobType) && filters.BillingReportVersion == "" && filters.StatementDraftId == "")) {
+	if err == nil && filters.FieldVersion != customerExportFormatVersion(job.JobType) {
 		err = errCustomerExportFormatChanged
 	}
-	var sourceVersion string
-	if err == nil {
-		sourceVersion, err = model.CustomerStatementExportSourceVersion(ctx, job.TargetUserId, job.JobType, filters)
-	}
-	if err == nil && filters.BillingReportVersion != "" {
-		ctx, _, err = model.ResolveAcceptedBillingExport(ctx, filters.StartTimestamp, filters.EndTimestamp-1, filters.BillingReportVersion, job.JobID)
-	}
 	var artifact *model.CustomerExportArtifact
-	workDir := filepath.Join(customerExportTemporaryRoot(), job.JobID)
-	if job.JobType != model.CustomerExportJobTypeStatementDetails {
-		defer os.RemoveAll(workDir)
+	if !validExportJobID(job.JobID) {
+		err = model.ErrCustomerExportNotFound
 	}
 	if err == nil {
+		workDir := filepath.Join(customerExportTemporaryRoot(), job.JobID)
+		defer os.RemoveAll(workDir)
 		switch job.JobType {
-		case model.CustomerExportJobTypeStatementArchive:
-			artifact, err = executeCustomerExportShareArchive(ctx, job, filters)
-		case model.CustomerExportJobTypeCustomerStatements:
-			artifact, err = executeCustomerStatementsExport(ctx, job, filters, workDir)
-		case model.CustomerExportJobTypeUpstreamSummary:
-			artifact, err = executeUpstreamSummaryExport(ctx, job, filters, workDir, pressure)
-		case model.CustomerExportJobTypeUpstreamDetails:
-			artifact, err = executeUpstreamExport(ctx, job, filters, workDir, pressure)
-		case model.CustomerExportJobTypeUsageSummary:
-			artifact, err = executeUsageAnalyticsExport(ctx, job, filters, workDir)
-		case model.CustomerExportJobTypeStatementVersion:
-			err = runBillingStatementVersionGeneration(ctx, job, pressure)
-		case model.CustomerExportJobTypeStatementSummary, model.CustomerExportJobTypeStatementDetails:
-			if filters.BillingReportVersion == "-" {
-				artifact = &model.CustomerExportArtifact{
-					Files: []model.CustomerExportArtifactFile{}, GeneratedAt: common.GetTimestamp(),
-					MissingDates: model.CustomerStatementExportMissingDates(ctx, filters),
+		case model.CustomerExportJobTypeConsumption:
+			if pressure == nil || pressure.statementPolicy.beforeBatch == nil {
+				err = errCustomerStatementExportPressure
+				break
+			}
+			artifact, err = executeConsumptionExport(ctx, job, filters, workDir, pressure.statementPolicy)
+			if errors.Is(err, model.ErrConsumptionChanged) {
+				err = restartConsumptionExport(ctx, job, filters)
+				if err == nil {
+					stop()
+					return true
 				}
-				break
 			}
-			if job.JobType == model.CustomerExportJobTypeStatementSummary {
-				artifact, err = executeCustomerExportSummary(ctx, job, filters, workDir)
-				break
-			}
-			policy := newCustomerStatementExportPolicy()
-			if pressure != nil && pressure.statementPolicy.beforeBatch != nil {
-				policy = pressure.statementPolicy
-			}
-			artifact, err = executeCustomerStatementExport(ctx, job, filters, workDir, policy)
 		case model.CustomerExportJobTypeUsageLogs:
 			artifact, err = executeCustomerExportLogScan(ctx, job, filters, workDir, executor, pressure)
 		default:
 			err = errors.New("unknown export job type")
 		}
 	}
-	if err == nil && artifact != nil && sourceVersion != "" {
-		currentVersion, revisionErr := model.CustomerStatementExportSourceVersion(ctx, job.TargetUserId, job.JobType, filters)
-		if revisionErr == nil && currentVersion == sourceVersion {
-			artifact.SourceVersion = sourceVersion
-			// Empty exports have no uploaded object but still have a delivery identity.
-			if artifact.StoreIdentity == "" {
-				if store, storeErr := currentExportObjectStore(); storeErr == nil {
-					artifact.StoreIdentity = store.ExportIdentity()
-				}
-			}
-		}
-	}
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause
 	}
-	if job.JobType == model.CustomerExportJobTypeStatementDetails && errors.Is(err, model.ErrCustomerExportStateConflict) {
-		if cancelled, readErr := model.IsCustomerExportCancelRequested(job.JobID); readErr == nil && cancelled {
-			err = model.ErrCustomerExportCancelled
-		}
-	}
-	if err == nil {
+	if err == nil && job.JobType == model.CustomerExportJobTypeUsageLogs {
 		err = model.ValidateBillingStatementRefundReferenceCache(ctx)
 	}
 	if err == nil {
 		err = model.CheckCustomerExportExecution(ctx, job.JobID, executor, common.GetTimestamp())
 	}
 	stop()
-	if job.JobType == model.CustomerExportJobTypeStatementDetails &&
-		(errors.Is(err, errCustomerStatementExportPressure) || errors.Is(err, errCustomerStatementExportYield) ||
+	if job.JobType == model.CustomerExportJobTypeConsumption &&
+		(errors.Is(err, errCustomerStatementExportPressure) ||
 			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		pauseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), customerExportBatchTimeout)
 		pauseErr := model.PauseCustomerStatementExport(pauseCtx, job.JobID, executor, common.GetTimestamp(), false,
 			errors.Is(err, errCustomerStatementExportPressure))
 		cancel()
 		if pauseErr == nil {
-			return !errors.Is(err, errCustomerStatementExportYield)
+			return true
 		}
 		if cancelled, readErr := model.IsCustomerExportCancelRequested(job.JobID); readErr == nil && cancelled {
 			_ = model.FinishCustomerExportJob(job.JobID, executor, model.CustomerExportJobStatusCancelled, "cancelled", "", nil)
 		}
 		return true
-	}
-	if job.JobType == model.CustomerExportJobTypeStatementArchive && err != nil {
-		var networkError net.Error
-		retryable := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-			errors.Is(err, ErrCustomerExportStorageUnavailable) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError)
-		if retryable && job.CanRetryArchive() {
-			requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), customerExportBatchTimeout)
-			queued, requeueErr := model.RequeueStatementArchive(requeueCtx, job, common.GetTimestamp(), false)
-			cancel()
-			if queued || requeueErr != nil {
-				return true
-			}
-		}
-		if cancelled, readErr := model.IsCustomerExportCancelRequested(job.JobID); readErr == nil && cancelled {
-			err = model.ErrCustomerExportCancelled
-		} else if errors.Is(err, model.ErrCustomerExportStateConflict) {
-			// Leave lease loss to recovery. A stale worker cannot fail its successor.
-			return true
-		}
 	}
 	status, code := model.CustomerExportJobStatusSucceeded, ""
 	if err != nil {
@@ -689,9 +443,6 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 		if cancelled, readErr := model.IsCustomerExportCancelRequested(job.JobID); readErr == nil && cancelled {
 			_ = model.FinishCustomerExportJob(job.JobID, executor, model.CustomerExportJobStatusCancelled, "cancelled", "", nil)
 		}
-		if job.JobType == model.CustomerExportJobTypeStatementVersion {
-			_ = model.FinishCustomerExportJob(job.JobID, executor, model.CustomerExportJobStatusFailed, "publication_rejected", "", nil)
-		}
 		logger.LogWarn(context.Background(), fmt.Sprintf("customer export finish rejected: job=%s", job.JobID))
 	}
 	return false
@@ -707,7 +458,9 @@ var (
 // executeCustomerExportLogScan 按冻结条件分批 keyset 扫描并写 CSV；批次间
 // 检查取消与租约，节流时不持有数据库连接或事务（7.3.1/7.3.2）。
 func executeCustomerExportLogScan(ctx context.Context, job *model.CustomerExportJob, filters model.CustomerExportFilters, workDir string, executor string, pressure *customerExportPressureTracker) (*model.CustomerExportArtifact, error) {
-	ctx = model.WithBillingStatementRefundReferenceCache(ctx)
+	if job.JobType == model.CustomerExportJobTypeUsageLogs {
+		ctx = model.WithBillingStatementRefundReferenceCache(ctx)
+	}
 	if pressure == nil {
 		pressure = &customerExportPressureTracker{}
 	}
@@ -742,13 +495,18 @@ func executeCustomerExportLogScan(ctx context.Context, job *model.CustomerExport
 		Limit: customerExportBatchSize,
 	}
 	upperCtx, stopUpper := context.WithTimeout(ctx, customerExportBatchTimeout)
-	upper, upperErr := model.CustomerExportLogUpperBound(upperCtx)
+	upper, upperErr := model.CustomerExportLogUpperBound(upperCtx, batchParams)
 	stopUpper()
 	if upperErr != nil {
 		return nil, upperErr
 	}
+	empty := func() *model.CustomerExportArtifact {
+		a := &model.CustomerExportArtifact{Files: []model.CustomerExportArtifactFile{}, GeneratedAt: scope.GeneratedAt, ExpiresAt: scope.GeneratedAt + int64(customerExportFileRetention.Seconds())}
+		a.SourceVersion = exportFileSeal(job, a)
+		return a
+	}
 	if upper == 0 {
-		return &model.CustomerExportArtifact{Files: []model.CustomerExportArtifactFile{}, GeneratedAt: scope.GeneratedAt}, nil
+		return empty(), nil
 	}
 	batchParams.UpperId = upper
 	progress := model.CustomerExportProgress{}
@@ -830,12 +588,13 @@ func executeCustomerExportLogScan(ctx context.Context, job *model.CustomerExport
 	if err != nil {
 		if errors.Is(err, errCustomerExportNoFiles) {
 			// 空结果不是失败：发布零文件清单，界面据此提示无可导出记录。
-			return &model.CustomerExportArtifact{Files: []model.CustomerExportArtifactFile{}, GeneratedAt: common.GetTimestamp()}, nil
+			return empty(), nil
 		}
 		return nil, err
 	}
-	artifact, err := uploadCustomerExportArtifact(ctx, job.JobID, files, paths, lines)
+	artifact, err := uploadCustomerExportArtifact(ctx, job.JobID, executor, files, paths, lines)
 	if err == nil {
+		artifact.SourceVersion = exportFileSeal(job, artifact)
 		artifact.GeneratedAt = scope.GeneratedAt
 	}
 	return artifact, err
@@ -939,161 +698,9 @@ func customerExportRateThrottle(rows int, elapsed time.Duration) time.Duration {
 	return minDuration - elapsed
 }
 
-// executeCustomerExportSummary 从既有账单聚合输出 API Key × 模型叶子行。
-// 空月份发布零文件清单，不伪造零金额账单。
-func executeCustomerExportSummary(ctx context.Context, job *model.CustomerExportJob, filters model.CustomerExportFilters, workDir string) (*model.CustomerExportArtifact, error) {
-	summaryCtx, cancelSummary := context.WithTimeout(ctx, customerExportJobBudget)
-	defer cancelSummary()
-	// Cancellation stays responsive even though the aggregation is one
-	// request-scoped query: the read is bounded by the same 10-minute job
-	// budget as the scan path and fails honestly when it cannot finish.
-	statement, err := model.GetBillingCustomerStatement(
-		summaryCtx, job.TargetUserId, filters.StartTimestamp, filters.EndTimestamp-1, "api_key",
-		0, "", "",
-		model.BillingStatementReadPolicy{
-			BatchTimeout: customerExportBatchTimeout, MaxGroups: 10000,
-			BeforeBatch: customerExportSummaryGate(&customerExportPressureTracker{}, job, nil),
-		},
-	)
-	if err != nil {
-		if summaryCtx.Err() != nil {
-			return nil, fmt.Errorf("%w: month aggregation timed out", errCustomerExportBudgetExceeded)
-		}
-		return nil, err
-	}
-	username, err := model.GetUsernameById(job.TargetUserId, false)
-	if err != nil || strings.TrimSpace(username) == "" {
-		username = fmt.Sprintf("user-%d", job.TargetUserId)
-	}
-	scope := customerExportScopeColumns{
-		ReportCoverage: filters.BillingReportCoverage,
-		fieldVersion:   filters.FieldVersion,
-		Language:       filters.Language,
-		JobID:          job.JobID, ExportType: job.JobType,
-		PeriodStart: filters.StartTimestamp, PeriodEnd: filters.EndTimestamp - 1,
-		QuotaPerUnit: filters.QuotaPerUnit, Currency: filters.Currency, CurrencyRate: filters.CurrencyRate,
-		Timezone: filters.Timezone, CustomerId: job.TargetUserId, GeneratedAt: common.GetTimestamp(), CustomerName: username,
-	}
-	files, paths, lines, err := writeCustomerExportSummaryCsv(workDir, scope, filters.Language, statement)
-	if err != nil {
-		return nil, err
-	}
-	missing := model.CustomerStatementExportMissingDates(ctx, filters)
-	if lines == 0 {
-		return &model.CustomerExportArtifact{Files: []model.CustomerExportArtifactFile{}, GeneratedAt: common.GetTimestamp(), MissingDates: missing}, nil
-	}
-	artifact, err := uploadCustomerExportArtifact(ctx, job.JobID, files, paths, lines)
-	if err == nil {
-		artifact.GeneratedAt = scope.GeneratedAt
-		artifact.MissingDates = missing
-	}
-	return artifact, err
-}
-
-func writeCustomerExportSummaryCsv(workDir string, scope customerExportScopeColumns, language string, statement model.BillingCustomerStatement) ([]model.CustomerExportArtifactFile, []string, int64, error) {
-	if len(statement.Groups) == 0 {
-		return nil, nil, 0, nil
-	}
-	if err := os.MkdirAll(workDir, 0o700); err != nil {
-		return nil, nil, 0, err
-	}
-	file, err := os.CreateTemp(workDir, "summary-*")
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	path := file.Name()
-	defer func() { _ = file.Close() }()
-	buffered := bufio.NewWriter(file)
-	if _, err := buffered.WriteString(customerExportCsvBOM); err != nil {
-		return nil, nil, 0, err
-	}
-	writer := csv.NewWriter(buffered)
-	coverage := csvReportCoverage(language, scope.ReportCoverage)
-	columns := billingUnitPriceColumns(customerSummaryColumns, scope.fieldVersion)
-	if err := writer.Write(csvLabels(language, scope.Currency, columns)); err != nil {
-		return nil, nil, 0, err
-	}
-	var lineCount int64
-	for _, group := range statement.Groups {
-		for _, summary := range group.Models {
-			usage := summary.Usage
-			original := exportCurrencyAmount(exportQuotaAmount(summary.OriginalQuota), scope)
-			discount := ""
-			if original != "" {
-				discount = exportCurrencyAmount(exportQuotaAmount(summary.DiscountQuota), scope)
-			}
-			cacheCells, cacheNote := csvCacheWrites(language, usage.CacheWrites, usage.CacheWriteTokens)
-			values := map[string]string{
-				"api_key_name": exportCsvCellGuard(group.Name), "model": exportCsvCellGuard(summary.ModelName),
-				"billing_mode":    customerStatementExportValue(language, "billing_mode", summary.BillingMode),
-				"net_amount":      exportCurrencyAmount(strconv.FormatInt(usage.NetQuota, 10), scope),
-				"gross_amount":    exportCurrencyAmount(strconv.FormatInt(usage.GrossQuota, 10), scope),
-				"refund_amount":   exportCurrencyAmount(strconv.FormatInt(usage.RefundQuota, 10), scope),
-				"original_amount": original, "discount_amount": discount,
-				"requests": strconv.FormatInt(usage.Requests, 10), "billable_calls": strconv.FormatInt(usage.BillableCalls, 10),
-				"refunded_calls": strconv.FormatInt(usage.RefundedCalls, 10), "input_tokens": strconv.FormatInt(usage.InputTokens, 10),
-				"output_tokens": strconv.FormatInt(usage.OutputTokens, 10), "cache_read_tokens": strconv.FormatInt(usage.CacheReadTokens, 10),
-			}
-			csvCacheWriteValues(values, cacheCells)
-			var inputNote string
-			if summary.DataQuality != nil && summary.DataQuality.InputTokensUnavailableRequests > 0 {
-				values["input_tokens"] = ""
-				inputNote = csvCountNote(language, summary.DataQuality.InputTokensUnavailableRequests, "%d records missing input tokens", "%d 笔缺少输入 Token")
-			}
-			if summary.BillingMode == model.BillingReconciliationModePerImage {
-				values["input_tokens"], values["output_tokens"], values["cache_read_tokens"] = "", "", ""
-				csvCacheWriteValues(values, [4]string{})
-				if usage.BillableImageMissingRows == 0 {
-					values["billable_images"] = csvOptionalCount(usage.BillableImages)
-				}
-			}
-			if usage.BillableSeconds != nil && usage.MissingBillableSeconds == 0 {
-				values["billable_seconds"] = usage.BillableSeconds.String()
-			}
-			values["notes"] = csvNotes(coverage, csvMissingOriginal(language, original), cacheNote, inputNote,
-				csvCountNote(language, usage.BillableImageMissingRows, "%d records missing billable images", "%d 笔缺少计费张数"),
-				csvCountNote(language, usage.MissingBillableSeconds, "%d records missing billable seconds", "%d 笔缺少计费秒数"))
-			values["unit_price"] = csvStatementSummaryUnitPrice(language, summary.UnitPrices)
-			if err := writer.Write(csvProjection(columns, values)); err != nil {
-				return nil, nil, 0, err
-			}
-			lineCount++
-		}
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return nil, nil, 0, err
-	}
-	if err := buffered.Flush(); err != nil {
-		return nil, nil, 0, err
-	}
-	if lineCount == 0 {
-		return nil, nil, 0, nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	digest, err := streamFileSha256(path)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	return []model.CustomerExportArtifactFile{{
-		ObjectKey: "", FileName: "statement-summary.csv", SizeBytes: info.Size(),
-		LineCount: lineCount, Sha256: digest,
-	}}, []string{path}, lineCount, nil
-}
-
-func exportQuotaAmount(value *int64) string {
-	if value == nil {
-		return ""
-	}
-	return strconv.FormatInt(*value, 10)
-}
-
 // uploadCustomerExportArtifact 把全部分片流式上传到私有导出命名空间；全部
 // 成功才发布完整清单；失败保留 staged 引用交由定期清理，不发布部分文件。
-func uploadCustomerExportArtifact(ctx context.Context, jobID string, files []model.CustomerExportArtifactFile, paths []string, lines int64) (*model.CustomerExportArtifact, error) {
+func uploadCustomerExportArtifact(ctx context.Context, jobID, executor string, files []model.CustomerExportArtifactFile, paths []string, lines int64) (*model.CustomerExportArtifact, error) {
 	store, err := currentExportObjectStore()
 	if err != nil {
 		return nil, err
@@ -1114,14 +721,14 @@ func uploadCustomerExportArtifact(ctx context.Context, jobID string, files []mod
 	if artifact.SizeBytes > customerExportTotalBytes {
 		return nil, errCustomerExportBudgetExceeded
 	}
-	if err := model.StageCustomerExportArtifact(ctx, jobID, artifact); err != nil {
+	if err := model.SaveCustomerExportArtifact(ctx, jobID, executor, artifact, false); err != nil {
 		return nil, err
 	}
 	for i, file := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := store.ExportPutFile(ctx, file.ObjectKey, "text/csv; charset=utf-8", paths[i], file.SizeBytes); err != nil {
+		if err := store.ExportCreateFile(ctx, file.ObjectKey, "text/csv; charset=utf-8", paths[i], file.SizeBytes); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrCustomerExportStorageUnavailable, err)
 		}
 		if err := os.Remove(paths[i]); err != nil {

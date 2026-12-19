@@ -200,18 +200,7 @@ export function buildApiParams(config: {
     ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
-    ...(searchParams.billing
-      ? {
-          billing_statement: true,
-          ...(searchParams.billingReportVersion
-            ? { report_version: String(searchParams.billingReportVersion) }
-            : {}),
-          user_id: Number(searchParams.billingUserId),
-          billing_mode: String(searchParams.billingMode ?? ''),
-        }
-      : {}),
-    ...(searchParams.tokenId != null &&
-    (searchParams.billing || Number(searchParams.tokenId) > 0)
+    ...(Number(searchParams.tokenId) > 0
       ? { token_id: Number(searchParams.tokenId) }
       : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
@@ -281,12 +270,8 @@ export async function fetchLogsByCategory(
       searchParams,
       columnFilters,
       isAdmin,
-      recent: !searchParams.billing && !config.pageSnapshot,
+      recent: !config.pageSnapshot,
     })
-    if (config.groupFunds || config.fundGroup) {
-      params.group_funds = config.groupFunds
-      params.fund_group = config.fundGroup
-    }
     if (config.pageSnapshot) {
       params.page_snapshot = config.pageSnapshot
       params.page_total = config.pageTotal

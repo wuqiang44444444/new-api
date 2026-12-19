@@ -21,7 +21,7 @@ import (
 func main() {
 	path := flag.String("archive", "", "absolute path of the private SQLite file")
 	month := flag.String("month", "", "Shanghai month YYYY-MM")
-	dataset := flag.String("dataset", "", "logs or billing")
+	dataset := flag.String("dataset", "", "logs")
 	backup := flag.String("backup", "", "create a separate verified backup at this unused absolute path")
 	restore := flag.String("restore", "", "restore a verified full backup or .parts directory to the unused archive path")
 	verify := flag.String("verify", "", "verify against the saved JSON receipt at this path")
@@ -44,7 +44,7 @@ func main() {
 		if err == nil {
 			err = model.VerifyArchiveMonth(ctx, *path, expected)
 		}
-	case *backup == "" && *verify == "" && *month != "" && *dataset != "":
+	case *backup == "" && *verify == "" && *month != "" && *dataset == "logs":
 		err = copyMonth(ctx, *path, *month, *dataset)
 	default:
 		flag.Usage()

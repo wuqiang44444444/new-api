@@ -1,11 +1,12 @@
 package router
 
 import (
-	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/model"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -52,12 +53,12 @@ func TestCustomerContractTemplateRoutesRejectAuthenticatedCustomer(t *testing.T)
 	require.NoError(t, model.DB.Create(&user).Error)
 	engine := gin.New()
 	registerCustomerContractTemplateRoutes(engine.Group("/api"))
-	registerBillingReconciliationRoutes(engine.Group("/api"))
+	registerConsumptionRoutes(engine.Group("/api"))
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/api/customer-contract-templates"}, {"GET", "/api/customer-contract-templates/options"},
 		{"GET", "/api/customer-contract-templates/1"}, {"GET", "/api/customer-contract-templates/1/audits"},
 		{"POST", "/api/customer-contract-templates"}, {"PUT", "/api/customer-contract-templates/1"},
-		{"POST", "/api/billing/admin/upstream-exports"},
+		{"POST", "/api/billing/admin/customer-exports"},
 	} {
 		request := httptest.NewRequest(route.method, route.path, nil)
 		request.Header.Set("Authorization", "Bearer "+pat)

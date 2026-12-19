@@ -16,16 +16,6 @@ func billingStatementGroupSelect() string {
 	return "COALESCE(" + column + ", '') AS group_name"
 }
 
-// Attach only the shared customer-safe projection before role redaction.
-// Recovered facts never copy admin snapshots, upstream identities or source
-// references into the response, and never update the persisted log.
-func attachBillingStatementLogFacts(log *Log, fact billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
-	applyCustomerOriginalReplay(fact, &parsed)
-	row := buildCustomerExportRow(customerBillingLogScanRow(log), fact, parsed)
-	log.Group = row.GroupName
-	return setBillingLogFacts(log, row)
-}
-
 func setBillingLogFacts(log *Log, row CustomerExportRow) error {
 	var other map[string]json.RawMessage
 	if common.UnmarshalJsonStr(log.Other, &other) != nil || other == nil {

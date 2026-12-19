@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-19
 ---
 
 # 20-architecture — 架构索引
@@ -45,8 +45,8 @@ Context、Decision、Consequences 和 Alternatives；实施步骤、验证流水
 
 1. 从[架构概览](架构概览.md)了解请求路径、管理面和事实源。
 2. 涉及调用，从下表选择对应的分发、模型合同或履约方式。
-3. 排查扣款先查合同、表达式和资金结算。排查历史金额先查客户账单或上游对账，再按版本查日报。
-   评审写入改造先读[解耦目标](账单计费-日志与事后账单解耦架构.md)，索引和历史数据查[存储治理](数据库-存储与索引治理架构.md)。
+3. 排查扣款先查合同、表达式和资金结算。排查历史金额先查客户账单或上游对账，再按发布日期和范围查日报。
+   [ADR-0031](decisions/0031-账单报表只汇总展示与导出.md) 统一规定全历史消费口径和只读边界。已接入开发版，尚未生产切换。
 4. 涉及部署或排障，查看证据、错误日志与通知专题，并按[运维索引](../40-operations/README.md)执行。
 5. 需要追溯取舍时查阅[架构决策索引](decisions/README.md)。
 
@@ -67,11 +67,11 @@ Context、Decision、Consequences 和 Alternatives；实施步骤、验证流水
 | Azure Batch | [AzureBatch渠道与批处理作业架构](AzureBatch渠道与批处理作业架构.md) | Batch 渠道身份、`/v1/files`/`/v1/batches` 北向、行级计费与客户文件交付 | `ChannelTypeAzureBatch`、`router/batch_relay_router.go`、`service/batch_*.go` |
 | 异步与资金 | [异步任务与资金结算架构](账单计费-异步任务与计费事实架构.md) | create attempt、Task、资金、结算和 Provider exposure | `model/task*.go`、Task billing、exposure |
 | 计费表达式 | [账单计费-计费表达式与协议探针架构](账单计费-计费表达式与协议探针架构.md) | 表达式校验、协议探针、价格快照和终态结算 | `pkg/billingexpr/`、`setting/billing_setting/` |
-| 客户账单 | [客户账单与月结架构](账单计费-客户账单与月结架构.md) | 自助与管理员、API Key 口径、退款、来源核验、月确认与更正 | `model/billing_statement_*`、`controller/billing_reconciliation.go` |
-| 上游对账 | [上游用量与渠道对账架构](账单计费-上游用量与渠道对账架构.md) | URL 与渠道、计量凭证、参考金额、系数与审计 | reconciliation router/controller/model |
-| 报表日汇总 | [账单计费-报表日汇总架构](账单计费-报表日汇总架构.md) | 日汇总、历史发布、同批次下钻和共库资源控制 | `model/daily_report_*`、`model/billing_report_*`、`model/usage_report_*` |
-| 日志与事后账单 | [日志与事后账单解耦架构](账单计费-日志与事后账单解耦架构.md) | 已接受的目标设计，同进程统计、客户定稿、月分区与历史归档 | 尚待完整实施与验收 |
-| 数据库存储 | [数据库存储与索引治理架构](数据库-存储与索引治理架构.md) | 现行索引、读写依赖及迁移安全，月分区与单文件归档为目标设计 | `model/read_write_index_migration.go`、`model/billing_statement_task_index.go` |
+| 客户账单 | [客户账单与月结架构](账单计费-客户账单与月结架构.md) | 授权、查询版本、月报、CSV 和邮件 | `router/consumption.go`、`service/consumption_job.go` |
+| 上游用量 | [上游用量与渠道对账架构](账单计费-上游用量与渠道对账架构.md) | 实际报告量、回执同步和绑定 | `service/consumption_receipts.go` |
+| 报表日汇总 | [报表日汇总架构](账单计费-报表日汇总架构.md) | 字段来源、跨日去重、初算、非日志补读和待办 | `model/consumption_*.go`、`service/usage_report_day.go` |
+| 日志与事后账单 | [启动流程图与故障恢复](账单计费-日志与事后账单解耦架构.md#11-网关启动流程) | 在线隔离、分区准备、旧任务交接与放流 | `main.go`、`model/consumption_handoff.go` |
+| 数据库存储 | [数据库存储与索引治理架构](数据库-存储与索引治理架构.md) | 日志可写条件、索引、分区与归档 | `model/consumption_log_storage.go`、`model/month_archive_lifecycle.go` |
 | 错误日志 | [运维-API错误日志架构](运维-API错误日志架构.md) | 已鉴权请求的 4xx 统一诊断、error_events 持久化与扩展采集、查询边界 | `clienterrlog/`、`model/error_event*`、`controller/error_log*` |
 | 音视频证据 | [音视频请求证据架构](音视频请求证据架构.md) | 业务请求证据的独立窗口、流式加密、文件排除、两天与磁盘高水位清理 | `task_request_evidences`、证据事件与访问审计、`TaskRequestEvidenceObjectStore` |
 | 用户通知 | [运维-用户生命周期邮件通知架构](运维-用户生命周期邮件通知架构.md) | SMTP／Graph 单通道、账户通知和一次性找回密码 | `notification_setting`、通知 service |

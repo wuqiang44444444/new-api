@@ -13,10 +13,3 @@ func addBillingStatementValue(target *int64, value int64) bool {
 	*target += value
 	return false
 }
-
-func markBillingStatementSaturated(target **BillingStatementDataQuality) {
-	if *target == nil {
-		*target = &BillingStatementDataQuality{}
-	}
-	(*target).Saturated = true
-}

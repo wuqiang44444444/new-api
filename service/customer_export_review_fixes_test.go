@@ -32,7 +32,7 @@ func TestCustomerExportCSVIncludesSafeMeteredComponents(t *testing.T) {
 	filters := model.CustomerExportFilters{FieldVersion: billingUnitPriceExportFieldVersion, StartTimestamp: 13000, EndTimestamp: 13100, Timezone: "Asia/Shanghai", QuotaPerUnit: 500000, Currency: "USD", CurrencyRate: 1}
 	job, _, err := model.CreateCustomerExportJob(userID, userID, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
-	job, err = model.ClaimNextQueuedCustomerExportJob("explain", common.GetTimestamp()+120, 1800)
+	job, err = model.ClaimConsumptionExport("explain", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	artifact, err := executeCustomerExportLogScan(context.Background(), job, filters, t.TempDir(), "explain", nil)
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestCustomerExportWaitingTransitionsAreVisibleAndKeepCounters(t *testing.T)
 	filters := model.CustomerExportFilters{FieldVersion: billingUnitPriceExportFieldVersion, StartTimestamp: 13000, EndTimestamp: 13100}
 	job, _, err := model.CreateCustomerExportJob(42, 42, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
-	job, err = model.ClaimNextQueuedCustomerExportJob("wait", common.GetTimestamp()+120, 1800)
+	job, err = model.ClaimConsumptionExport("wait", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	progress := model.CustomerExportProgress{Scanned: 1000, Matched: 10, Written: 10, Files: 1}
 	pressure := &customerExportPressureTracker{degraded: true}
@@ -89,4 +89,13 @@ func TestCustomerExportWaitingTransitionsAreVisibleAndKeepCounters(t *testing.T)
 		assert.EqualValues(t, 1000, stored.ToView().Progress.Scanned)
 		assert.EqualValues(t, 10, stored.ToView().Progress.Written)
 	}
+}
+
+func TestLogExportCacheDurations(t *testing.T) {
+	cells, note := csvCacheWrites("zh", &model.BillingCacheWrites{FiveMinutes: common.GetPointer(int64(0)), OneHour: common.GetPointer(int64(13)), TwelveHours: common.GetPointer(int64(29)), Unclassified: 3}, 45)
+	assert.Equal(t, [4]string{"", "0", "13", "29"}, cells)
+	assert.Equal(t, "未分档缓存写入 Token 3", note)
+	cells, note = csvCacheWrites("en", nil, 45)
+	assert.Equal(t, [4]string{}, cells)
+	assert.Equal(t, "Unclassified cache write tokens: 45", note)
 }

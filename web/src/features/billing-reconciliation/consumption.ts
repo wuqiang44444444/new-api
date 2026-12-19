@@ -1,0 +1,145 @@
+import { api } from '@/lib/api'
+
+import type { ApiResponse } from './types'
+
+export type ReportView = 'self' | 'admin' | 'upstream'
+export type ReportScope = {
+  start: number
+  end: number
+  user_id?: number
+  app_id?: number
+  token_id?: number
+  token_name?: string
+  model?: string
+  provider?: string
+  protocol?: string
+  channel_id?: number
+  address_id?: number
+}
+export type ReportGroup =
+  | 'total'
+  | 'day'
+  | 'model'
+  | 'key'
+  | 'customer'
+  | 'rank'
+  | 'provider'
+  | 'channel'
+  | 'detail'
+export type ReportQuery = ReportScope & {
+  group: ReportGroup
+  version?: string
+  page: number
+  page_size: number
+}
+export type Coverage = {
+  day: number
+  source_gap?: 'partial'
+  status: 'not_started' | 'building' | 'published'
+  unassigned?: number
+  gap?: boolean
+  failed?: boolean
+  restricted?: boolean
+  ranges?: number
+}
+export type Meters = {
+  rows: number
+  calls: number
+  pending: number
+  values: Record<string, number>
+}
+export type ReportRow = {
+  day?: number
+  finished_at?: number
+  reference?: string
+  user_id?: number
+  app_id?: number
+  token_id?: number
+  token_name?: string
+  customer?: string
+  model?: string
+  mode?: string
+  unit?: string
+  usage?: Meters
+  charge?: {
+    original: number | null
+    final: number | null
+    missing_amount: number
+    missing_original: number
+    expression?: string
+    contract_id?: number
+    contract_version?: number
+    contract_ratio?: number
+    group_ratio?: number
+    charged_images?: number
+  }
+  upstream?: {
+    receipt_status?: 'pending' | 'included'
+    channel_id?: number
+    address_id?: number
+    address?: string
+    provider?: string
+    protocol?: string
+    finished_at?: number
+    present: boolean
+    usage: Meters
+    paired: number
+    test?: boolean
+  }
+}
+export type ReportPage = {
+  version?: string
+  calendar: Coverage[]
+  published: number
+  active?: number
+  rows: ReportRow[]
+  more: boolean
+}
+export type ReportLoader = (
+  view: ReportView,
+  params: ReportQuery,
+  signal: AbortSignal
+) => Promise<ReportPage>
+
+const paths = {
+  self: '/api/billing/consumption',
+  admin: '/api/billing/admin/consumption',
+  upstream: '/api/billing/admin/upstream',
+}
+export const loadConsumption: ReportLoader = async (view, params, signal) => {
+  const { data } = await api.get<ApiResponse<ReportPage>>(paths[view], {
+    params,
+    signal,
+    // React Query owns cancellation. A remount must not reuse an aborted GET.
+    disableDuplicate: true,
+  })
+  if (!data.success || !data.data) throw new Error()
+  return data.data
+}
+
+export async function submitConsumption(
+  view: ReportView,
+  params: ReportQuery,
+  language: string
+) {
+  const { data } = await api.post<ApiResponse<{ job_id: string }>>(
+    `${paths[view]}/exports`,
+    null,
+    {
+      params,
+      headers: { 'Accept-Language': language },
+    }
+  )
+  if (!data.success || !data.data?.job_id) throw new Error()
+  return data.data.job_id
+}
+
+export async function syncConsumptionReceipts(params: ReportQuery) {
+  const { data } = await api.post<ApiResponse<{ recorded: number }>>(
+    '/api/billing/admin/upstream-cancellations/sync',
+    null,
+    { params }
+  )
+  if (!data.success || !data.data) throw new Error()
+  return data.data.recorded
+}

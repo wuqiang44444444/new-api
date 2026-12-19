@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -22,14 +21,14 @@ import (
 )
 
 func main() {
-	action := flag.String("action", "inspect", "inspect, apply, verify, coverage, repair-YYYYMM, rollback or billing-inspect/apply/verify/rollback")
+	action := flag.String("action", "inspect", "inspect, apply, verify, coverage or rollback")
 	flag.Parse()
 	if err := run(*action); err != nil {
 		var pg *pgconn.PgError
 		switch {
 		case errors.As(err, &pg):
 			fmt.Fprintf(os.Stderr, "migration stopped: SQLSTATE %s (%s)\n", pg.Code, pg.Routine)
-		case errors.Is(err, model.ErrLogMonthGate), errors.Is(err, model.ErrBillingMonthGate):
+		case errors.Is(err, model.ErrLogMonthGate):
 			fmt.Fprintln(os.Stderr, err)
 		default:
 			fmt.Fprintf(os.Stderr, "migration stopped (%T)\n", err)
@@ -62,9 +61,6 @@ func run(action string) error {
 		if err == nil {
 			fmt.Println(time.Now().Format(time.RFC3339), phase, string(raw))
 		}
-	}
-	if strings.HasPrefix(action, "billing-") {
-		return model.MaintainBillingMonths(ctx, db, strings.TrimPrefix(action, "billing-"), progress)
 	}
 	return model.MaintainLogMonths(ctx, db, action, progress)
 }

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/stretchr/testify/assert"
@@ -37,9 +36,9 @@ func TestBatchCompletionCarriesCachedInputIntoCustomerStatement(t *testing.T) {
 	result, err := CreateBatchJob(c, request)
 	require.NoError(t, err)
 	require.NoError(t, progressBatchJob(context.Background(), result.Job))
-	s, err := model.GetBillingCustomerStatement(context.Background(), 1701, 1, common.GetTimestamp()+10, "api_key", 0, "", "")
-	require.NoError(t, err)
-	assert.EqualValues(t, 10, s.Summary.InputTokens)
-	assert.EqualValues(t, 8, s.Summary.CacheReadTokens)
-	assert.EqualValues(t, 20, s.Summary.NetQuota)
+	var totals struct{ Input, Cached, Paid int64 }
+	require.NoError(t, model.DB.Model(&model.BatchJobLine{}).Where("job_id=?", result.Job.Id).Select("sum(input_tokens) AS input, sum(cached_tokens) AS cached, sum(final_quota) AS paid").Scan(&totals).Error)
+	assert.EqualValues(t, 10, totals.Input)
+	assert.EqualValues(t, 8, totals.Cached)
+	assert.EqualValues(t, 20, totals.Paid)
 }

@@ -62,14 +62,8 @@ function Fixture(props: {
   logs?: UsageLog[]
   loading?: boolean
   desktopTokens?: boolean
-  statementBilling?: boolean
 }) {
-  const columns = useCommonLogsColumns(
-    props.admin ?? true,
-    false,
-    false,
-    props.statementBilling
-  )
+  const columns = useCommonLogsColumns(props.admin ?? true, false, false)
   const context = useUsageLogsContext()
   const table = useReactTable({
     data: props.logs ?? [log],
@@ -118,29 +112,6 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
     </QueryClientProvider>
   )
 }
-
-it('shows the recorded unit price on billing events on mobile', () => {
-  renderLogs({
-    statementBilling: true,
-    logs: [
-      {
-        ...log,
-        other: JSON.stringify({
-          billing_unit_prices: [
-            {
-              label: 'Input',
-              unit: 'token',
-              unit_price_usd: 0,
-              unit_price_quantity: 1000000,
-            },
-          ],
-        }),
-      },
-    ],
-  })
-  expect(screen.getByText('Unit price')).toBeVisible()
-  expect(screen.getByText(/Input 0 USD.*1,000,000/)).toBeVisible()
-})
 
 it('shows model mismatch evidence when tapping the mobile model badge', async () => {
   const user = userEvent.setup()

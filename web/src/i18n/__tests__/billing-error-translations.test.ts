@@ -20,17 +20,10 @@ it.each([
       'Error Logs',
       'Clear filter: {{model}}',
       'Page {{page}} of {{total}}',
-      'Confirmed at {{time}}',
-      'Version history ({{count}})',
-      'Confirmed v{{version}}',
-      'You are viewing confirmed version v{{version}}. Amounts are frozen at confirmation time.',
       '{{percent}}% off',
     ]) {
       expect(i18n.exists(key)).toBe(true)
     }
-    expect(i18n.t('Confirmed at {{time}}', { time: '12:00' })).toBe(
-      language === 'zh' ? '确认时间：12:00' : 'Confirmed at 12:00'
-    )
     expect(i18n.t('{{percent}}% off', { tier: '5', percent: '50' })).toBe(
       language === 'zh' ? '5折' : '50% off'
     )

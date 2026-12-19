@@ -76,7 +76,7 @@ func VerifyArchiveReceipts(ctx context.Context, path string, receipts []ArchiveR
 	return nil
 }
 
-func archiveReadDB(ctx context.Context, db *gorm.DB, dataset string, start, end int64, user int, ids []string) (*gorm.DB, func(), error) {
+func archiveReadDB(ctx context.Context, db *gorm.DB, start, end int64, user int) (*gorm.DB, func(), error) {
 	noop := func() {}
 	pg := db.WithContext(ctx)
 	if pg.Dialector.Name() != "postgres" || start >= time.Unix(naturalMonthStartAt(time.Now().Unix()), 0).In(UsageAnalyticsZone()).AddDate(0, -3, 0).Unix() {
@@ -86,20 +86,16 @@ func archiveReadDB(ctx context.Context, db *gorm.DB, dataset string, start, end 
 	if err := pg.Raw("SELECT to_regclass('public.month_archive_routes') IS NOT NULL").Scan(&installed).Error; err != nil || !installed {
 		return pg, noop, err
 	}
-	table := "logs"
-	if dataset == "billing" {
-		table = "billing_report_lines"
-	}
 	// Hold the parent lock until an online-only read finishes. A catalog
 	// probe outside this transaction could race a detach and lose a month.
 	routesFor := func(q *gorm.DB) *gorm.DB {
-		q = archiveRouteScope(q, dataset).Where("state IN ? AND month>=?", []string{"detached", "released"}, naturalMonthStartAt(max(start, 1)))
+		q = archiveRouteScope(q, "logs").Where("state IN ? AND month>=?", []string{"detached", "released"}, naturalMonthStartAt(max(start, 1)))
 		if end > 0 {
 			q = q.Where("month<=?", end)
 		}
 		return q
 	}
-	lockParent := func(tx *gorm.DB) error { return tx.Exec("SELECT 1 FROM ONLY public." + table + " LIMIT 0").Error }
+	lockParent := func(tx *gorm.DB) error { return tx.Exec("SELECT 1 FROM ONLY public.logs LIMIT 0").Error }
 	if _, inTx := pg.Statement.ConnPool.(gorm.TxCommitter); !inTx {
 		probe := pg.Begin(&sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if probe.Error != nil {
@@ -167,7 +163,7 @@ func archiveReadDB(ctx context.Context, db *gorm.DB, dataset string, start, end 
 	if len(routes) == 0 {
 		return tx, sync.OnceFunc(closeTx), nil
 	}
-	cold, closeCold, err := openArchiveView(tx.Statement.Context, tx, MonthArchivePath(), routes, start, end, user, ids)
+	cold, closeCold, err := openArchiveView(tx.Statement.Context, tx, MonthArchivePath(), routes, start, end, user)
 	closeTx()
 	if err != nil {
 		return nil, noop, err
@@ -177,32 +173,24 @@ func archiveReadDB(ctx context.Context, db *gorm.DB, dataset string, start, end 
 
 type archiveLogScopeKey struct{}
 type archiveLogScope struct {
-	filter    LogFilter
-	sourceIDs []int64
-	after     logPageCursor
-	limit     int
-	byID      bool
+	export      *CustomerExportBatchParams
+	upper       bool
+	filter      LogFilter
+	sourceIDs   []int64
+	taskEvents  []string
+	sessionKeys []string
+	after       logPageCursor
+	limit       int
+	byID        bool
 }
 
 func archiveLogDB(ctx context.Context, f LogFilter, user int) (*gorm.DB, func(), error) {
-	return archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: f}), LOG_DB, "logs", f.StartTimestamp, f.EndTimestamp, user, nil)
-}
-
-func (report *BillingReportManifest) archiveDB(ctx context.Context, db *gorm.DB, user int) (*gorm.DB, func(), error) {
-	if report == nil || len(report.generations) == 0 {
-		return db.WithContext(ctx), func() {}, nil
-	}
-	lo, hi := report.generations[0].Start, report.generations[0].Start
-	for _, g := range report.generations {
-		lo = min(lo, g.Start)
-		hi = max(hi, g.Start)
-	}
-	return archiveReadDB(ctx, db, "billing", lo, hi+86400-1, user, report.ids())
+	return archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: f}), LOG_DB, f.StartTimestamp, f.EndTimestamp, user)
 }
 
 // TEMP objects belong to this request's single read-only archive connection.
 // Reuse the regular filters, role checks, sorting, aggregation and pagination.
-func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []monthArchiveRoute, start, end int64, user int, ids []string) (*gorm.DB, func(), error) {
+func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []monthArchiveRoute, start, end int64, user int) (*gorm.DB, func(), error) {
 	noop := func() {}
 	if len(routes) == 0 || !completeArchiveRounds(routes) {
 		return nil, noop, errArchiveIntegrity
@@ -282,6 +270,45 @@ func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []mon
 		constraints += " AND user_id=" + strconv.Itoa(user)
 	}
 	if scope, ok := ctx.Value(archiveLogScopeKey{}).(archiveLogScope); ok && dataset == "logs" {
+		if len(scope.sessionKeys) > 0 {
+			// Historic archives indexed only task events. Restrict the projection
+			// by the exact frozen session IDs, including the live tail.
+			if err := cold.Exec("CREATE TEMP TABLE session_keys(request_id TEXT PRIMARY KEY)").Error; err != nil {
+				return nil, noop, err
+			}
+			keys, err := common.Marshal(scope.sessionKeys)
+			if err != nil {
+				return nil, noop, err
+			}
+			if err := cold.Exec("INSERT OR IGNORE INTO session_keys SELECT value FROM json_each(?)", string(keys)).Error; err != nil {
+				return nil, noop, err
+			}
+			constraints += " AND json_extract(CAST(payload AS TEXT),'$.request_id') IN (SELECT request_id FROM session_keys)"
+		}
+		if len(scope.taskEvents) > 0 {
+			// Task event reads must restrict both halves of the view.
+			// Bind keys in the private session, never interpolate event text.
+			if !cold.Migrator().HasColumn(&archiveEntry{}, "TaskEvent") {
+				return nil, noop, errArchiveIntegrity
+			}
+			if err := cold.Exec("CREATE TEMP TABLE delivery_keys(request_id TEXT PRIMARY KEY)").Error; err != nil {
+				return nil, noop, err
+			}
+			keys, err := common.Marshal(scope.taskEvents)
+			if err != nil {
+				return nil, noop, err
+			}
+			if err := cold.Exec("INSERT OR IGNORE INTO delivery_keys SELECT value FROM json_each(?)", string(keys)).Error; err != nil {
+				return nil, noop, err
+			}
+			constraints += " AND task_event IN (SELECT request_id FROM delivery_keys)"
+		}
+		if p := scope.export; p != nil {
+			constraints += " AND source_id>" + strconv.FormatInt(p.CursorId, 10)
+			if p.UpperId > 0 {
+				constraints += " AND source_id<=" + strconv.FormatInt(p.UpperId, 10)
+			}
+		}
 		if scope.filter.TokenID != 0 {
 			constraints += " AND token_id=" + strconv.Itoa(scope.filter.TokenID)
 		}
@@ -312,9 +339,6 @@ func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []mon
 		q = q.Where("user_id=?", user)
 	}
 	if dataset == "billing" {
-		if len(ids) > 0 {
-			q = q.Where("generation IN ?", ids)
-		}
 		// The online half of a mixed read is partitioned by Shanghai month,
 		// not by created_at. Both timestamp bounds are inclusive here.
 		if start > 0 && end >= start {
@@ -323,9 +347,24 @@ func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []mon
 		}
 	}
 	if scope, ok := ctx.Value(archiveLogScopeKey{}).(archiveLogScope); ok && dataset == "logs" {
-		q, err = scope.filter.apply(q)
+		if scope.export != nil {
+			q, err = scope.export.apply(q)
+			if scope.upper {
+				q = q.Order("id DESC").Limit(1)
+			} else {
+				q = q.Order("id ASC").Limit(scope.export.Limit)
+			}
+		} else {
+			q, err = scope.filter.apply(q)
+		}
 		if err != nil {
 			return nil, noop, err
+		}
+		if len(scope.sessionKeys) > 0 {
+			q = q.Where("request_id IN ?", scope.sessionKeys)
+		}
+		if len(scope.taskEvents) > 0 {
+			q = q.Where("request_id IN ?", scope.taskEvents)
 		}
 		if len(scope.sourceIDs) > 0 {
 			q = q.Where("id IN ?", scope.sourceIDs)
@@ -427,7 +466,7 @@ func verifyArchiveRead(ctx context.Context, pg *gorm.DB, path string, r monthArc
 		}
 		expected += round.Events
 	}
-	db, closeDB, err := openArchiveView(ctx, pg, path, rounds, r.Month, end-1, 0, nil)
+	db, closeDB, err := openArchiveView(ctx, pg, path, rounds, r.Month, end-1, 0)
 	if err != nil {
 		return err
 	}
@@ -441,17 +480,4 @@ func verifyArchiveRead(ctx context.Context, pg *gorm.DB, path string, r monthArc
 		return errArchiveIntegrity
 	}
 	return nil
-}
-
-type billingDetailReaderKey struct{}
-
-func (report *BillingReportManifest) detailContext(ctx context.Context, user int) (context.Context, func(), error) {
-	if ctx.Value(billingDetailReaderKey{}) != nil {
-		return ctx, func() {}, nil
-	}
-	source, closeDB, err := report.archiveDB(ctx, DB, user)
-	if err != nil {
-		return ctx, nil, err
-	}
-	return context.WithValue(ctx, billingDetailReaderKey{}, source), closeDB, nil
 }

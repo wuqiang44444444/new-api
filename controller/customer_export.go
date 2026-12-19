@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -21,27 +20,20 @@ import (
 // 不重新扫描日志；下载签发短时地址，签名 URL 不落日志。
 
 type customerExportHttpRequest struct {
-	ConfirmExisting    bool   `json:"confirm_existing,omitempty"`
-	ForceNew           bool   `json:"force_new,omitempty"`
-	StatementVersion   string `json:"statement_version,omitempty"`
-	ReportVersion      string `json:"report_version,omitempty"`
-	BillingDate        string `json:"billing_date,omitempty"`
-	ExpectedIncomplete *bool  `json:"expected_incomplete,omitempty"`
-	SourceJobID        string `json:"source_job_id,omitempty"`
-	JobType            string `json:"job_type"`
-	StartTimestamp     int64  `json:"start_timestamp"`
-	EndTimestamp       int64  `json:"end_timestamp"`
-	LogTypes           []int  `json:"log_types,omitempty"`
-	TokenId            *int   `json:"token_id,omitempty"`
-	ChannelId          *int   `json:"channel_id,omitempty"`
-	TokenName          string `json:"token_name,omitempty"`
-	Group              string `json:"group,omitempty"`
-	RequestId          string `json:"request_id,omitempty"`
-	UpstreamRequestId  string `json:"upstream_request_id,omitempty"`
-	Username           string `json:"username,omitempty"`
-	ModelName          string `json:"model_name,omitempty"`
-	BillingMode        string `json:"billing_mode,omitempty"`
-	Language           string `json:"language,omitempty"`
+	JobType           string `json:"job_type"`
+	StartTimestamp    int64  `json:"start_timestamp"`
+	EndTimestamp      int64  `json:"end_timestamp"`
+	LogTypes          []int  `json:"log_types,omitempty"`
+	TokenId           *int   `json:"token_id,omitempty"`
+	ChannelId         *int   `json:"channel_id,omitempty"`
+	TokenName         string `json:"token_name,omitempty"`
+	Group             string `json:"group,omitempty"`
+	RequestId         string `json:"request_id,omitempty"`
+	UpstreamRequestId string `json:"upstream_request_id,omitempty"`
+	Username          string `json:"username,omitempty"`
+	ModelName         string `json:"model_name,omitempty"`
+	BillingMode       string `json:"billing_mode,omitempty"`
+	Language          string `json:"language,omitempty"`
 }
 
 func parseCustomerExportRequest(c *gin.Context) (service.CustomerExportRequest, bool) {
@@ -50,28 +42,25 @@ func parseCustomerExportRequest(c *gin.Context) (service.CustomerExportRequest, 
 		common.ApiErrorMsg(c, "invalid export request")
 		return service.CustomerExportRequest{}, false
 	}
+	if request.JobType != model.CustomerExportJobTypeUsageLogs {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return service.CustomerExportRequest{}, false
+	}
 	return service.CustomerExportRequest{
-		ConfirmExisting:    request.ConfirmExisting,
-		ForceNew:           request.ForceNew,
-		ReportVersion:      request.ReportVersion,
-		StatementVersion:   request.StatementVersion,
-		BillingDate:        request.BillingDate,
-		ExpectedIncomplete: request.ExpectedIncomplete,
-		SourceJobID:        request.SourceJobID,
-		JobType:            request.JobType,
-		StartTimestamp:     request.StartTimestamp,
-		EndTimestamp:       request.EndTimestamp,
-		LogTypes:           request.LogTypes,
-		TokenId:            request.TokenId,
-		ChannelId:          request.ChannelId,
-		TokenName:          request.TokenName,
-		Group:              request.Group,
-		RequestId:          request.RequestId,
-		UpstreamRequestId:  request.UpstreamRequestId,
-		Username:           request.Username,
-		ModelName:          request.ModelName,
-		BillingMode:        request.BillingMode,
-		Language:           request.Language,
+		JobType:           request.JobType,
+		StartTimestamp:    request.StartTimestamp,
+		EndTimestamp:      request.EndTimestamp,
+		LogTypes:          request.LogTypes,
+		TokenId:           request.TokenId,
+		ChannelId:         request.ChannelId,
+		TokenName:         request.TokenName,
+		Group:             request.Group,
+		RequestId:         request.RequestId,
+		UpstreamRequestId: request.UpstreamRequestId,
+		Username:          request.Username,
+		ModelName:         request.ModelName,
+		BillingMode:       request.BillingMode,
+		Language:          request.Language,
 	}, true
 }
 
@@ -82,7 +71,6 @@ func CreateSelfCustomerExport(c *gin.Context) {
 	}
 	request.ChannelId = nil
 	request.UpstreamRequestId = ""
-	request.AllowPendingVersion = c.GetInt("role") >= common.RoleAdminUser
 	job, err := service.SubmitCustomerExportJob(c.GetInt("id"), c.GetInt("id"), request)
 	if err != nil {
 		respondCustomerExportError(c, err)
@@ -96,20 +84,6 @@ func CreateAdminCustomerExport(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if request.JobType == model.CustomerExportJobTypeCustomerStatements {
-		if c.Query("user_id") != "" || c.Query("username") != "" {
-			common.ApiErrorMsg(c, "invalid export request")
-			return
-		}
-		job, err := service.SubmitCustomerStatementsExport(c.Request.Context(), c.GetInt("id"), request)
-		if err != nil {
-			respondCustomerExportError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, gin.H{"success": true, "message": "", "data": job.ToView()})
-		return
-	}
-
 	var userId int
 	var err error
 	if raw := c.Query("user_id"); raw != "" {
@@ -121,13 +95,7 @@ func CreateAdminCustomerExport(c *gin.Context) {
 		common.ApiErrorMsg(c, "invalid user_id")
 		return
 	}
-	var identityErr error
-	if request.JobType == model.CustomerExportJobTypeUsageLogs {
-		_, identityErr = model.GetBillingReconciliationUser(c.Request.Context(), userId)
-	} else if request.StatementVersion == "" || request.JobType != model.CustomerExportJobTypeStatementDetails {
-		_, identityErr = model.GetDailyReportCustomer(c.Request.Context(), userId)
-	}
-	if err := identityErr; err != nil {
+	if err := model.CheckCustomerExportTarget(c.Request.Context(), userId, request.StartTimestamp, request.EndTimestamp); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "user not found"})
 			return
@@ -135,7 +103,6 @@ func CreateAdminCustomerExport(c *gin.Context) {
 		respondCustomerExportError(c, err)
 		return
 	}
-	request.AllowPendingVersion = true
 	job, err := service.SubmitCustomerExportJob(c.GetInt("id"), userId, request)
 	if err != nil {
 		respondCustomerExportError(c, err)
@@ -149,7 +116,7 @@ func ListSelfCustomerExports(c *gin.Context) {
 	if !ok {
 		return
 	}
-	jobs, total, err := model.ListCustomerExportJobs(c.Request.Context(), c.GetInt("id"), page, pageSize)
+	jobs, total, err := model.ListScopedCustomerExports(c.Request.Context(), c.GetInt("id"), page, pageSize, c.GetBool("admin_exports"))
 	if err != nil {
 		respondCustomerExportError(c, err)
 		return
@@ -184,8 +151,7 @@ func CancelSelfCustomerExport(c *gin.Context) {
 
 func customerExportView(c *gin.Context, job *model.CustomerExportJob) model.CustomerExportJobView {
 	view := job.ToView()
-	view.PreparedArchive = service.CanPrepareStatementArchive(job)
-	if c.GetInt("role") < common.RoleAdminUser {
+	if !c.GetBool("admin_exports") || c.GetInt("role") < common.RoleAdminUser {
 		view.Filters.ChannelId = nil
 		view.Filters.UpstreamRequestId = ""
 	}
@@ -199,18 +165,17 @@ func DownloadSelfCustomerExport(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if c.Query("verify_existing") == "true" {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-		available, err := service.CheckExistingAzureStatementExport(ctx, job)
-		cancel()
-		if err != nil {
-			respondCustomerExportError(c, err)
+	if err := service.CheckConsumptionDownload(c.Request.Context(), c.GetInt("id"), job); err != nil {
+		if errors.Is(err, service.ErrCustomerExportStorageUnavailable) {
+			c.AbortWithStatus(http.StatusServiceUnavailable)
 			return
 		}
-		if !available {
-			c.JSON(http.StatusGone, gin.H{"success": false, "message": "export file is no longer available"})
+		if errors.Is(err, model.ErrConsumptionChanged) {
+			c.AbortWithStatus(http.StatusGone)
 			return
 		}
+		c.AbortWithStatus(http.StatusForbidden)
+		return
 	}
 	respondCustomerExportDownload(c, job)
 }
@@ -226,6 +191,10 @@ func loadOwnedCustomerExport(c *gin.Context) (*model.CustomerExportJob, bool) {
 		respondCustomerExportError(c, err)
 		return nil, false
 	}
+	if job.JobType != model.CustomerExportJobTypeUsageLogs && job.JobType != model.CustomerExportJobTypeConsumption || !c.GetBool("admin_exports") && !job.SelfExport() {
+		respondCustomerExportError(c, model.ErrCustomerExportNotFound)
+		return nil, false
+	}
 	return job, true
 }
 
@@ -235,10 +204,6 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 		return
 	}
 	artifact := job.DecodeArtifact()
-	if job.JobType == model.CustomerExportJobTypeStatementArchive && (artifact == nil || len(artifact.Files) != 1) {
-		c.Status(http.StatusGone)
-		return
-	}
 	if artifact == nil || len(artifact.Files) == 0 {
 		common.ApiSuccess(c, gin.H{"files": []any{}, "empty_result": true, "generated_at": artifactGeneratedAt(artifact)})
 		return
@@ -252,21 +217,10 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 		ttl = customerExportDownloadTTL
 	}
 	label := model.CustomerDownloadLabel(c.Request.Context(), job.TargetUserId)
-	_, filenames := job.DownloadNames(artifact, label)
+	filenames := job.DownloadNames(artifact, label)
 	files := make([]gin.H, 0, len(artifact.Files))
 	for i, file := range artifact.Files {
-		var url string
-		var expiresAt int64
-		var err error
-		if job.JobType == model.CustomerExportJobTypeStatementArchive {
-			url, expiresAt, err = service.PresignStatementArchive(c.Request.Context(), job, ttl)
-			if errors.Is(err, service.ErrCustomerExportArchiveUnavailable) {
-				c.Status(http.StatusGone)
-				return
-			}
-		} else {
-			url, expiresAt, err = service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, filenames[i])
-		}
+		url, expiresAt, err := service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, filenames[i])
 		if err != nil {
 			common.ApiErrorMsg(c, "unable to issue download address")
 			return

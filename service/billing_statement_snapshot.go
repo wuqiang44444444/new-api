@@ -39,10 +39,6 @@ func appendPerCallBillingStatementSnapshot(relayInfo *relaycommon.RelayInfo, oth
 	appendBillingStatementIdentitySnapshotWithMode(other, relayInfo.OriginModelName, relayInfo.GetUpstreamModelName(), "per_call")
 }
 
-func appendBillingStatementIdentitySnapshot(other *model.LogOther, originModel string, upstreamModel string) {
-	appendBillingStatementIdentitySnapshotWithMode(other, originModel, upstreamModel, "")
-}
-
 func appendBillingStatementIdentitySnapshotWithMode(other *model.LogOther, originModel string, upstreamModel string, explicitMode string, frozenDenomination ...float64) map[string]any {
 	if other == nil {
 		return nil

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -143,4 +144,43 @@ func runScheduledArchive(ctx context.Context, task, runner string, inventory *mo
 		return err
 	}
 	return readErr
+}
+
+func monthMaintenanceBudget(ctx context.Context, b *dailyReportBudget) (context.Context, error) {
+	admit := func(ctx context.Context, wait time.Duration) error {
+		limit := time.Now().Add(wait)
+		for {
+			err := b.validationGate(ctx)
+			if !errors.Is(err, model.ErrDailyReportResourcePressure) || !time.Now().Before(limit) {
+				return err
+			}
+			if err := waitDailyReportBudget(ctx, reportObservationInterval); err != nil {
+				return err
+			}
+		}
+	}
+	// Initial calibration may coincide with live settlement traffic.
+	// No slot, snapshot or DDL lock has been acquired: allow another
+	// recovery window, still requiring consecutive healthy samples.
+	if err := admit(ctx, 4*reportRecoveryWait); err != nil {
+		return ctx, err
+	}
+	work := model.WithDailyReportBatchExecutor(ctx, func(c context.Context, run func(context.Context) error) error {
+		for {
+			err := executeSharedReportBatchWithin(c, b.validationGate, 2*time.Second, run)
+			if !errors.Is(err, errReportBatchDeferred) {
+				return err
+			}
+			if b.pressure || b.calibrating {
+				if err := admit(c, 2*reportRecoveryWait); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := waitDailyReportBudget(c, 100*time.Millisecond); err != nil {
+				return err
+			}
+		}
+	})
+	return work, nil
 }

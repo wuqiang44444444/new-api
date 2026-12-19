@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-08-18
+last-reviewed: 2026-12-19
 ---
 
 # Docs Index
@@ -10,6 +10,12 @@ last-reviewed: 2026-08-18
 
 让 AI、开发者和运维人员能够从统一入口找到 new-api 的项目背景、产品行为、当前架构、工程规则、
 运维流程和未完成事项，并明确当前事实、临时记录与历史归档的边界。
+
+## 现行设计入口
+
+- [架构决策索引](20-architecture/decisions/README.md) · [硬约束](00-context/硬约束.md) · [AI 编码指南](30-engineering/人工智能编码指南.md)
+- [使用日志与报表](10-product/使用日志与报表产品设计.md) · [启动流程](20-architecture/账单计费-日志与事后账单解耦架构.md) · [日报数据流](20-architecture/账单计费-报表日汇总架构.md)
+- [切换与恢复](40-operations/账单报表切换与恢复.md) · [目标环境验收](40-operations/目标环境验收清单.md)
 
 ## 放什么
 

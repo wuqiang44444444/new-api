@@ -1,11 +1,12 @@
 package controller
 
 import (
-"github.com/QuantumNous/new-api/service"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"

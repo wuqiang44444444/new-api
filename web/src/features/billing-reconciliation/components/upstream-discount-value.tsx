@@ -16,21 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useTranslation } from 'react-i18next'
-
-import { Button } from '@/components/ui/button'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
-
 import type { ProviderDiscount } from '../types'
-import {
-  formatShanghaiTimestamp,
-  upstreamDiscountLabel,
-  upstreamDiscountSourceLabel,
-} from '../upstream-reconciliation-utils'
+import { formatShanghaiTimestamp } from '../upstream-reconciliation-utils'
 
 export function UpstreamDiscountRanges(props: {
   start: number
@@ -61,37 +48,5 @@ export function UpstreamDiscountRanges(props: {
         </li>
       ))}
     </ul>
-  )
-}
-
-export function UpstreamDiscountValue({
-  discount,
-}: {
-  discount: ProviderDiscount | null
-}) {
-  const { t } = useTranslation()
-  if (discount?.changes?.length && discount.period_start) {
-    return (
-      <Popover>
-        <PopoverTrigger render={<Button variant='outline' size='xs' />}>
-          {t('Discounts by date')}
-        </PopoverTrigger>
-        <PopoverContent className='w-auto max-w-[calc(100vw-2rem)]'>
-          <UpstreamDiscountRanges
-            start={discount.period_start}
-            value={discount.value}
-            changes={discount.changes}
-          />
-        </PopoverContent>
-      </Popover>
-    )
-  }
-  return (
-    <>
-      {upstreamDiscountLabel(discount, t)}
-      <span className='text-muted-foreground block' data-table-text='secondary'>
-        {upstreamDiscountSourceLabel(discount, t)}
-      </span>
-    </>
   )
 }

@@ -52,7 +52,7 @@ func TestUpstreamBalanceRoutesEnforceRoleAndPermissionsWithoutChangingChannels(t
 	base := "https://unconnected.example"
 	channel := model.Channel{Name: "disabled balance channel", Type: 1, BaseURL: &base, Key: "sensitive-channel-key", Status: 2, Balance: 12.5, BalanceUpdatedTime: 123}
 	require.NoError(t, db.Create(&channel).Error)
-	require.NoError(t, model.SaveProviderURLGroupName(base, "Shared reconciliation name", 1))
+	require.NoError(t, db.Create(&model.ProviderURLGroupDisplayName{URLKey: base, Name: "Shared reconciliation name"}).Error)
 	engine := gin.New()
 	registerUpstreamBalanceRoutes(engine.Group("/api"))
 	for _, test := range []struct {

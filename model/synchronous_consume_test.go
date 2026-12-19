@@ -4,7 +4,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,5 +60,4 @@ func TestSynchronousFundingRollbackAndStatementGap(t *testing.T) {
 	var logs int64
 	require.NoError(t, db.Model(&Log{}).Count(&logs).Error)
 	assert.Zero(t, logs)
-	require.ErrorIs(t, checkStatementGaps(db, 7, naturalMonthStartAt(common.GetTimestamp())), ErrBillingStatementSourceIncomplete)
 }

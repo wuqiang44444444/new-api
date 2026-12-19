@@ -49,11 +49,7 @@ func cleanupCustomerExportTemporaryFiles(ctx context.Context) {
 // One context owns the entire read/write/upload lifetime. The monitor is
 // joined before the caller releases the slot, including on cancellation.
 func monitorCustomerExport(parent context.Context, job *model.CustomerExportJob, executor string) (context.Context, func()) {
-	limit := customerExportJobBudget
-	if job.JobType == model.CustomerExportJobTypeStatementArchive {
-		limit = 2 * time.Hour
-	}
-	budget, stopBudget := context.WithTimeout(parent, limit)
+	budget, stopBudget := context.WithTimeout(parent, customerExportJobBudget)
 	ctx, cancel := context.WithCancelCause(budget)
 	done := make(chan struct{})
 	go func() {
@@ -76,33 +72,6 @@ func monitorCustomerExport(parent context.Context, job *model.CustomerExportJob,
 		}
 	}()
 	return ctx, func() { cancel(context.Canceled); stopBudget(); <-done }
-}
-
-func customerExportSummaryGate(pressure *customerExportPressureTracker, job *model.CustomerExportJob, progress *model.CustomerExportProgress) func(context.Context) error {
-	if progress == nil {
-		progress = &model.CustomerExportProgress{}
-	}
-	return func(ctx context.Context) error {
-		// At most 500 candidates per 250ms, with every auxiliary read inside
-		// the batch timeout. No connection is held during either wait.
-		timer := time.NewTimer(250 * time.Millisecond)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-timer.C:
-			}
-			pressure.step(model.CustomerExportLogDatabasePressure())
-			if err := pressure.publishWaiting(ctx, job.JobID, job.Executor, progress); err != nil {
-				return err
-			}
-			if !pressure.degraded {
-				return nil
-			}
-			timer.Reset(customerExportPressurePause)
-		}
-	}
 }
 
 // Publish transitions before waiting, retaining counters and holding no connection

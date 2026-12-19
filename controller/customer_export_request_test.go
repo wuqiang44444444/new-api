@@ -13,7 +13,7 @@ import (
 func TestCustomerExportRequestPreservesExplicitZeroAndScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	ctx.Request = httptest.NewRequest("POST", "/", strings.NewReader(`{"job_type":"statement_details","start_timestamp":1000,"end_timestamp":2001,"token_id":0,"channel_id":3,"token_name":"key","group":"vip","request_id":"req","upstream_request_id":"up","username":"customer","model_name":"model","billing_mode":"per_second"}`))
+	ctx.Request = httptest.NewRequest("POST", "/", strings.NewReader(`{"job_type":"usage_logs","start_timestamp":1000,"end_timestamp":2001,"token_id":0,"channel_id":3,"token_name":"key","group":"vip","request_id":"req","upstream_request_id":"up","username":"customer","model_name":"model","billing_mode":"per_second"}`))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	got, ok := parseCustomerExportRequest(ctx)
 	require.True(t, ok)

@@ -60,22 +60,11 @@ func TestImmediateMailIsClaimedAheadOfUsageBacklog(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.Task{}, &model.TaskBillingDelivery{}))
-	prepareDailyReportExportTest(t)
-	period, err := model.ResolveUsageAnalyticsPeriod("day", now.In(model.UsageAnalyticsZone()).AddDate(0, 0, -2).Format(time.DateOnly), now.Unix())
-	require.NoError(t, err)
-	require.NoError(t, model.BuildUsageReportDay(ctx, period.Date, "export-fixture", "runner", nil))
-	report, err := model.PublishedUsageMailDay(ctx, period)
-	require.NoError(t, err)
-	require.Len(t, report.References, 1)
-	ref := report.References[0]
+	day := now.AddDate(0, 0, -2).Unix()
 	for _, kind := range []string{model.PlatformUsageReportMail, model.CustomerStatusReportMail} {
-		for i := range 3 {
-			generation := ref.Generation
-			if i == 2 {
-				generation = ""
-			}
+		for range 2 {
 			opened, err := model.OpenResourceAlert(ctx, model.ResourceAlertEpisode{
-				Resource: kind, OpenedAt: ref.Start, Subject: kind, UsageReportGeneration: generation,
+				Resource: kind, OpenedAt: day, Subject: kind,
 			}, []string{"ops@example.com"})
 			require.NoError(t, err)
 			require.True(t, opened)
@@ -102,8 +91,4 @@ func TestImmediateMailIsClaimedAheadOfUsageBacklog(t *testing.T) {
 		return nil
 	}))
 	assert.Equal(t, []string{model.CustomerStatusReportMail, model.CustomerStatusReportMail}, sent[4:])
-	var held int64
-	require.NoError(t, model.DB.Model(&model.ResourceAlertDelivery{}).
-		Where("status = ? AND stop_reason = ? AND next_attempt_at > ?", model.MailDeliveryRetryWait, "report_version_unavailable", now.Unix()).Count(&held).Error)
-	assert.EqualValues(t, 2, held)
 }

@@ -54,7 +54,14 @@ func resourceMailRecipientAllowed(ctx context.Context, episode model.ResourceAle
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, nil
 		}
-		return email == address && common.IsBareMailAddress(email), err
+		if err != nil || email != address || !common.IsBareMailAddress(email) {
+			return false, err
+		}
+		if episode.Resource != model.PersonalUsageReportMail {
+			return true, nil
+		}
+		risk, err := model.ConsumptionOwnershipRisk(ctx, model.DB, episode.OpenedAt, episode.OpenedAt+86400, episode.MailUserID)
+		return !risk, err
 	case model.WalletRiskMail, model.WalletSummaryMail:
 		recipients, err := model.FinanceMailRecipients(model.DB.WithContext(ctx))
 		return slices.Contains(recipients, address), err
@@ -128,19 +135,10 @@ func deliverResourceAlerts(now func() time.Time, send mailSendFunc) error {
 		state, next, stopReason := model.MailDeliveryStopped, int64(0), ""
 		episode, sendErr := model.GetResourceAlertEpisode(ctx, delivery.EpisodeID)
 		var allowed bool
+		// A report mail sends the body saved at enqueue time; later
+		// corrections of the day do not hold or change it (ADR-0026).
 		if sendErr == nil {
-			switch episode.Resource {
-			case model.PersonalUsageReportMail, model.PlatformUsageReportMail, model.CustomerStatusReportMail:
-				current, err := model.UsageReportMailVersionCurrent(ctx, episode)
-				sendErr = err
-				if err == nil && !current {
-					// Preserve the original outbox row and its deduplication key for cutover reconciliation.
-					state, next, stopReason = model.MailDeliveryRetryWait, at+int64((24*time.Hour).Seconds()), "report_version_unavailable"
-				}
-			}
-			if sendErr == nil && stopReason == "" {
-				allowed, sendErr = resourceMailRecipientAllowed(ctx, episode, delivery.Recipient)
-			}
+			allowed, sendErr = resourceMailRecipientAllowed(ctx, episode, delivery.Recipient)
 		}
 		cancel()
 		if allowed || sendErr != nil {

@@ -3,16 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import type { UsageAnalyticsPeriod, UsagePeriodKind } from './types'
-import { formatPeriodRange, shiftDate, shiftMonth } from './utils'
+import type { UsagePeriodKind } from './types'
+import { shiftDate, shiftMonth } from './utils'
 
 interface UsagePeriodPickerProps {
   period: UsagePeriodKind
   date: string
-  resolved: UsageAnalyticsPeriod | undefined
-  hideDailyRange?: boolean
-  onPeriodChange: (period: 'day' | 'week') => void
-  onMonthSelect?: () => void
+  onPeriodChange: (period: UsagePeriodKind) => void
   onDateChange: (date: string) => void
 }
 
@@ -27,9 +24,7 @@ export function UsagePeriodPicker(props: UsagePeriodPickerProps) {
     ? shiftMonth(props.date, 1)
     : shiftDate(props.date, step)
   let range = props.date
-  if (props.resolved) {
-    range = formatPeriodRange(props.resolved)
-  } else if (props.period === 'week') {
+  if (props.period === 'week') {
     const start = new Date(`${props.date}T00:00:00Z`)
     const monday = shiftDate(props.date, -((start.getUTCDay() + 6) % 7))
     range = `${monday} ~ ${shiftDate(monday, 6)}`
@@ -56,16 +51,14 @@ export function UsagePeriodPicker(props: UsagePeriodPickerProps) {
         >
           {t('Weekly')}
         </button>
-        {props.onMonthSelect && (
-          <button
-            type='button'
-            aria-pressed={monthly}
-            className={`px-3 py-1.5 text-sm ${monthly ? 'bg-primary text-primary-foreground' : ''}`}
-            onClick={props.onMonthSelect}
-          >
-            {t('Monthly')}
-          </button>
-        )}
+        <button
+          type='button'
+          aria-pressed={monthly}
+          className={`px-3 py-1.5 text-sm ${monthly ? 'bg-primary text-primary-foreground' : ''}`}
+          onClick={() => props.onPeriodChange('month')}
+        >
+          {t('Monthly')}
+        </button>
       </div>
       <Button
         variant='outline'
@@ -94,9 +87,7 @@ export function UsagePeriodPicker(props: UsagePeriodPickerProps) {
       >
         {t('Next period')}
       </Button>
-      {range && !(props.hideDailyRange && props.period === 'day') && (
-        <span className='text-muted-foreground text-sm'>{range}</span>
-      )}
+      {range && <span className='text-muted-foreground text-sm'>{range}</span>}
     </div>
   )
 }

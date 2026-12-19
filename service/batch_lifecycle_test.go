@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	azurebatch "github.com/QuantumNous/new-api/relay/channel/azurebatch"
-	"gorm.io/gorm"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	azurebatch "github.com/QuantumNous/new-api/relay/channel/azurebatch"
+	"gorm.io/gorm"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -144,10 +145,6 @@ func TestBatchCreateProgressSettlesAndDeliversBothFilesOnce(t *testing.T) {
 	assert.Equal(t, 2, data.Count)
 	assert.Equal(t, 20, data.Quota)
 	assert.Equal(t, 15, data.Tokens)
-	statement, err := model.GetBillingCustomerStatement(context.Background(), 1701, 1, common.GetTimestamp()+10, "api_key", 0, "", "")
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, statement.Summary.Requests)
-	assert.EqualValues(t, 20, statement.Summary.NetQuota)
 
 	require.NoError(t, progressBatchJob(context.Background(), job))
 	var count int64

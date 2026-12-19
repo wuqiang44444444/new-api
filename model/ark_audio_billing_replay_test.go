@@ -41,11 +41,10 @@ func TestArkAudioFrozenTariffReplaysActualTierAndUsage(t *testing.T) {
 			assert.Equal(t, tc.original, original)
 			frozen := frozenChargeReplay(log, parsed, facts)
 			require.Empty(t, frozen.Reason)
-			var metrics UsageAnalyticsMetrics
-			setUpstreamExpressionTokenMeter(&metrics, frozen, 1)
-			assert.EqualValues(t, 1584, metrics.InputTokens)
-			assert.EqualValues(t, 1336, metrics.CacheReadTokens)
-			assert.EqualValues(t, 2, metrics.OutputTokens)
+			assert.Equal(t, 1584.0, frozen.TokenInputs["p"]+frozen.TokenInputs["cr"]+frozen.TokenInputs["ai"]+frozen.TokenInputs["ai_cr"])
+			assert.Equal(t, 68.0, frozen.TokenInputs["cr"])
+			assert.Equal(t, 1268.0, frozen.TokenInputs["ai_cr"])
+			assert.Equal(t, 2.0, frozen.TokenInputs["c"])
 		})
 	}
 }

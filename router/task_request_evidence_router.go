@@ -12,9 +12,8 @@ const evidenceObjectRoute = "/:id/events/:event_id/object"
 func apiGzip() gin.HandlerFunc {
 	compress := gzip.Gzip(gzip.DefaultCompression)
 	return func(c *gin.Context) {
-		// Preserve evidence Content-Length and avoid compressing ZIP twice.
-		if c.FullPath() != "/api/task_request_evidence"+evidenceObjectRoute &&
-			c.FullPath() != "/api/billing/exports"+customerExportArchiveRoute {
+		// Preserve evidence Content-Length.
+		if c.FullPath() != "/api/task_request_evidence"+evidenceObjectRoute {
 			compress(c)
 		}
 	}

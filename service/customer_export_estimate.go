@@ -20,7 +20,6 @@ func customerExportEstimateReasons(language string, reasons []string) string {
 		model.BillingEstimateInvalidFacts:         {"Cannot calculate: invalid billing records", "无法计算：计费记录异常"},
 		model.BillingEstimateAuxiliaryCharge:      {"Cannot calculate: historical surcharge conversion is unverified", "无法计算：附加费历史换算依据未核实"},
 		model.BillingEstimateAmountOutOfRange:     {"Cannot calculate: amount out of range", "无法计算：金额超出范围"},
-		model.BillingEstimateTestAmountPending:    {"Channel test amount pending", "渠道测试金额待核算"},
 		model.BillingEstimateCombinationLimit:     {"Cannot calculate: combined row details unavailable", "无法计算：合并行缺少折扣明细"},
 	}
 	index := 0

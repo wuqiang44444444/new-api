@@ -1,13 +1,17 @@
 package model
 
-import "github.com/QuantumNous/new-api/common"
+import (
+	"encoding/json"
+
+	"github.com/QuantumNous/new-api/common"
+)
 
 // usageConsumeResult projects the persisted final stream evidence, independently
 // of its charge. Legacy/non-stream consumes retain their existing success meaning.
 // Only controlled terminal reasons and exact adapter tokens classify failures;
 // soft error counts and arbitrary error text do not prove generation failure.
-func usageConsumeResult(row usageLogRow) string {
-	raw, recorded := row.other["stream_status"]
+func usageConsumeResult(other map[string]json.RawMessage) string {
+	raw, recorded := other["stream_status"]
 	if !recorded {
 		return usageResultSuccess
 	}

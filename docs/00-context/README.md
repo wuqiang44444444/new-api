@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-08-18
+last-reviewed: 2026-12-19
 ---
 
 # 00-context — 项目上下文
@@ -21,7 +21,7 @@ last-reviewed: 2026-08-18
 ## 当前文档
 
 1. [硬约束](硬约束.md)：任何任务首先核对的禁止事项与不变量。
-2. [术语表](术语表.md)：NEWAPI 原生能力、Seedance Link、客户模型、Channel、协议、任务和素材等概念。
+2. [术语表](术语表.md)：NEWAPI 原生能力、Seedance Link、客户模型、Channel、协议、任务、素材、消费身份和报表覆盖等概念。
 3. [项目简报](项目简报.md)：项目定位、用户、价值和范围。
 4. [需求清单](需求清单.md)：产品必须提供的能力与非功能要求。
 

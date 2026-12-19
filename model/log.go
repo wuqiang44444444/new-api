@@ -99,7 +99,7 @@ func ensureLogRequestId(log *Log) {
 
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
-	return trackBillingStatementLogWriteFailure(log, writeObservedLog(log))
+	return writeObservedLog(log)
 }
 
 func clickHouseLogOrder(prefix string) string {
@@ -151,7 +151,7 @@ func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 		order = clickHouseLogOrder("")
 	}
 	ctx := context.WithValue(context.Background(), archiveLogScopeKey{}, archiveLogScope{filter: LogFilter{TokenID: tokenId}, limit: common.MaxRecentItems, byID: true})
-	source, closeSource, err := archiveReadDB(ctx, LOG_DB, "logs", 0, 0, 0, nil)
+	source, closeSource, err := archiveReadDB(ctx, LOG_DB, 0, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -807,14 +807,6 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	tx.Where("type = ?", LogTypeConsume).Scan(&token)
 	return token
-}
-
-func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
-	var total int64
-	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&total).Error; err != nil {
-		return 0, err
-	}
-	return total, nil
 }
 
 func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {

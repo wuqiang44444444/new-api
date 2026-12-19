@@ -40,23 +40,3 @@ func signedStatementEventQuota(quota int64, refund bool) int64 {
 	}
 	return quota
 }
-
-// RecordedAmountsOnly hides unsupported amounts in already-published versions
-// without changing the frozen projection or archived exports.
-func (s *BillingCustomerStatement) RecordedAmountsOnly() {
-	if s.RecordedOriginalAmounts {
-		return
-	}
-	s.OriginalQuota, s.DiscountQuota = nil, nil
-	for i := range s.Groups {
-		group := &s.Groups[i]
-		group.OriginalQuota, group.DiscountQuota = nil, nil
-		for j := range group.Models {
-			group.Models[j].OriginalQuota, group.Models[j].DiscountQuota = nil, nil
-		}
-	}
-	for i := range s.DiscountCombinations {
-		combo := &s.DiscountCombinations[i]
-		combo.OriginalKnown, combo.OriginalQuota, combo.DiscountQuota = false, nil, nil
-	}
-}

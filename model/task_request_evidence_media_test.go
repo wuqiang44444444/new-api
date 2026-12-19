@@ -1,10 +1,11 @@
 package model
 
 import (
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestIndependentEvidenceWindowContract(t *testing.T) {

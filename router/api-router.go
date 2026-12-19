@@ -367,17 +367,12 @@ func SetApiRouter(router *gin.Engine) {
 		errorLogRoute := apiRouter.Group("/error_log")
 		errorLogRoute.GET("/", middleware.AdminAuth(), controller.GetErrorLogs)
 
-		billingRoute := apiRouter.Group("/billing")
-		billingRoute.GET("/self", middleware.UserAuth(), controller.GetUserBillingStatement)
-		billingRoute.GET("/self/breakdown", middleware.UserAuth(), controller.GetUserBillingStatementBreakdown)
-		registerBillingReconciliationRoutes(apiRouter)
-		registerUsageAnalyticsRoutes(apiRouter)
+		registerConsumptionRoutes(apiRouter)
 		registerUpstreamBalanceRoutes(apiRouter)
 
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())
 		{
-			systemTaskRoute.POST("/log-cleanup", controller.CreateLogCleanupSystemTask)
 			systemTaskRoute.POST("/evidence-cleanup", controller.CreateEvidenceCleanupSystemTask)
 			systemTaskRoute.GET("/list", controller.ListSystemTasks)
 			systemTaskRoute.DELETE("/history", controller.DeleteSystemTaskHistory)

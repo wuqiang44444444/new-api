@@ -12,7 +12,7 @@ import (
 )
 
 func TestCustomerExportInternalErrorsDoNotReachClient(t *testing.T) {
-	for _, handle := range []func(*gin.Context, error){respondCustomerExportError, respondBillingStatementVersionError} {
+	for _, handle := range []func(*gin.Context, error){respondCustomerExportError} {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		handle(c, errors.New("database error containing private query details"))

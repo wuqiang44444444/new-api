@@ -10,11 +10,6 @@ import (
 // Pagination bounds memory, not the amount of business history we can explain.
 // Any failed/cancelled read fails the caller instead of certifying a partial scan.
 func countBillingStatementRefundReferences(ctx context.Context, userID, tokenID int, ids []int64) (map[int64]int, error) {
-	// Only the background comparison has a private read-only transaction.
-	// Its repeatable snapshot replaces the live cache and revision counters.
-	if snapshot, ok := ctx.Value(billingComparisonSnapshotKey{}).(*billingComparisonSnapshot); ok {
-		return snapshot.countRefunds(ctx, userID, tokenID, ids)
-	}
 	if BillingStatementsPaused() {
 		return nil, ErrBillingStatementMaintenanceActive
 	}
@@ -32,7 +27,7 @@ func scanBillingStatementRefundReferences(ctx context.Context, userID, tokenID i
 	for _, id := range ids {
 		counts[id] = 0
 	}
-	source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: LogFilter{TokenID: tokenID, Type: LogTypeRefund}}), usageReportLogDB(ctx), "logs", 0, 0, userID, nil)
+	source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: LogFilter{TokenID: tokenID, Type: LogTypeRefund}}), usageReportLogDB(ctx), 0, 0, userID)
 	if err != nil {
 		return nil, err
 	}

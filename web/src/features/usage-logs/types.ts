@@ -376,7 +376,6 @@ export interface LogOtherData {
     cache_read_tokens: number
     cache_write_tokens: number
   }
-  billing_unit_prices?: BillingUnitPrice[] | null
   billing_explanation?: {
     current_quota_conversion?: boolean
     lines: Array<{
@@ -641,12 +640,6 @@ export interface TaskArtifactsResponse {
 export interface GetLogsParams {
   page_snapshot?: string
   page_total?: 'defer' | 'count' | 'last'
-  group_funds?: boolean
-  fund_group?: string
-  report_version?: string
-  billing_statement?: boolean
-  user_id?: number
-  billing_mode?: string
   p?: number
   page_size?: number
   type?: number
@@ -662,15 +655,6 @@ export interface GetLogsParams {
   upstream_request_id?: string
 }
 
-export type BillingFundGroup = {
-  key: string
-  date: string
-  model_name: string
-  request_id?: string
-  event_count: number
-  net_quota: number
-}
-
 export interface GetLogsResponse {
   success: boolean
   message?: string
@@ -682,8 +666,6 @@ export interface GetLogsResponse {
     start_timestamp?: number
     end_timestamp?: number
     detail_refs?: string[]
-    fund_groups?: BillingFundGroup[]
-    quota?: number
     items: UsageLog[] | MidjourneyLog[] | TaskLog[]
     total: number
     page: number
@@ -695,9 +677,6 @@ export interface GetLogStatsParams {
   mode?: 'summary'
   range_count?: boolean
   resolved_log_range?: boolean
-  billing_statement?: boolean
-  user_id?: number
-  billing_mode?: string
   type?: number
   username?: string
   token_name?: string
@@ -753,8 +732,6 @@ export interface GetTaskLogsParams {
 export interface FetchLogsConfig {
   pageSnapshot?: string
   pageTotal?: GetLogsParams['page_total']
-  groupFunds?: boolean
-  fundGroup?: string
   signal?: AbortSignal
   logCategory: LogCategory
   isAdmin: boolean
@@ -780,11 +757,4 @@ export interface UserInfo {
   aff_count?: number
   aff_quota?: number
   remark?: string
-}
-
-export type BillingUnitPrice = {
-  label: string
-  unit: string
-  unit_price_usd: number
-  unit_price_quantity: number
 }

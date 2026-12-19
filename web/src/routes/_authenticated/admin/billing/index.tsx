@@ -19,16 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
 
-import {
-  AdminBillingReconciliation,
-  type AdminBillingSearch,
-} from '@/features/billing-reconciliation'
+import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-page'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 // section 兼容旧地址中的 upstream_url：路由层仍解析它，页面组件将其并入
 // 统一的上游对账视图。
 const adminBillingSearchSchema = z.object({
+  period: z.enum(['day', 'week', 'month']).optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+
   section: z
     .enum(['customer', 'upstream', 'upstream_url'])
     .optional()
@@ -38,23 +41,6 @@ const adminBillingSearchSchema = z.object({
     .regex(/^\d{4}-\d{2}$/)
     .optional(),
   userId: z.number().positive().optional(),
-  reportVersion: z.string().max(1024).optional(),
-  dimension: z.enum(['api_key', 'channel']).optional().catch('api_key'),
-  customerSearch: z.string().max(100).optional(),
-  customerQuality: z
-    .enum(['all', 'complete', 'partial'])
-    .optional()
-    .catch('all'),
-  customerSortBy: z
-    .enum(['net_quota', 'requests', 'original_quota', 'username'])
-    .optional()
-    .catch('net_quota'),
-  customerSortOrder: z.enum(['asc', 'desc']).optional().catch('desc'),
-  customerPage: z.number().int().positive().optional().catch(1),
-  customerPageSize: z
-    .union([z.literal(10), z.literal(20), z.literal(50), z.literal(100)])
-    .optional()
-    .catch(20),
 })
 
 export const Route = createFileRoute('/_authenticated/admin/billing/')({
@@ -73,19 +59,26 @@ function AdminBillingRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
 
-  const handleSearchChange = (
-    patch: Partial<AdminBillingSearch>,
-    replace = false
-  ) =>
-    navigate({
-      search: (current) => ({ ...current, ...patch }),
-      replace,
-    })
-
   return (
-    <AdminBillingReconciliation
-      search={search}
-      onSearchChange={handleSearchChange}
+    <ConsumptionPage
+      view={
+        search.section === 'upstream' || search.section === 'upstream_url'
+          ? 'upstream'
+          : 'admin'
+      }
+      period={search.period ?? 'month'}
+      date={search.date ?? (search.month ? `${search.month}-01` : undefined)}
+      customer={search.userId}
+      onChange={(period, date, view) =>
+        navigate({
+          search: (current) => ({
+            ...current,
+            period,
+            date,
+            section: view === 'upstream' ? 'upstream' : 'customer',
+          }),
+        })
+      }
     />
   )
 }

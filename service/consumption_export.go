@@ -1,0 +1,323 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+)
+
+// Persist alongside a private part only after upload succeeds. This structure
+// never crosses the HTTP boundary or accepts an old statement cursor.
+type ConsumptionExport struct {
+	Version   int
+	Selection model.ConsumptionSelection
+	Language  string
+	Cursor    model.ConsumptionCursor
+	Done      bool
+	Parts     int
+}
+
+func StartConsumptionExport(ctx context.Context, r model.ConsumptionReader, actor int, f model.ConsumptionFilter, now int64, lang string) (ConsumptionExport, error) {
+	if lang != "en" && lang != "zh" {
+		return ConsumptionExport{}, model.ErrConsumptionScope
+	}
+	s, err := r.Select(ctx, actor, f, now)
+	if err != nil {
+		return ConsumptionExport{}, err
+	}
+	if err = r.Validate(ctx, actor, s, true); err != nil {
+		return ConsumptionExport{}, err
+	}
+	return ConsumptionExport{Version: 3, Selection: s, Language: lang}, nil
+}
+
+// One execution shares the existing export admission policy and a bounded
+// name cache. The caller discards the entire private part on any error.
+type ConsumptionCSV struct {
+	currency customerExportScopeColumns
+	reader   model.ConsumptionReader
+	policy   customerStatementExportPolicy
+	names    model.ConsumptionNames
+}
+
+// WritePart uses only its own staging directory. No partial file is
+// returned on failure. The existing worker uploads and releases the part.
+func (w *ConsumptionCSV) WritePart(ctx context.Context, actor int, state ConsumptionExport, workDir string) (ConsumptionExport, model.CustomerExportArtifactFile, string, error) {
+	empty := model.CustomerExportArtifactFile{}
+	if w.currency.Currency == "" || w.currency.QuotaPerUnit <= 0 || w.currency.CurrencyRate <= 0 || math.IsNaN(w.currency.QuotaPerUnit) || math.IsInf(w.currency.QuotaPerUnit, 0) || math.IsNaN(w.currency.CurrencyRate) || math.IsInf(w.currency.CurrencyRate, 0) {
+		return state, empty, "", model.ErrConsumptionScope
+	}
+	if state.Version != 3 || state.Done || (state.Language != "en" && state.Language != "zh") {
+		return state, empty, "", model.ErrConsumptionScope
+	}
+	if err := w.reader.Validate(ctx, actor, state.Selection, true); err != nil {
+		return state, empty, "", err
+	}
+	if err := w.policy.waitForAdmission(ctx); err != nil {
+		return state, empty, "", err
+	}
+	budget, err := w.policy.diskBudget(ctx, workDir)
+	if err != nil || budget <= 0 {
+		return state, empty, "", errCustomerStatementExportPressure
+	}
+	dir, err := os.MkdirTemp(workDir, "consumption-")
+	if err != nil {
+		return state, empty, "", err
+	}
+	writer, err := newCustomerExportCsvWriter(dir, "consumption-v2", min(budget, statementScopedPartBytes))
+	if err != nil {
+		_ = os.Remove(dir)
+		return state, empty, "", err
+	}
+	writer.shardIndex, writer.statementPart = state.Parts, true
+	keep := false
+	defer func() {
+		if !keep {
+			writer.Cleanup()
+		}
+	}()
+	next := state
+	if err := w.writeRows(ctx, actor, &next, writer); err != nil {
+		return state, empty, "", err
+	}
+	files, paths, _, _, err := writer.Finish()
+	if err != nil {
+		return state, empty, "", err
+	}
+	if err := w.reader.Validate(ctx, actor, state.Selection, true); err != nil {
+		return state, empty, "", err
+	}
+	keep = true
+	next.Parts++
+	return next, files[0], paths[0], nil
+}
+
+func (w *ConsumptionCSV) writeRows(ctx context.Context, actor int, next *ConsumptionExport, writer *customerExportCsvWriter) error {
+	s := next.Selection
+	lang := reportLanguage(next.Language)
+	upstream, detail := s.Filter.View == "upstream", s.Filter.Group == "detail"
+	writer.header, _ = lang.record(model.ConsumptionRow{}, upstream, detail, w.currency)
+	for _, d := range s.Calendar {
+		row := make([]string, len(writer.header))
+		row[0], row[1], row[2] = lang.label("Coverage", "覆盖"), model.ConsumptionDateText(d.Day), lang.status(d)
+		if err := writer.AppendRecord(row); err != nil {
+			return err
+		}
+	}
+	limit := statementScopedPartRows
+	if w.policy.partRows > 0 {
+		limit = min(limit, w.policy.partRows)
+	}
+	written := 0
+	for written < limit {
+		if written > 0 {
+			if err := w.policy.waitForAdmission(ctx); err != nil {
+				return err
+			}
+		}
+		started := time.Now()
+		rate := max(1, w.policy.currentRate())
+		page, _, err := w.reader.Read(model.WithLowPriorityDailyReport(ctx), actor, s, next.Cursor, min(limit-written, statementExportMaxPageRows, max(1, rate/8)), &w.names)
+		if err != nil {
+			return err
+		}
+		full := false
+		for _, row := range page.Rows {
+			_, values := lang.record(row, upstream, detail, w.currency)
+			err := writer.AppendRecord(values)
+			if errors.Is(err, errCustomerStatementExportPartFull) && written > 0 {
+				full = true
+				break
+			}
+			if err != nil {
+				return err
+			}
+			written++
+			next.Cursor = row.After
+
+		}
+		if delay := time.Duration(len(page.Rows))*time.Second/time.Duration(rate) - time.Since(started); delay > 0 {
+			if err := waitDailyReportBudget(ctx, delay); err != nil {
+				return err
+			}
+		}
+		if full {
+			return nil
+		}
+		if !page.More {
+			next.Done = true
+			return nil
+		}
+	}
+	return nil
+}
+
+type reportLanguage string
+
+func (l reportLanguage) label(en, zh string) string {
+	if l == "zh" {
+		return zh
+	}
+	return en
+}
+func (l reportLanguage) status(d model.ConsumptionDate) string {
+	status := d.Status
+	if l == "zh" {
+		status = map[string]string{"not_started": "未开始", "building": "计算中", "published": "已发布"}[status]
+	}
+	if d.Gap || d.Restricted {
+		status += l.label(" / incomplete", " / 范围不完整")
+	}
+	if d.Unassigned > 0 {
+		status += fmt.Sprintf(l.label(" / pending settlement %d", " / 待结算 %d 笔"), d.Unassigned)
+	}
+	if d.Failed {
+		status += l.label(" / interrupted", " / 执行中断")
+	}
+	return status
+}
+func reportNumber[T int64 | float64](n *T) string {
+	if n == nil {
+		return ""
+	}
+	return fmt.Sprint(*n)
+}
+
+// Exports freeze this display conversion at acceptance. It never changes
+// the settled integer amounts or the totals in the resumable cursor.
+func consumptionCurrency() customerExportScopeColumns {
+	currency := operation_setting.GetQuotaDisplayType()
+	rate := operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+	switch currency {
+	case operation_setting.QuotaDisplayTypeTokens:
+		currency, rate = "USD", 1
+	case operation_setting.QuotaDisplayTypeCustom:
+		currency = operation_setting.GetCurrencySymbol()
+	}
+	return customerExportScopeColumns{Currency: currency, CurrencyRate: rate, QuotaPerUnit: common.QuotaPerUnit}
+}
+
+// CSV and mail use the same allowlist. Numeric cells preserve a known zero.
+var consumptionMetricLabels = map[string]struct{ en, zh string }{
+	"input":          {"Input tokens", "输入 token"},
+	"output":         {"Output tokens", "输出 token"},
+	"read":           {"Cache read", "缓存读取"},
+	"write":          {"Cache write", "缓存写入"},
+	"audio_read":     {"Cached audio tokens", "音频缓存读取 Token"},
+	"write_5m":       {"Write · 5m", "缓存写入 · 5 分钟"},
+	"write_30m":      {"Write · 30m", "缓存写入 · 30 分钟"},
+	"write_1h":       {"Write · 1h", "缓存写入 · 1 小时"},
+	"write_12h":      {"Write · 12h", "缓存写入 · 12 小时"},
+	"image_input":    {"Image input tokens", "输入图片 Token"},
+	"image_output":   {"Image output tokens", "输出图片 Token"},
+	"audio_input":    {"Audio input tokens", "输入音频 Token"},
+	"audio_output":   {"Audio output tokens", "输出音频 Token"},
+	"reasoning":      {"Reasoning tokens", "推理 Token"},
+	"image_read":     {"Cached image tokens", "图片缓存读取 Token"},
+	"images":         {"Images", "图片张数"},
+	"token_hours":    {"Token hours", "Token·小时"},
+	"seconds_micros": {"Duration (µs)", "时长（微秒）"},
+	"task_tokens":    {"Task tokens", "任务 Token"},
+}
+
+func (l reportLanguage) record(row model.ConsumptionRow, upstream, detail bool, currency customerExportScopeColumns) (keys, values []string) {
+	add := func(key, value string) { keys = append(keys, key); values = append(values, exportCsvCellGuard(value)) }
+	id := func(n int64) string {
+		if n == 0 {
+			return ""
+		}
+		return strconv.FormatInt(n, 10)
+	}
+	add(l.label("Record", "记录"), l.label("Consumption", "消费"))
+	date := ""
+	if row.Day > 0 {
+		date = model.ConsumptionDateText(row.Day)
+	}
+	add(l.label("Date", "归属日"), date)
+	amount := func(q *int64) string { return exportCurrencyAmount(reportNumber(q), currency) }
+	add(l.label("Status", "状态"), "")
+	add(l.label("Reference", "定位"), row.Reference)
+	add(l.label("Completed (Unix)", "完成时间（Unix）"), id(row.FinishedAt))
+	add(l.label("Customer ID", "客户 ID"), id(int64(row.UserID)))
+	add(l.label("Customer", "客户"), row.Customer)
+	add(l.label("App ID", "应用 ID"), id(int64(row.AppID)))
+	add("Key ID", id(int64(row.TokenID)))
+	add("Key", row.TokenName)
+	add(l.label("Model", "模型"), row.Model)
+	add(l.label("Billing mode", "计费方式"), row.Mode)
+	add(l.label("Unit", "单位"), row.Unit)
+	c := row.Charge
+	if c == nil {
+		c = &model.ConsumptionAmounts{}
+	}
+	unit := " (" + currency.Currency + ")"
+	add(l.label("Amount before discount", "折前金额")+unit, amount(c.Original))
+
+	add(l.label("Amount paid", "实付金额")+unit, amount(c.Final))
+	add(l.label("Missing original", "缺折前金额"), id(c.MissingOriginal))
+
+	add(l.label("Missing final", "缺最终金额"), id(c.MissingAmount))
+	if detail {
+		add(l.label("Price expression", "价格表达式"), c.Expression)
+		add(l.label("Contract ID", "合同 ID"), id(c.ContractID))
+		add(l.label("Contract version", "合同版本"), id(c.ContractVersion))
+	}
+	add(l.label("Contract ratio", "合同倍率"), reportNumber(c.ContractRatio))
+	add(l.label("Group ratio", "分组倍率"), reportNumber(c.GroupRatio))
+	add(l.label("Charged images", "计费图片数"), reportNumber(c.ChargedImages))
+	usage := func(prefix string, u *model.ConsumptionUsage, present bool) {
+		calls := ""
+		if u == nil {
+			u = &model.ConsumptionUsage{}
+		} else if present {
+			calls = reportNumber(&u.Calls)
+		}
+		if present {
+			add(prefix+l.label("rows", "贡献行数"), reportNumber(&u.Rows))
+		} else {
+			add(prefix+l.label("rows", "贡献行数"), "")
+		}
+		add(prefix+l.label("calls", "调用次数"), calls)
+		add(prefix+l.label("pending", "待处理"), id(u.Pending))
+		add(prefix+l.label("Calls without quantities", "仅记录调用次数"), id(u.MissingUsage))
+		for _, metric := range model.ConsumptionMetrics() {
+			value := ""
+			if n, ok := u.Values[metric]; ok {
+				value = n.String()
+			}
+			label := consumptionMetricLabels[metric]
+			add(prefix+l.label(label.en, label.zh), value)
+		}
+	}
+	usage(l.label("Customer ", "客户 "), row.Usage, row.Usage != nil)
+	if upstream {
+		u := row.Upstream
+		var meters *model.ConsumptionUsage
+		if u == nil {
+			u = &model.ConsumptionUpstream{}
+		} else {
+			meters = &u.Usage
+		}
+		add(l.label("Channel", "渠道"), id(int64(u.ChannelID)))
+		add(l.label("Address", "地址"), u.Address)
+		add(l.label("Provider model", "上游模型"), u.Provider)
+		add(l.label("Protocol", "协议"), u.Protocol)
+		add(l.label("Receipt status", "回执状态"), u.ReceiptStatus)
+		add(l.label("Upstream completion (Unix)", "上游完成时间（Unix）"), id(u.FinishedAt))
+		paired := ""
+		if meters != nil {
+			paired = reportNumber(&u.Paired)
+		}
+		add(l.label("Paired", "配对"), paired)
+		usage(l.label("Upstream ", "上游 "), meters, u.Present)
+	}
+	return keys, values
+}

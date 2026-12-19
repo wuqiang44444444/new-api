@@ -248,10 +248,7 @@ func InitLogDB() (err error) {
 			if err := MigrateErrorEvents(); err != nil {
 				return err
 			}
-			if err := migrateBillingStatementLogIndex(LOG_DB); err != nil {
-				return err
-			}
-			return prepareLocalReportMonths()
+			return initializeLogStore()
 		}
 		return
 	}
@@ -344,6 +341,9 @@ func is64BitIntegerType(dbType common.DatabaseType, dataType string) bool {
 }
 
 func migrateDB() error {
+	if err := checkConsumptionEvidenceTables(DB); err != nil {
+		return err
+	}
 	if err := migrateTokenKeyUniqueness(DB); err != nil {
 		return err
 	}
@@ -378,7 +378,6 @@ func migrateDB() error {
 		&LoginEncryptionKey{},
 		&Redemption{},
 		&Ability{},
-		&Log{},
 		&Midjourney{},
 		&TopUp{},
 		&QuotaData{}, &quotaDataFlushReceipt{},
@@ -458,7 +457,7 @@ func migrateDB() error {
 	if err := backfillChannelAssetScopeIdentities(); err != nil {
 		return err
 	}
-	if err := MigrateDailyReports(DB); err != nil {
+	if err := DB.AutoMigrate(&UpstreamUsageReceipt{}, &UpstreamUsageBinding{}); err != nil {
 		return err
 	}
 	if err := migrateBillingReconciliationDB(); err != nil {
@@ -467,7 +466,7 @@ func migrateDB() error {
 	if err := migrateCustomerExportDB(); err != nil {
 		return err
 	}
-	if err := migrateBillingStatementVersionDB(); err != nil {
+	if err := migrateBillingEvidenceDB(); err != nil {
 		return err
 	}
 	if err := migrateFunCloudProtocolNames(); err != nil {
@@ -519,10 +518,7 @@ func migrateLOGDB() error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return migrateClickHouseLogDB()
 	}
-	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
-		return err
-	}
-	return migrateBillingStatementLogIndex(LOG_DB)
+	return initializeLogStore()
 }
 
 func migrateClickHouseLogDB() error {

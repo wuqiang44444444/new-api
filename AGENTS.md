@@ -104,11 +104,19 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 - 开发过程中，除非用户针对当前任务主动、明确授权，否则不得在 `docs/60-marketing/` 或 `docs/70-research/` 下创建、修改、删除、移动、重命名、格式化或自动同步任何文档。一般性的“更新文档”“维护 docs”或事实收敛请求不构成该授权；只读检查不受影响。
 
 - 架构事实写入 `20-architecture/`，产品行为写入 `10-product/`，工程步骤写入 `30-engineering/`，运维流程写入 `40-operations/`，临时实施记录写入 `50-planning/` 或 `80-dev/`。
-- ADR 编号创建后永不重排、复用或回填缺号。新决策取代旧决策时，保留旧文件并更新为 `status: superseded`，同时填写 `superseded-by`。
+- ADR 编号创建后永不重排、复用或回填缺号。新决策取代旧决策时，保留旧文件并更新为 `status: superseded`，同时填写 `superseded-by`。同一主题只维护[现行决策](docs/20-architecture/decisions/README.md)，被合并的原编号只留直达现行决定的引用。
 - 架构文档必须按当前边界、职责、数据/控制流和不变量组织，不得记录实施流水。
 - 未完成真实 Provider、账单、外部数据库和灰度验证的能力，不得写成生产已发布。
 
 ### Common Code Quality
+
+**先解决根因，避免逐层加码**
+
+- 遇到同一问题反复修补时，先沿实际调用链找出耦合根因，比较删除、合并、替换现有机制的方案。
+  新增校验、状态、锁、重试或扫描前，说明它独立防止的具体故障、已有机制为何不足及最坏成本。
+- 用一次最小业务变更检查影响范围。无关对象不应参与重算、核验或失效。共享输入可以共读，
+  只有必须同时生效的结果才联合提交。替换机制要明确旧职责去向、退出条件及回归验证。
+- 同一问题的讨论、评审、取舍和验收更新到原方案，不另起平行方案。详见[设计与重构评审](docs/30-engineering/人工智能编码指南.md#设计与重构评审)。
 
 **NEWAPI 原生代码最小入侵（最高优先级硬约束）：**
 
@@ -248,6 +256,15 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
 - Task 和资金按 `user_id + app_id` 隔离。本站托管素材与组按 `user_id` 隔离。上游素材库不建立平台所有权，
   由受信应用自行管理其 Provider opaque ID。Channel 默认素材组 ID 是渠道基础设施配置，不是客户资源。
 - 主数据库是合同、Task、资金、资源和授权的持久化事实源；Redis、进程缓存和前端状态必须可重建，不得成为唯一权威。
+
+**事后报表开发原则**
+
+- 遵守[硬约束第 4.1 节](docs/00-context/硬约束.md#41-在线资金日志写入与事后账单)和 [ADR-0031](docs/20-architecture/decisions/0031-账单报表只汇总展示与导出.md)。billings 是计费结果的只读统计系统。无条件接受计费系统已经持久化的业务事实，只负责读取、归类、汇总、展示和导出。不判断、不修正、不补算任何原始计费数据。
+- 报表需求不得改动调用、协议、计费、资金、投递及其日志字段。在线路径不访问报表、不补字段、不发消息、不唤醒作业。累计消费校正和视频创建资金保障属于计费。回执获取、同步、绑定在报表之外完成。
+- 客户取计费采用且已记录的计量，上游取实际报告量，二者不相互补齐。金额、计费方式、单位、旧任务同样直接读，缺失留空，保留明确零。价格表达式只作原文字符串。历史未记原文时仅首次写明细可取对应管理员配置，随后冻结。客户只见“价格表达式”。不得执行表达式、换算或推导计费方式。
+- 初算、T+2 非日志补读和待办恢复共用消费身份、写入入口、调度和预算。只验证报表去重、读取覆盖、日月加总和访问权限。月报只合并已发布日报。单笔变化不重扫大客户、不影响无关客户。导出使用独立读取连接，权限和版本范围不变。
+- 只留必要结果，保留已记倍率、合同 ID 和版本，不保存匹配价、档位、优惠额、复算材料、核验过程或重复展示数据。缺陷重算仅按硬约束限定范围和原预算处理。
+- **删除边界**限于确认无依赖的报表专属派生对象。迁移、重算、测试、回退和清退均严禁删除或清空 `logs`、计费及其他原始业务表、记录、分区和归档。共享、唯一证据或用途不明的对象一律保留。
 
 **Billing expression system:** When working on tiered/dynamic billing (expression-based pricing), MUST read `pkg/billingexpr/expr.md` first. It documents the design philosophy, expression language, full architecture, token normalization rules, quota conversion, and expression versioning. All billing expression changes must follow that document.
 

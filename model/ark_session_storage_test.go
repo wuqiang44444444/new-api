@@ -89,7 +89,6 @@ func TestArkSessionLocalStorageReservesAndSettlesClosedHours(t *testing.T) {
 			assert.Equal(t, 68, saved.HeldQuota)
 			require.NoError(t, DB.First(&user, user.Id).Error)
 			assert.Equal(t, 895, user.Quota)
-			require.ErrorIs(t, verifyArkCacheStatementSource(DB, user.Id, hour, hour+3600), ErrBillingStatementSourceIncomplete)
 
 			require.NoError(t, SettleArkPrefixCache(ctx, round.ID, hour+3599))
 			var evidence []ArkPrefixCacheHour
@@ -106,7 +105,8 @@ func TestArkSessionLocalStorageReservesAndSettlesClosedHours(t *testing.T) {
 			assert.Equal(t, 34, evidence[0].Quota)
 			require.NoError(t, DeliverArkPrefixCacheLog(ctx, evidence[0].ID, hour+3600))
 			require.NoError(t, DeliverArkSessionLog(ctx, round.ID))
-			require.NoError(t, verifyArkCacheStatementSource(DB, user.Id, hour, hour+3600))
+			require.NoError(t, DB.First(&evidence[0], evidence[0].ID).Error)
+			assert.Positive(t, evidence[0].DeliveredAt)
 			if test.unknownDelete {
 				require.NoError(t, BeginArkPrefixCacheDelete(ctx, saved, hour+3610))
 				require.NoError(t, ObserveArkCacheAbsent(ctx, round.ID, hour+3620))
@@ -192,11 +192,14 @@ func TestArkSessionStorageFreezesPublishedExpressionPerWrite(t *testing.T) {
 	require.NoError(t, DB.First(&key, key.Id).Error)
 	assert.Equal(t, 940, user.Quota)
 	assert.Equal(t, 940, key.RemainQuota)
-	_, summary, err := GetUserBillingStatement(user.Id, hour, hour+3599, key.Id, name)
-	require.NoError(t, err)
-	assert.EqualValues(t, 60, summary.NetQuota)
-	assert.Zero(t, summary.Requests)
-	assert.Zero(t, summary.TotalTokens)
+	var events []Log
+	require.NoError(t, LOG_DB.Where("user_id=?", user.Id).Find(&events).Error)
+	require.Len(t, events, 2)
+	assert.Equal(t, 60, events[0].Quota+events[1].Quota)
+	for _, event := range events {
+		assert.Zero(t, event.PromptTokens+event.CompletionTokens)
+		assert.Zero(t, billingStatementRequestCount(parseBillingReconciliationLog(upstreamBillingLogFact(event, event.Group))))
+	}
 }
 
 func TestArkSessionStorageFreezesSystemExchangeRate(t *testing.T) {
@@ -305,7 +308,6 @@ func TestArkSessionLocalStorageIgnoresRestoredTestRowsOutsideIsolation(t *testin
 	require.NoError(t, SettleArkSessionInference(ctx, row.ID, now))
 	require.NoError(t, DeliverArkPrefixCacheLog(ctx, event.ID, now))
 	require.NoError(t, DeliverArkSessionLog(ctx, row.ID))
-	require.NoError(t, verifyArkCacheStatementSource(DB, row.UserID, hour, now))
 	assert.False(t, ArkCacheOutstanding(ctx))
 	require.NoError(t, DB.First(&row, "id = ?", row.ID).Error)
 	assert.Equal(t, 10, row.HeldQuota)

@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"net/http"
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
@@ -8,8 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"net/http"
-	"testing"
 )
 
 // Every newly migrated family crosses the same durable barrier and retains

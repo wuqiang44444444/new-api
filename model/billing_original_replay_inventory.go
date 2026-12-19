@@ -13,16 +13,13 @@ import (
 )
 
 type CustomerOriginalReplayInventory struct {
-	Date           string           `json:"date"`
-	Version        int              `json:"replay_version"`
-	UpperLogID     int64            `json:"upper_log_id"`
-	Generation     string           `json:"generation,omitempty"`
-	Published      bool             `json:"published"`
-	CoverageGap    bool             `json:"source_coverage_gap"`
-	Known          int64            `json:"already_known"`
-	Replayable     int64            `json:"replayable"`
-	Unavailable    map[string]int64 `json:"unavailable,omitempty"`
-	EnqueueRebuild bool             `json:"enqueue_rebuild"`
+	Date        string           `json:"date"`
+	Version     int              `json:"replay_version"`
+	UpperLogID  int64            `json:"upper_log_id"`
+	CoverageGap bool             `json:"source_coverage_gap"`
+	Known       int64            `json:"already_known"`
+	Replayable  int64            `json:"replayable"`
+	Unavailable map[string]int64 `json:"unavailable,omitempty"`
 
 	ImageFullRefundsByMode    map[string]int64 `json:"image_full_refunds_by_mode,omitempty"`
 	ImageFullRefundUsageDates map[string]int64 `json:"image_full_refund_usage_dates,omitempty"`
@@ -100,76 +97,48 @@ func InspectCustomerOriginalReplay(ctx context.Context, date time.Time, userID i
 	db := usageReportMainDB(ctx).WithContext(ctx)
 	start := date.Unix()
 	out := CustomerOriginalReplayInventory{Date: date.Format(time.DateOnly), Version: CustomerOriginalReplayVersion}
-	var head billingReportHead
-	if db.Migrator().HasTable(&billingReportHead{}) {
-		if err := db.Where("start = ?", start).Find(&head).Error; err != nil {
-			return out, err
-		}
-	}
-	out.Generation = head.Generation
-	out.Published = head.Generation != ""
 	var err error
 	out.CoverageGap, err = dailyReportKnownLogCleanup(ctx, db, start)
 	if err != nil {
 		return out, err
 	}
-	bounded, err := WithDailyReportLogBoundary(ctx)
+	out.UpperLogID, err = readDailyReportLogUpperBound(ctx)
 	if err != nil {
 		return out, err
 	}
-	out.UpperLogID, err = dailyReportLogUpperBound(bounded)
-	if err != nil {
-		return out, err
-	}
-	var published struct {
-		Rows                  int64
-		OriginalReplayVersion int
-	}
-	if out.Published {
-		if err := db.Table("billing_report_generations").
-			Where("id = ?", head.Generation).Take(&published).Error; err != nil {
-			return out, err
-		}
-	}
-	var sourceRows int64
-	policy := BillingStatementReadPolicy{UpperLogID: &out.UpperLogID, ReadOnlySource: true, BatchTimeout: 5 * time.Second}
-	err = scanUpstreamBillingFacts(bounded, UpstreamBillingDetailFilter{Start: start, End: date.AddDate(0, 0, 1).Unix() - 1},
-		policy, func(log Log, _ billingReconciliationLog, parsed parsedBillingReconciliationLog) error {
-			sourceRows++
-			if log.UserId <= 0 || parsed.isChannelTest || (userID > 0 && log.UserId != userID) {
-				return nil
-			}
-			if finishTime := parsed.imageRefundTaskFinishTime; finishTime != nil {
-				if out.ImageFullRefundsByMode == nil {
-					out.ImageFullRefundsByMode = make(map[string]int64)
-				}
-				out.ImageFullRefundsByMode[parsed.billingMode]++
-				if *finishTime > 0 {
-					if out.ImageFullRefundUsageDates == nil {
-						out.ImageFullRefundUsageDates = make(map[string]int64)
-					}
-					finishDay := time.Unix(*finishTime, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
-					out.ImageFullRefundUsageDates[finishDay]++
-				}
-			}
-			switch {
-			case parsed.replayedOriginalQuota != nil && !parsed.unavailable && !parsed.fundingAdjustmentFailed:
-				out.Replayable++
-			case parsed.originalReplayReason != "" || parsed.replayedOriginalQuota != nil:
-				if out.Unavailable == nil {
-					out.Unavailable = make(map[string]int64)
-				}
-				reason := parsed.originalReplayReason
-				if reason == "" {
-					reason = BillingOriginalReplayUnverified
-				}
-				out.Unavailable[reason]++
-			default:
-				out.Known++
-			}
+	err = scanReplayLogs(ctx, start, date.AddDate(0, 0, 1).Unix(), out.UpperLogID, userID, func(log Log, parsed parsedBillingReconciliationLog) error {
+		if log.UserId <= 0 || parsed.isChannelTest {
 			return nil
-		})
-	out.CoverageGap = out.CoverageGap || sourceRows < published.Rows
-	out.EnqueueRebuild = err == nil && !out.CoverageGap && (out.Replayable > 0 || len(out.Unavailable) > 0) && published.OriginalReplayVersion < CustomerOriginalReplayVersion
+		}
+		if finishTime := parsed.imageRefundTaskFinishTime; finishTime != nil {
+			if out.ImageFullRefundsByMode == nil {
+				out.ImageFullRefundsByMode = make(map[string]int64)
+			}
+			out.ImageFullRefundsByMode[parsed.billingMode]++
+			if *finishTime > 0 {
+				if out.ImageFullRefundUsageDates == nil {
+					out.ImageFullRefundUsageDates = make(map[string]int64)
+				}
+				finishDay := time.Unix(*finishTime, 0).In(UsageAnalyticsZone()).Format(time.DateOnly)
+				out.ImageFullRefundUsageDates[finishDay]++
+			}
+		}
+		switch {
+		case parsed.replayedOriginalQuota != nil && !parsed.unavailable && !parsed.fundingAdjustmentFailed:
+			out.Replayable++
+		case parsed.originalReplayReason != "" || parsed.replayedOriginalQuota != nil:
+			if out.Unavailable == nil {
+				out.Unavailable = make(map[string]int64)
+			}
+			reason := parsed.originalReplayReason
+			if reason == "" {
+				reason = BillingOriginalReplayUnverified
+			}
+			out.Unavailable[reason]++
+		default:
+			out.Known++
+		}
+		return nil
+	})
 	return out, err
 }

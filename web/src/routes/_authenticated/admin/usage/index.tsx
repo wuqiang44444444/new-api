@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
 
-import { AdminUsage } from '@/features/usage-analytics/admin'
+import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-page'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -49,12 +49,19 @@ function AdminUsageRoute() {
   const navigate = Route.useNavigate()
 
   return (
-    <AdminUsage
+    <ConsumptionPage
+      view={search.section === 'upstream' ? 'upstream' : 'admin'}
       period={search.period ?? 'day'}
       date={search.date}
-      section={search.section}
-      onSearchChange={(next) =>
-        navigate({ search: (current) => ({ ...current, ...next }) })
+      onChange={(period, date, view) =>
+        navigate({
+          search: (current) => ({
+            ...current,
+            period,
+            date,
+            section: view === 'upstream' ? 'upstream' : 'customers',
+          }),
+        })
       }
     />
   )

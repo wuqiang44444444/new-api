@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-22
+last-reviewed: 2026-12-19
 ---
 
 # 30-engineering — 工程指南
@@ -16,6 +16,10 @@ last-reviewed: 2026-11-22
 - 编码规范、AI 编码指南和上游代码同步流程；
 - 面向开发者的 API 调用、Provider 接入与回归规约；
 - 可长期复用的工程实践和故障定位入口。
+
+## 事后报表
+
+[开发评审](人工智能编码指南.md#billings-变更评审) · [API 与导出](API-Key用量账单使用指南.md) · [回归、性能与验证范围](日志与报表性能验收.md)
 
 ## 阅读顺序
 

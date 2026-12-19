@@ -6,7 +6,7 @@ import (
 	"encoding/csv"
 	"io"
 	"os"
-	"path/filepath"
+
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +47,7 @@ func setupCustomerExportServiceTest(t *testing.T) *stubExportStore {
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
 	require.NoError(t, model.DB.AutoMigrate(&model.CustomerExportJob{}, &model.CustomerExportSlot{}))
-	require.NoError(t, model.MigrateDailyReports(model.DB))
+
 	for id := int64(1); id <= model.CustomerExportSlotCount; id++ {
 		model.DB.Where("id = ?", id).FirstOrCreate(&model.CustomerExportSlot{ID: id, JobID: ""})
 	}
@@ -94,16 +94,16 @@ func TestNormalizeCustomerExportFilters(t *testing.T) {
 	})
 	assert.Error(t, err, "unknown log types are rejected")
 
-	filters, err = normalizeCustomerExportFilters(model.CustomerExportJobTypeStatementDetails, CustomerExportRequest{
-		JobType:        model.CustomerExportJobTypeStatementDetails,
+	filters, err = normalizeCustomerExportFilters(model.CustomerExportJobTypeUsageLogs, CustomerExportRequest{
+		JobType:        model.CustomerExportJobTypeUsageLogs,
 		StartTimestamp: monthStart.Unix(), EndTimestamp: monthEnd.Unix(),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, monthStart.Unix(), filters.StartTimestamp)
 	assert.Equal(t, monthEnd.Unix(), filters.EndTimestamp)
 
-	_, err = normalizeCustomerExportFilters(model.CustomerExportJobTypeStatementSummary, CustomerExportRequest{
-		JobType:        model.CustomerExportJobTypeStatementSummary,
+	_, err = normalizeCustomerExportFilters(model.CustomerExportJobTypeConsumption, CustomerExportRequest{
+		JobType:        model.CustomerExportJobTypeConsumption,
 		StartTimestamp: monthStart.Unix() + 1, EndTimestamp: monthEnd.Unix(),
 	})
 	assert.Error(t, err, "billing exports must be natural months")
@@ -192,7 +192,7 @@ func TestExecuteCustomerExportLogScanEndToEnd(t *testing.T) {
 	job, created, err := model.CreateCustomerExportJob(42, 42, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
 	require.True(t, created)
-	claimed, err := model.ClaimNextQueuedCustomerExportJob("exec-test", time.Now().Add(time.Minute).Unix(), 1800)
+	claimed, err := model.ClaimConsumptionExport("exec-test", time.Now().Add(time.Minute).Unix(), 1800)
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 
@@ -209,6 +209,13 @@ func TestExecuteCustomerExportLogScanEndToEnd(t *testing.T) {
 	assert.True(t, strings.HasPrefix(string(uploaded), customerExportCsvBOM))
 	assert.Contains(t, string(uploaded), "合同版本")
 	assert.Contains(t, string(uploaded), ",2,0.5,0.3,0.15,")
+	raw, err := common.Marshal(artifact)
+	require.NoError(t, err)
+	claimed.Artifact = string(raw)
+	require.NoError(t, CheckConsumptionDownload(t.Context(), 42, claimed))
+	uploaded[0] ^= 1
+	require.ErrorIs(t, CheckConsumptionDownload(t.Context(), 42, claimed), model.ErrConsumptionChanged)
+
 }
 
 func TestExecuteCustomerExportLogScanEmptyResult(t *testing.T) {
@@ -220,7 +227,7 @@ func TestExecuteCustomerExportLogScanEmptyResult(t *testing.T) {
 	job, created, err := model.CreateCustomerExportJob(43, 43, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
 	require.True(t, created)
-	claimed, err := model.ClaimNextQueuedCustomerExportJob("exec-test", time.Now().Add(time.Minute).Unix(), 1800)
+	claimed, err := model.ClaimConsumptionExport("exec-test", time.Now().Add(time.Minute).Unix(), 1800)
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 
@@ -230,14 +237,16 @@ func TestExecuteCustomerExportLogScanEmptyResult(t *testing.T) {
 	assert.Empty(t, artifact.Files, "empty range publishes a zero-file artifact, not a fake bill")
 	assert.EqualValues(t, 0, artifact.LineCount)
 	assert.Equal(t, model.CustomerExportJobStatusRunning, claimed.Status)
-	_ = job
-	_ = filepath.Join
+	raw, err := common.Marshal(artifact)
+	require.NoError(t, err)
+	job.Artifact = string(raw)
+	require.NoError(t, CheckConsumptionDownload(t.Context(), 43, job))
 }
 
 func (s *stubExportStore) ExportOpenObject(_ context.Context, key string) (io.ReadCloser, error) {
 	data, ok := s.uploaded[key]
 	if !ok {
-		return nil, ErrBillingStatementArtifactUnavailable
+		return nil, ErrCustomerExportObjectUnavailable
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }

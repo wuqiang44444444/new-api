@@ -9,8 +9,7 @@ import (
 
 // Materialize the date-scoped IDs before computing the minimum on PostgreSQL.
 // The date/type predicate can use the date index instead of probing the primary
-// key across the entire retention window. The existing bounded scan still
-// performs all coverage and revision checks.
+// key across the entire retention window. The bounded scan uses the observed upper ID.
 func dailyReportFirstLogCursor(ctx context.Context, query *gorm.DB, upper int64, timeout time.Duration) (int64, error) {
 	if query.Dialector.Name() != "postgres" {
 		return 0, nil

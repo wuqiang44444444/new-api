@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-19
 ---
 
 # ModelArk 视频任务用量设计
@@ -65,4 +65,4 @@ API 客户通过 `GET /api/v3/contents/generations/tasks/{task_id}` 查询单项
   已结算或是否会退款。
 
 技术边界见 [ModelArk V3 北向合同](../20-architecture/Seedance专用渠道与Link架构.md#6-modelark-v3-北向合同)。
-生产灰度与剩余协议证据门槛见[路线图](../50-planning/路线图.md)第 39 项。
+生产灰度与剩余协议证据门槛见[目标环境验收清单](../40-operations/目标环境验收清单.md)。

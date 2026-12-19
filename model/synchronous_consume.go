@@ -35,7 +35,7 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 		}
 	}
 	var uncovered int64
-	var attemptedLog, inserted bool
+	var attemptedLog bool
 	var sample common.ReportForegroundSample
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if subscriptionID != 0 {
@@ -73,7 +73,6 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 		if result := tx.Create(log); result.Error != nil || result.RowsAffected != 1 {
 			return errors.Join(ErrSynchronousLogRejected, result.Error)
 		}
-		inserted = true
 		if len(updates) > 0 {
 			result := user.Updates(updates)
 			if result.Error != nil {
@@ -91,6 +90,9 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 	}
 	if attemptedLog {
 		sample.Finish(err != nil)
+		if errors.Is(err, ErrSynchronousLogRejected) || err != nil && commitAttempted {
+			logSettlementWriteError(log, err)
+		}
 	}
 	if subscriptionID == 0 && delta != 0 && common.RedisEnabled {
 		switch {
@@ -109,9 +111,6 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 		}
 	}
 	if err != nil {
-		if attemptedLog && (!inserted || commitAttempted) {
-			trackBillingStatementLogWriteFailure(log, err)
-		}
 		return commitAttempted, err
 	}
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)

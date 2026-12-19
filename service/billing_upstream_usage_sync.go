@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -12,43 +11,16 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 const sub2APIUsageBatchSize = 100
 
-type UpstreamCancellationReview struct {
-	Total                int                               `json:"total"`
-	Reported             int                               `json:"reported"`
-	Synced               int                               `json:"synced"`
-	Pending              int                               `json:"pending"`
-	Eligible             int                               `json:"eligible"`
-	Matching             int                               `json:"matching"`
-	Different            int                               `json:"different"`
-	ComparisonIncomplete int                               `json:"comparison_incomplete"`
-	NewlySynced          int                               `json:"newly_synced"`
-	RebuildPending       bool                              `json:"rebuild_pending"`
-	RebuildFailed        int                               `json:"rebuild_failed"`
-	Published            int                               `json:"published"`
-	CanRequeue           bool                              `json:"can_requeue"`
-	Capability           string                            `json:"capability"`
-	Reasons              map[string]int                    `json:"reasons"`
-	ReceiptPage          int                               `json:"receipt_page"`
-	ReceiptPageSize      int                               `json:"receipt_page_size"`
-	Unpublished          int                               `json:"unpublished"`
-	Receipts             []upstreamCancellationReceiptView `json:"receipts"`
-}
-
-type upstreamCancellationReceiptView struct {
-	LogID     int64                             `json:"log_id"`
-	RequestID string                            `json:"request_id"`
-	CreatedAt int64                             `json:"created_at"`
-	Status    string                            `json:"status"`
-	Reason    string                            `json:"reason,omitempty"`
-	Detail    *model.UpstreamCancellationDetail `json:"detail"`
+type upstreamSyncResult struct {
+	NewlySynced int
+	NotFound    int
+	Reasons     map[string]int
 }
 
 type upstreamUsageCredential struct {
@@ -69,144 +41,14 @@ func upstreamUsageCredentials(base *url.URL, channel *model.Channel) map[string]
 	return credentials
 }
 
-func ReviewUpstreamCancellations(ctx context.Context, filter model.UpstreamBillingDetailFilter, actorID int, syncUsage bool, page int) (UpstreamCancellationReview, error) {
-	const pageSize = 20
-	result := UpstreamCancellationReview{Capability: "unverified", Reasons: make(map[string]int), ReceiptPage: max(1, page), ReceiptPageSize: pageSize}
-	if len(filter.ChannelIds) != 1 || filter.ChannelIds[0] <= 0 {
-		return result, errors.New("one upstream channel is required")
-	}
-	channel, err := model.GetChannelById(filter.ChannelIds[0], true)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return result, err
-	}
-	var base *url.URL
-	var credentials map[string]upstreamUsageCredential
-	if channel != nil {
-		base = model.UpstreamUsageBaseURL(channel.GetBaseURL())
-		if channel.Type == constant.ChannelTypeSub2API {
-			result.Capability = "candidate"
-		}
-		credentials = upstreamUsageCredentials(base, channel)
-	}
-
-	var candidates, synced []model.UpstreamCancellationCandidate
-	err = model.ScanUpstreamCancellations(ctx, filter, func(row model.UpstreamCancellationCandidate) error {
-		result.Total++
-		if row.Detail.Confirmed != nil {
-			result.countComparison(row.Detail)
-			switch row.Detail.Source {
-			case "sub2api":
-				if credentials[row.Call.Scope].key != "" {
-					result.Capability = "verified"
-				}
-				result.Synced++
-				synced = append(synced, row)
-			case "reported":
-				result.Reported++
-			}
-			return nil
-		}
-		result.Pending++
-		if !row.SourceRetained {
-			result.Reasons["source_missing"]++
-			return nil
-		}
-		if !model.ValidUpstreamUsageCallID(row.Call.ID) || row.RequestID == "" {
-			result.Reasons["missing_call_id"]++
-			return nil
-		}
-		credential := credentials[row.Call.Scope]
-		if credential.key == "" {
-			result.Reasons["credential_unavailable"]++
-			return nil
-		}
-		if result.Capability != "verified" {
-			result.Capability = "candidate"
-		}
-		result.Eligible++
-		if syncUsage {
-			// Upgrading an identity verified with the legacy reference is safe.
-			row.Call.Scope = credential.scope
-			candidates = append(candidates, row)
-		}
-		return nil
-	})
-	if err != nil {
-		return result, err
-	}
-
-	if len(candidates) > 0 {
-		added := syncUpstreamCancellationCandidates(ctx, channel, base, credentials, candidates, actorID, &result)
-		synced = append(synced, added...)
-	}
-
-	states, err := model.UpstreamCancellationReceiptStates(ctx, synced)
-	if err != nil {
-		return result, err
-	}
-	if syncUsage {
-		if err := model.RequeueUnpublishedUpstreamUsage(ctx, states); err != nil {
-			return result, err
-		}
-		for i := range states {
-			if states[i].Reason == "not_queued" && states[i].Candidate.SourceRetained {
-				states[i].State, states[i].Reason = "pending", ""
-			}
-		}
-	}
-	// Latest first so recently synced rows can be found without paging.
-	sort.Slice(states, func(i, j int) bool { return states[i].Candidate.LogID > states[j].Candidate.LogID })
-	var unpublished []model.UpstreamCancellationReceiptStatus
-	for _, state := range states {
-		if state.State == "published" {
-			result.Published++
-			continue
-		}
-		if state.State == "pending" {
-			result.RebuildPending = true
-		} else {
-			result.RebuildFailed++
-			if state.Reason == "not_queued" && state.Candidate.SourceRetained {
-				result.CanRequeue = true
-			}
-			if state.Reason == "not_queued" && !state.Candidate.SourceRetained {
-				state.Reason = "source_missing"
-			}
-		}
-		unpublished = append(unpublished, state)
-	}
-	result.Unpublished = len(unpublished)
-	result.ReceiptPage = min(result.ReceiptPage, max(1, (result.Unpublished+pageSize-1)/pageSize))
-	offset := (result.ReceiptPage - 1) * pageSize
-	for _, state := range unpublished[offset:min(offset+pageSize, result.Unpublished)] {
-		row := state.Candidate
-		result.Receipts = append(result.Receipts, upstreamCancellationReceiptView{
-			LogID: row.LogID, RequestID: row.RequestID, CreatedAt: row.CreatedAt,
-			Status: state.State, Reason: state.Reason, Detail: row.Detail,
-		})
-	}
-	return result, nil
-}
-
-func (r *UpstreamCancellationReview) countComparison(detail *model.UpstreamCancellationDetail) {
-	switch detail.Comparison() {
-	case "matching":
-		r.Matching++
-	case "different":
-		r.Different++
-	default:
-		r.ComparisonIncomplete++
-	}
-}
-
 func syncUpstreamCancellationCandidates(ctx context.Context, channel *model.Channel, base *url.URL,
 	credentials map[string]upstreamUsageCredential, candidates []model.UpstreamCancellationCandidate,
-	actorID int, result *UpstreamCancellationReview) []model.UpstreamCancellationCandidate {
+	actorID int, result *upstreamSyncResult) {
 	setting := channel.GetSetting()
 	client, err := GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		result.Reasons["query_failed"] += len(candidates)
-		return nil
+		return
 	}
 	lookupClient := *client
 	lookupClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -217,7 +59,7 @@ func syncUpstreamCancellationCandidates(ctx context.Context, channel *model.Chan
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].Call.Scope < candidates[j].Call.Scope })
 	batchID := uuid.NewString()
 	deadline, bounded := ctx.Deadline()
-	var synced []model.UpstreamCancellationCandidate
+
 	for offset := 0; offset < len(candidates); {
 		end := offset + 1
 		for end < len(candidates) && end-offset < sub2APIUsageBatchSize && candidates[end].Call.Scope == candidates[offset].Call.Scope {
@@ -233,9 +75,6 @@ func syncUpstreamCancellationCandidates(ctx context.Context, channel *model.Chan
 		rows, reason := querySub2APIUsage(ctx, &lookupClient, base.String(), credential.key, group)
 		if reason != "" {
 			result.Reasons[reason] += len(group)
-			if reason == "unsupported" && result.Capability != "verified" {
-				result.Capability = "unsupported"
-			}
 			continue
 		}
 		var valid []model.UpstreamUsageReceiptInput
@@ -246,7 +85,7 @@ func syncUpstreamCancellationCandidates(ctx context.Context, channel *model.Chan
 				continue
 			}
 			if item.Status == "not_found" {
-				result.Reasons["not_found"]++
+				result.NotFound++
 				continue
 			}
 			receipt, ok := item.receipt(row.Call.ID)
@@ -254,7 +93,7 @@ func syncUpstreamCancellationCandidates(ctx context.Context, channel *model.Chan
 				result.Reasons["invalid_response"]++
 				continue
 			}
-			result.Capability = "verified"
+
 			valid = append(valid, model.UpstreamUsageReceiptInput{Candidate: row, Receipt: receipt, LegacyScope: credential.legacy})
 		}
 		if len(valid) == 0 {
@@ -265,21 +104,8 @@ func syncUpstreamCancellationCandidates(ctx context.Context, channel *model.Chan
 			result.Reasons["save_failed"] += len(valid)
 			continue
 		}
-		result.NewlySynced += saved.Inserted
-		result.Synced += len(saved.ByLog)
-		result.Pending -= len(saved.ByLog)
-		result.Eligible -= len(saved.ByLog)
-		for _, entry := range valid {
-			row := entry.Candidate
-			stored, ok := saved.ByLog[row.LogID]
-			if ok {
-				row.Detail.ApplyReceipt(stored, row.ChannelID, row.RequestID)
-				result.countComparison(row.Detail)
-				synced = append(synced, row)
-			}
-		}
+		result.NewlySynced += saved
 	}
-	return synced
 }
 
 type sub2APIUsageResult struct {

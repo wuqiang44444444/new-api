@@ -1,11 +1,12 @@
 package service
 
 import (
+	"strings"
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"strings"
-	"testing"
 )
 
 func TestVideoRefundProofBindsObjectVersionAndReason(t *testing.T) {

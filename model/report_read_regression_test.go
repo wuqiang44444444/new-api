@@ -101,37 +101,6 @@ func TestNumberedUsageLogPagesKeepExactScopedTotal(t *testing.T) {
 	assert.EqualValues(t, 5, admin.Total)
 }
 
-func TestBillingStatementFundGroupsKeepCrossDayRefundSeparate(t *testing.T) {
-	db, start, _ := setupBillingReportTest(t)
-	rows := []Log{
-		{UserId: 7, TokenId: 11, ChannelId: 8, ModelName: "video", Type: LogTypeConsume, Quota: 100, CreatedAt: start + 5, Other: `{"task_id":"task-a"}`},
-		{UserId: 7, TokenId: 11, ChannelId: 8, ModelName: "video", Type: LogTypeRefund, Quota: 30, CreatedAt: start + 6, Other: `{"task_id":"task-a"}`},
-		{UserId: 7, TokenId: 11, ChannelId: 8, ModelName: "video", Type: LogTypeRefund, Quota: 5, CreatedAt: start + billingReportDaySeconds, Other: `{"task_id":"task-a"}`},
-	}
-	require.NoError(t, db.Create(&rows).Error)
-	ctx := context.Background()
-	for _, day := range []int64{start, start + billingReportDaySeconds} {
-		require.NoError(t, BuildBillingReportDay(ctx, day, "billing-test", "runner", nil, nil))
-	}
-	filter := BillingStatementLogFilter{UserId: 7, Start: start, End: start + 2*billingReportDaySeconds - 1, GroupFunds: true}
-	ctx, _, err := ResolveBillingReport(ctx, filter.Start, filter.End, "")
-	require.NoError(t, err)
-	result, err := GetBillingStatementLogs(ctx, filter, 1, 20, common.RoleCommonUser)
-	require.NoError(t, err)
-	require.NotNil(t, result.FundGroups)
-	groups := *result.FundGroups
-	require.Len(t, groups, 2)
-	assert.EqualValues(t, -5, groups[0].NetQuota)
-	assert.EqualValues(t, 70, groups[1].NetQuota)
-	assert.EqualValues(t, 65, result.Quota)
-	filter.GroupFunds = false
-	filter.FundGroup = groups[1].Key
-	events, err := GetBillingStatementLogs(ctx, filter, 1, 20, common.RoleCommonUser)
-	require.NoError(t, err)
-	assert.Len(t, events.Items, 2)
-	assert.EqualValues(t, 70, events.Quota)
-}
-
 func TestQuotaDataFlushChunkCanBeRetriedAfterCommit(t *testing.T) {
 	db := setupBillingReconciliationTestDB(t)
 	require.NoError(t, db.AutoMigrate(&QuotaData{}, &quotaDataFlushReceipt{}))

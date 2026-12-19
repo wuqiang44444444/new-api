@@ -9,9 +9,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
 )
+
+const consumptionUploadStage = "consumption_export_create"
 
 // File-backed upload is shared by exports and image delivery. The caller pins
 // the storage instance; each operation retains its own diagnostic stage.
@@ -34,6 +37,9 @@ func (s *s3ArtifactStore) putObjectFile(ctx context.Context, objectKey string, m
 		return err
 	}
 	req.Host = req.URL.Host
+	if stage == consumptionUploadStage {
+		req.Header.Set("If-None-Match", "*")
+	}
 	if mimeType != "" {
 		req.Header.Set("Content-Type", mimeType)
 	}
@@ -71,14 +77,17 @@ func (s *azureBlobArtifactStore) putObjectFile(ctx context.Context, objectKey st
 		httpHeaders.BlobContentType = &mimeType
 	}
 	timeout := azurePutTimeout
-	if stage == "customer_export_archive" || stage == statementExportUploadStage {
+	if stage == consumptionUploadStage {
 		timeout = customerExportJobBudget
 	}
 	putCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if _, err := s.blockBlobClient(objectKey).UploadFile(putCtx, file, &blockblob.UploadFileOptions{
-		HTTPHeaders: httpHeaders,
-	}); err != nil {
+	options := &blockblob.UploadFileOptions{HTTPHeaders: httpHeaders}
+	if stage == consumptionUploadStage {
+		anyVersion := azcore.ETag("*")
+		options.AccessConditions = &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfNoneMatch: &anyVersion}}
+	}
+	if _, err := s.blockBlobClient(objectKey).UploadFile(putCtx, file, options); err != nil {
 		RecordImageDeliveryError(ctx, stage, err)
 		return azureStoreError("upload artifact failed", err)
 	}

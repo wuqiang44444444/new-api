@@ -19,9 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
-import { MyBilling } from '@/features/billing-reconciliation'
+import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-page'
 
 const billingSearchSchema = z.object({
+  period: z.enum(['day', 'week', 'month']).optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+
   modelKeyId: z.number().int().nonnegative().optional().catch(undefined),
   month: z
     .string()
@@ -39,16 +45,13 @@ function BillingRoute() {
   const navigate = Route.useNavigate()
 
   return (
-    <MyBilling
-      month={search.month}
-      modelKeyId={search.modelKeyId}
-      onMonthChange={(month) => navigate({ search: { month } })}
-      onModelKeyChange={(modelKeyId) =>
-        navigate({
-          search: (current) => ({ ...current, modelKeyId }),
-          replace: true,
-          resetScroll: false,
-        })
+    <ConsumptionPage
+      view='self'
+      period={search.period ?? 'month'}
+      date={search.date ?? (search.month ? `${search.month}-01` : undefined)}
+      token={search.modelKeyId}
+      onChange={(period, date) =>
+        navigate({ search: (current) => ({ ...current, period, date }) })
       }
     />
   )

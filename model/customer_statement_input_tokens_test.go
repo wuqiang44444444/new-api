@@ -24,38 +24,18 @@ func TestCustomerStatementHistoricalInputTokenEvidence(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			row := CustomerExportRow{BillingMode: BillingReconciliationModeToken, EventType: "consume", RequestCount: 1,
 				InputTokens: 4604, PricingRule: "expression", PriceConversionBasis: "recorded_usd_price", ExplanationStatus: "available", BillingLineItems: tt.lines}
-			actual := row.StatementInputTokenBreakdown()
-			if tt.image == 0 {
-				assert.Nil(t, actual.InputTextTokens)
-				assert.Nil(t, actual.InputImageTokens)
-				return
+			priced := row.frozenImagePricingTokens()
+			if tt.image > 0 {
+				require.NotNil(t, priced.InputImageTokens)
+				assert.Equal(t, tt.image, *priced.InputImageTokens)
+			} else if priced.InputImageTokens != nil {
+				assert.Zero(t, *priced.InputImageTokens)
 			}
-			assert.Nil(t, actual.InputTextTokens, "pricing remainder does not prove text usage")
-			require.NotNil(t, actual.InputImageTokens)
-			assert.Equal(t, tt.image, *actual.InputImageTokens)
+			row.FreezeStatementInputTokens(nil, 4604)
+			require.NotNil(t, row.CustomerInputTokenBreakdown)
+			assert.Nil(t, row.CustomerInputTokenBreakdown.InputTextTokens, "pricing alone cannot establish measured input")
 		})
 	}
-}
-
-func TestCustomerStatementVersionKeepsExplicitUnknownAndZero(t *testing.T) {
-	var old CustomerExportRow
-	require.NoError(t, common.UnmarshalJsonStr(`{"event_type":"consume","billing_mode":"token","request_count":1,"input_tokens":407}`, &old))
-	assert.Nil(t, old.CustomerInputTokenBreakdown)
-
-	old.FreezeStatementInputTokens(map[string]any{
-		"image_token_usage": map[string]any{"image_input": float64(0)},
-	}, 407)
-	raw, err := common.Marshal(old)
-	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"input_text_tokens":null`)
-	assert.Contains(t, string(raw), `"input_image_tokens":0`)
-	line := BillingStatementVersionLine{Facts: string(raw), InputTokens: 407}
-	facts, err := line.CustomerFacts()
-	require.NoError(t, err)
-	require.NotNil(t, facts.CustomerInputTokenBreakdown)
-	assert.Nil(t, facts.InputTextTokens)
-	require.NotNil(t, facts.InputImageTokens)
-	assert.Zero(t, *facts.InputImageTokens)
 }
 
 func TestCustomerStatementConflictingInputEvidenceStaysUnknown(t *testing.T) {
@@ -64,11 +44,11 @@ func TestCustomerStatementConflictingInputEvidenceStaysUnknown(t *testing.T) {
 		PricingRule: "expression", PriceConversionBasis: "recorded_usd_price", ExplanationStatus: "available",
 		BillingLineItems: `[{"label":"Text Input","unit":"token","quantity":300},{"label":"Image In","unit":"token","quantity":700},{"label":"Image Cache","unit":"token","quantity":0}]`,
 	}
-	require.NotNil(t, row.StatementInputTokenBreakdown().InputImageTokens)
+	require.NotNil(t, row.frozenImagePricingTokens().InputImageTokens)
 	row.FreezeStatementInputTokens(map[string]any{
 		"admin_info": map[string]any{"image_token_usage": map[string]any{}},
 	}, 1000)
-	assert.Equal(t, CustomerInputTokenBreakdown{}, row.StatementInputTokenBreakdown())
+	assert.Equal(t, CustomerInputTokenBreakdown{}, *row.CustomerInputTokenBreakdown)
 }
 
 func TestCustomerStatementDirectInputTokenBounds(t *testing.T) {
@@ -91,7 +71,7 @@ func TestCustomerStatementDirectInputTokenBounds(t *testing.T) {
 			row.FreezeStatementInputTokens(map[string]any{
 				"image_token_usage": map[string]any{"text_input": tt.text, "image_input": tt.image},
 			}, 100)
-			assert.Equal(t, tt.want, row.StatementInputTokenBreakdown())
+			assert.Equal(t, tt.want, *row.CustomerInputTokenBreakdown)
 		})
 	}
 }
@@ -167,12 +147,12 @@ func TestCustomerStatementVerifiesOriginalImageBillingMeter(t *testing.T) {
 				if tt.imageOnly {
 					want.InputImageTokens = &tt.image
 				}
-				assert.Equal(t, want, row.StatementInputTokenBreakdown())
+				assert.Equal(t, want, *row.CustomerInputTokenBreakdown)
 				return
 			}
 			assert.Equal(t, CustomerInputTokenBreakdown{
 				InputTextTokens: &inputText, InputImageTokens: &tt.image,
-			}, row.StatementInputTokenBreakdown())
+			}, *row.CustomerInputTokenBreakdown)
 		})
 	}
 }

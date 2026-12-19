@@ -90,7 +90,6 @@ test('the page shows the log modules in order, each with its own controls', asyn
     'Log recording',
     'Log search and export',
     'System task records',
-    'Clean history logs',
     'Clean request evidence',
     'Server Log Management',
   ])
@@ -114,10 +113,7 @@ test('the page shows the log modules in order, each with its own controls', asyn
       name: 'Keep finished tasks for (days)',
     })
   ).toHaveValue(30)
-  const cleanup = screen.getByRole('group', { name: 'Clean history logs' })
-  expect(
-    within(cleanup).getByRole('button', { name: 'Clean logs' })
-  ).toBeVisible()
+  expect(screen.queryByRole('group', {name: 'Clean history logs'})).toBeNull()
   const server = screen.getByRole('group', { name: 'Server Log Management' })
   expect(
     within(
@@ -127,43 +123,6 @@ test('the page shows the log modules in order, each with its own controls', asyn
   expect(
     await within(server).findByRole('button', { name: 'Clean Up Log Files' })
   ).toBeVisible()
-})
-
-test('confirming a history cleanup starts the task and shows its progress in that module', async () => {
-  const user = userEvent.setup()
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: {
-      success: true,
-      data: {
-        task_id: 'systask_1',
-        status: 'running',
-        state: { total: 40, processed: 10, progress: 25, remaining: 30 },
-      },
-    },
-  })
-  await renderSettings()
-  const cleanup = screen.getByRole('group', { name: 'Clean history logs' })
-
-  await user.click(within(cleanup).getByRole('button', { name: 'Clean logs' }))
-  await user.click(
-    within(await screen.findByRole('alertdialog')).getByRole('button', {
-      name: 'Delete logs',
-    })
-  )
-
-  await waitFor(() =>
-    expect(api.post).toHaveBeenCalledWith(
-      '/api/system-task/log-cleanup',
-      null,
-      { params: { target_timestamp: expect.any(Number) } }
-    )
-  )
-  expect(
-    await within(cleanup).findByText('10 of 40 log entries processed.')
-  ).toBeVisible()
-  expect(
-    within(cleanup).getByRole('button', { name: 'Cleaning...' })
-  ).toBeDisabled()
 })
 
 test('saving sends only the log export settings that changed', async () => {

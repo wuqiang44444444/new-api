@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-13
+last-reviewed: 2026-12-19
 ---
 
 # Link 素材库管理架构
@@ -245,5 +245,29 @@ MySQL 和 PostgreSQL 另使用数据库会话锁。远端调用期间不持有�
 不为上游资源建目录。实际可用操作须按渠道和供应商验证。接入与验收见[素材库对接指南](../30-engineering/素材库对接指南.md)
 和[素材库验收手册](../40-operations/04-素材库验收操作手册.md)。
 
-决策依据见 [ADR-0017](decisions/0017-调用方自管无状态素材代理.md)、
-[ADR-0018](decisions/0018-Channel默认素材组基础设施配置.md) 和 [ADR-0025](decisions/0025-素材库管理与视频生成适配分离.md)。
+决策依据见 [ADR-0025](decisions/0025-素材库管理与视频生成适配分离.md)。
+
+## 京东云素材单查与视频引用
+
+RY、VY 线路按当前响应返回标识。以下示例使用已配置默认组的上游素材库。
+
+```mermaid
+sequenceDiagram
+    participant C as 客户
+    participant G as 网关
+    participant J as 京东云
+    C->>G: POST /v1/assets，客户模型与图片
+    G->>J: CreateAsset，沿用渠道默认组
+    J-->>G: 创建标识 A
+    G-->>C: id A，processing
+    C->>G: GET /v1/assets/A，携带原客户模型
+    G->>J: GetAsset，输入 A
+    J-->>G: Active，本次标识 B
+    G-->>C: id B，ready，reference asset://B
+    C->>G: 同模型视频请求引用 asset://B
+    G->>J: 原样转发客户提供的引用
+```
+
+上图是换号回归示例。A、B 可以相同。公开单查使用上游本次非空字符串 ID 组装引用，组字段也取本次响应。无本地映射、额外探查或换渠道重试。网关仍按北向合同转换状态并脱敏，不能把上游私有响应整体返回客户。JD 单查只对已激活且错误对象恰有 Code、Message 两个空字符串的情况忽略该占位。有效错误、异常字段、无效 ID 或未知状态不能伪造 ready。视频直接引用与网关代为上传普通图片是两条路径，后者仍限制在当次请求创建的素材内。
+
+验证见[控制器测试](../../controller/jdcloud_asset_mode_test.go)和[占位错误测试](../../relay/channel/task/seedance/assets/jdcloud_placeholder_test.go)。

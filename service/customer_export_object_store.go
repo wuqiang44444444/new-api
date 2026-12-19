@@ -14,8 +14,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
-	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/model"
 )
 
 // Export artifacts live in a dedicated private namespace. The capability
@@ -25,25 +23,17 @@ import (
 
 var ErrCustomerExportStorageUnavailable = errors.New("customer export object storage is unavailable")
 
+var ErrCustomerExportObjectUnavailable = errors.New("customer export file is unavailable")
+
 // Object keys are recorded in the database; cleanup only touches recorded
 // keys and never other Task artifacts.
 const CustomerExportObjectNamespace = "exports/jobs"
 
-func customerExportFileKey(jobID string, file model.CustomerExportArtifactFile, contentAddressed bool) string {
-	prefix := CustomerExportObjectNamespace + "/" + jobID + "/"
-	if contentAddressed {
-		prefix += file.Sha256 + "/"
-	}
-	return prefix + file.FileName
-}
-
 type exportObjectStore interface {
-	// ExportPutFile is a bounded file-backed upload: the body streams from the
-	// file handle instead of the existing io.ReadAll whole-payload path.
 	ExportIdentity() string
 	ExportOpenObject(ctx context.Context, objectKey string) (io.ReadCloser, error)
 	ExportObjectExists(ctx context.Context, objectKey string) (bool, error)
-	ExportPutFile(ctx context.Context, objectKey string, mimeType string, path string, size int64) error
+	ExportCreateFile(ctx context.Context, objectKey string, mimeType string, path string, size int64) error
 	ExportPresignURL(objectKey string, ttl time.Duration, filename ...string) (url string, expiresAt int64, err error)
 	ExportDeleteObject(ctx context.Context, objectKey string) error
 }
@@ -80,8 +70,8 @@ func PresignCustomerExportURL(objectKey string, ttl time.Duration, identity stri
 
 // ─── S3 兼容后端 ────────────────────────────────────────────────────────────
 
-func (s *s3ArtifactStore) ExportPutFile(ctx context.Context, objectKey string, mimeType string, path string, size int64) error {
-	return s.putObjectFile(ctx, objectKey, mimeType, path, size, "customer_export_store")
+func (s *s3ArtifactStore) ExportCreateFile(ctx context.Context, objectKey string, mimeType string, path string, size int64) error {
+	return s.putObjectFile(ctx, objectKey, mimeType, path, size, consumptionUploadStage)
 }
 
 func (s *s3ArtifactStore) ExportPresignURL(objectKey string, ttl time.Duration, filename ...string) (string, int64, error) {
@@ -126,8 +116,8 @@ func (s *s3ArtifactStore) ExportDeleteObject(ctx context.Context, objectKey stri
 
 // ─── Azure Blob 原生后端 ───────────────────────────────────────────────────
 
-func (s *azureBlobArtifactStore) ExportPutFile(ctx context.Context, objectKey string, mimeType string, path string, size int64) error {
-	return s.putObjectFile(ctx, objectKey, mimeType, path, size, "customer_export_store")
+func (s *azureBlobArtifactStore) ExportCreateFile(ctx context.Context, objectKey string, mimeType string, path string, size int64) error {
+	return s.putObjectFile(ctx, objectKey, mimeType, path, size, consumptionUploadStage)
 }
 
 func (s *azureBlobArtifactStore) ExportPresignURL(objectKey string, ttl time.Duration, filename ...string) (string, int64, error) {
@@ -164,17 +154,48 @@ func (s *azureBlobArtifactStore) ExportDeleteObject(ctx context.Context, objectK
 	return nil
 }
 
-var (
-	_                   = common.GetTimestamp
-	_ exportObjectStore = (*s3ArtifactStore)(nil)
-	_ exportObjectStore = (*azureBlobArtifactStore)(nil)
-)
-
 // Identity excludes credentials: rotation preserves access; changing the
 // endpoint/bucket/prefix must never delete or sign an unrelated object.
 func (s *s3ArtifactStore) ExportIdentity() string {
 	return fmt.Sprintf("s3:%x", sha256.Sum256([]byte(s.config.S3Endpoint+"\x00"+s.config.S3Bucket+"\x00"+s.config.S3Prefix)))
 }
 func (s *azureBlobArtifactStore) ExportIdentity() string {
-	return fmt.Sprintf("azure:%x", sha256.Sum256([]byte(s.config.Endpoint+"\x00"+s.config.AccountName+"\x00"+s.container)))
+	return fmt.Sprintf("azure:%x", sha256.Sum256([]byte(s.config.Endpoint+"\x00"+s.config.AccountName+"\x00"+s.container+"\x00"+strings.Trim(s.config.Prefix, "/"))))
+}
+
+func (s *s3ArtifactStore) ExportOpenObject(ctx context.Context, key string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.objectURL(key), nil)
+	if err != nil {
+		return nil, ErrCustomerExportObjectUnavailable
+	}
+	req.Host = req.URL.Host
+	SigV4SignRequest(req, s.credentials, s.region(), hexSHA256(nil), time.Now())
+	client := &http.Client{Timeout: customerExportJobBudget, CheckRedirect: rejectObjectStorageRedirect}
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, ErrCustomerExportObjectUnavailable
+	}
+	if response.StatusCode != http.StatusOK {
+		response.Body.Close()
+		return nil, ErrCustomerExportObjectUnavailable
+	}
+	return response.Body, nil
+}
+
+func (s *azureBlobArtifactStore) ExportOpenObject(ctx context.Context, key string) (io.ReadCloser, error) {
+	response, err := s.blobClient(key).DownloadStream(ctx, nil)
+	if err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
+		return nil, ErrCustomerExportStorageUnavailable
+	}
+	if err != nil {
+		return nil, ErrCustomerExportObjectUnavailable
+	}
+	return response.NewRetryReader(ctx, nil), nil
+}
+
+func (s *s3ArtifactStore) ExportObjectExists(ctx context.Context, key string) (bool, error) {
+	return s.HeadObject(ctx, key)
+}
+func (s *azureBlobArtifactStore) ExportObjectExists(ctx context.Context, key string) (bool, error) {
+	return s.headImageObject(ctx, key)
 }

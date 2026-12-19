@@ -1,0 +1,165 @@
+package model
+
+import (
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestConsumptionSupplement(t *testing.T) {
+	ctx, db, w, s := consumptionDayFixture(t, "sqlite")
+	day := s.day
+	task := Task{ID: 1, UserId: 7, AppID: 3, ChannelId: 2, TaskID: "initial", Status: TaskStatusSuccess, FinishTime: day + 1, Quota: 50, BillingState: TaskBillingStateSettled}
+	require.NoError(t, db.Create(&task).Error)
+	require.NoError(t, w.build(ctx, day, day+100000, readConsumptionPage))
+	require.NoError(t, db.Model(&task).Update("quota", 150).Error)
+	task.ID, task.TaskID, task.Quota = 2, "later", 30
+	require.NoError(t, db.Create(&task).Error)
+	now := day + consumptionSupplementDelay
+	h, err := w.next(ctx, day+2*86400, now-1)
+	require.NoError(t, err)
+	assert.Zero(t, h.Day)
+	h, err = w.next(ctx, day+2*86400, now)
+	require.NoError(t, err)
+	require.Equal(t, day, h.Day)
+	require.Equal(t, consumptionTasks, h.Source)
+	page, err := readConsumptionPage(ctx, h, 1)
+	require.NoError(t, err)
+	assert.Empty(t, page.Rows)
+	assert.EqualValues(t, 1, page.Next.RowID)
+	_, err = w.publishPage(ctx, h, page, now)
+	require.NoError(t, err)
+	h, err = w.next(ctx, day+2*86400, now)
+	require.NoError(t, err)
+	require.NoError(t, w.buildDay(ctx, h, now, time.Now(), readConsumptionPage))
+	var d consumptionDaily
+	require.NoError(t, db.Take(&d).Error)
+	assert.Equal(t, common.GetPointer(int64(80)), d.FinalQuota)
+	assert.EqualValues(t, 2, d.Customer.Calls)
+	h, err = w.next(ctx, day+2*86400, now)
+	require.NoError(t, err)
+	assert.Zero(t, h.Day)
+}
+
+func TestConsumptionCurrentReferenceOnlyForMissingRule(t *testing.T) {
+	ctx, db, w, s := consumptionDayFixture(t, "sqlite")
+	settings := config.GlobalConfig.Get("billing_setting").(*billing_setting.BillingSetting)
+	saved := *settings
+	t.Cleanup(func() { *settings = saved })
+	*settings = billing_setting.BillingSetting{BillingMode: map[string]string{"model": "tiered_expr"}, BillingExpr: map[string]string{"model": "p * 7"}}
+	_, f := consumptionTestLog(t, s.day, 1, 50)
+	_, damaged := consumptionTestLog(t, s.day, 2, 50)
+	damaged.ExpressionRecorded = true
+	publishConsumptionDay(t, ctx, w, s, f, damaged)
+	settings.BillingExpr["model"] = "p * 99"
+	added, err := insertConsumption(db, f)
+	require.NoError(t, err)
+	assert.False(t, added)
+	var prices []consumptionPricingSnapshot
+	require.NoError(t, db.Find(&prices).Error)
+	require.Len(t, prices, 1)
+	assert.True(t, prices[0].Current)
+	assert.Equal(t, "p * 7", prices[0].Expression)
+	var row consumptionDetail
+	require.NoError(t, db.Where("source_id=2").Take(&row).Error)
+	assert.Nil(t, row.PricingSnapshotID)
+}
+
+func TestConsumptionFirstNonLogCheckpoint(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		ctx, _, w, day := consumptionTestWorker(t, "sqlite")
+		at := day + consumptionSupplementDelay
+		empty, err := w.next(ctx, day+86400, day+86400+4*3600)
+		require.NoError(t, err)
+		assert.Zero(t, empty.Day, "a fresh installation must not publish yesterday")
+		head, err := w.publishPage(ctx, consumptionDay{Day: day, Source: consumptionLogs}, consumptionPage{Done: true}, at-1)
+		require.NoError(t, err)
+		if early {
+			_, err = w.publishPage(ctx, head, consumptionPage{Next: consumptionCursor{RowID: 7}}, at-1)
+			require.NoError(t, err)
+		}
+		head, err = w.next(ctx, day, at-1)
+		require.NoError(t, err)
+		require.NoError(t, w.buildDay(ctx, head, at, time.Now(), consumptionInputPage()))
+		next, err := w.next(ctx, day+2*86400, at)
+		require.NoError(t, err)
+		if early {
+			assert.Equal(t, day, next.Day)
+		} else {
+			assert.Zero(t, next.Day)
+		}
+	}
+}
+
+func TestConsumptionBatchAndCachePages(t *testing.T) {
+	ctx, db, w, s := consumptionDayFixture(t, "parallel")
+	job := BatchJob{Id: "a", UserId: 7, AppID: 3, ChannelId: 2, PublicModel: "batch", UpstreamStatus: "completed", CompletedAt: s.day + 7200, SettleState: BatchSettleSettled, TargetQuota: common.GetPointer(31), FrozenSnapshot: `{"expr":"  p  ","group_ratio":0}`}
+	require.NoError(t, db.Create(&job).Error)
+	line := BatchJobLine{Id: 1, JobId: job.Id, CustomId: "first", Status: "completed", FinalQuota: 30, InputTokens: 50}
+	require.NoError(t, db.Create(&line).Error)
+	cache := ArkPrefixCache{ID: "a", UserID: 8, TokenID: 3, ChannelID: 2, Model: "m", Username: "recorded customer", TokenName: "original key", InputTokens: 100, ReadTokens: 5, OutputTokens: 13, InferenceQuota: 33, InferenceSettledAt: s.day + 15, InferenceLog: `{}`, StorageExpr: "hour"}
+	require.NoError(t, db.Create(&cache).Error)
+	hour := ArkPrefixCacheHour{CacheID: "a", HourStart: s.day, Tokens: 20, Quota: 14, SettledAt: s.day + 3600}
+	require.NoError(t, db.Create(&hour).Error)
+	batch, err := readConsumptionBatch(db, consumptionDay{Day: s.day, Source: consumptionBatches}, 1)
+	require.NoError(t, err)
+	require.Len(t, batch.Rows, 1)
+	assert.Equal(t, "  p  ", batch.Rows[0].Expression)
+	assert.Equal(t, common.GetPointer(0.0), batch.Rows[0].Line.GroupRatio)
+	assert.Nil(t, batch.Rows[0].Line.Customer.Read)
+	require.NoError(t, w.build(ctx, s.day, s.day+100000, readConsumptionPage))
+	line.Id, line.CustomId, line.FinalQuota = 2, "later", 15
+	require.NoError(t, db.Create(&line).Error)
+	require.NoError(t, w.build(ctx, s.day+2*86400, s.day+consumptionSupplementDelay, readConsumptionPage))
+	var rows []consumptionDaily
+	require.NoError(t, db.Order("user_id").Find(&rows).Error)
+	require.Len(t, rows, 2)
+	assert.EqualValues(t, 2, rows[0].Customer.Calls)
+	assert.Equal(t, common.GetPointer(int64(45)), rows[0].FinalQuota)
+	assert.Positive(t, rows[1].CustomerNameID)
+	assert.Positive(t, rows[1].TokenNameID)
+	assert.EqualValues(t, 1, rows[1].Customer.Calls)
+	assert.Equal(t, "100", rows[1].Customer.Input.String())
+	assert.Equal(t, "5", rows[1].Customer.Read.String())
+	assert.Equal(t, common.GetPointer(int64(20)), rows[1].Customer.TokenHours)
+	assert.Equal(t, common.GetPointer(int64(47)), rows[1].FinalQuota)
+}
+
+func TestConsumptionTaskOptionalInput(t *testing.T) {
+	ctx, db, w, s := consumptionDayFixture(t, "parallel")
+	for i, user := range []int{7, 8} {
+		task := Task{ID: int64(i + 1), UserId: user, AppID: 3, ChannelId: 4, TaskID: string(rune('a' + i)), Status: TaskStatusSuccess, FinishTime: s.day + 10, Quota: 80 + i, BillingState: TaskBillingStateSettled}
+		require.NoError(t, db.Create(&task).Error)
+	}
+	require.NoError(t, db.Model(&Task{}).Where("id=1").UpdateColumn("properties", `{"input":{"historical":true},"origin_model_name":"image"}`).Error)
+	require.NoError(t, db.Model(&Task{}).Where("id=1").UpdateColumn("private_data", `{"async_billing":{"actual_usage_reported":true,"actual_tokens":123,"estimated_tokens":"old"}}`).Error)
+	require.NoError(t, w.build(ctx, s.day, s.day+100000, readConsumptionPage))
+	var daily []consumptionDaily
+	require.NoError(t, db.Order("user_id").Find(&daily).Error)
+	require.Len(t, daily, 2)
+	assert.Equal(t, common.GetPointer(int64(123)), daily[0].Upstream.TaskTokens)
+	for i, d := range daily {
+		assert.Equal(t, 7+i, d.UserID)
+		assert.Equal(t, common.GetPointer(int64(80+i)), d.FinalQuota)
+	}
+}
+
+func TestConsumptionBatchReportedMeters(t *testing.T) {
+	var p consumptionPage
+	p.batch(consumptionDay{}, BatchJob{Id: "job", SettleState: BatchSettleSettled}, []BatchJobLine{
+		{Id: 1, CustomId: "a", Status: "completed", InputTokens: 1000, CachedTokens: 800, OutputTokens: 500, FinalQuota: 40},
+	})
+	require.Len(t, p.Rows, 1)
+	l := p.Rows[0].Line
+	assert.Equal(t, common.GetPointer(int64(1000)), l.Upstream.Input)
+	assert.Equal(t, common.GetPointer(int64(800)), l.Upstream.Read)
+	assert.Nil(t, l.Customer.Input)
+	assert.Nil(t, l.Customer.Read)
+	assert.Equal(t, "500", l.Customer.Output.String())
+	assert.Equal(t, common.GetPointer(int64(40)), l.FinalQuota)
+}

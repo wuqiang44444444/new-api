@@ -39,7 +39,7 @@ func TestStatementPauseUsageLogCSV(t *testing.T) {
 	job, created, err := model.CreateCustomerExportJob(42, 42, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
 	require.True(t, created)
-	claimed, err := model.ClaimNextQueuedCustomerExportJob("pause-test", time.Now().Add(time.Minute).Unix(), 1800)
+	claimed, err := model.ClaimConsumptionExport("pause-test", time.Now().Add(time.Minute).Unix(), 1800)
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	require.Equal(t, job.JobID, claimed.JobID)

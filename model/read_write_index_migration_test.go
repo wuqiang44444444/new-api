@@ -11,7 +11,7 @@ import (
 )
 
 func TestReadWriteIndexSortRepairKeepsIndexOnDDLFailure(t *testing.T) {
-	db := setupBillingStatementVersionTestDB(t)
+	db := setupBillingStatementTestDB(t)
 	require.NoError(t, db.Migrator().DropIndex(&Log{}, "idx_created_at_id"))
 	require.NoError(t, db.Exec("CREATE INDEX idx_created_at_id ON logs(id,created_at)").Error)
 	logs := []Log{{CreatedAt: 200, Quota: 70}, {CreatedAt: 100, Quota: 80}}
@@ -37,7 +37,7 @@ func TestReadWriteIndexSortRepairKeepsIndexOnDDLFailure(t *testing.T) {
 }
 
 func TestReadWriteIndexUpgradePreservesLogsAndPolicies(t *testing.T) {
-	db := setupBillingStatementVersionTestDB(t)
+	db := setupBillingStatementTestDB(t)
 	require.NoError(t, db.AutoMigrate(&CasbinRule{}, &ErrorEvent{}))
 	// Reproduce the deployed schema, including the historical sort-order drift.
 	require.NoError(t, db.Migrator().DropIndex(&Log{}, "idx_created_at_id"))
@@ -69,7 +69,7 @@ func TestReadWriteIndexUpgradePreservesLogsAndPolicies(t *testing.T) {
 		{CreatedAt: 300, UserId: 7, Status: 500, EventType: "api_error", Detail: "{}"},
 	}
 	require.NoError(t, db.Create(&events).Error)
-	before, totalBefore, err := GetAllLogs(LogFilter{Type:LogTypeUnknown,StartTimestamp:100,EndTimestamp:300,ModelName:"model-a"},1,2)
+	before, totalBefore, err := GetAllLogs(LogFilter{Type: LogTypeUnknown, StartTimestamp: 100, EndTimestamp: 300, ModelName: "model-a"}, 1, 2)
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, totalBefore)
 	require.Len(t, before, 2)
@@ -80,7 +80,7 @@ func TestReadWriteIndexUpgradePreservesLogsAndPolicies(t *testing.T) {
 	require.NoError(t, migrateBillingStatementLogIndex(db))
 	require.NoError(t, migrateCasbinRuleIndex(db))
 	require.NoError(t, MigrateErrorEvents())
-	after, totalAfter, err := GetAllLogs(LogFilter{Type:LogTypeUnknown,StartTimestamp:100,EndTimestamp:300,ModelName:"model-a"},1,2)
+	after, totalAfter, err := GetAllLogs(LogFilter{Type: LogTypeUnknown, StartTimestamp: 100, EndTimestamp: 300, ModelName: "model-a"}, 1, 2)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 	assert.Equal(t, totalBefore, totalAfter)
@@ -137,7 +137,7 @@ func TestReadWriteIndexUpgradePreservesLogsAndPolicies(t *testing.T) {
 func TestReadWriteIndexRepairResumesAfterInterruption(t *testing.T) {
 	for _, state := range []string{"old_and_repair", "repair_only", "new_and_repair"} {
 		t.Run(state, func(t *testing.T) {
-			db := setupBillingStatementVersionTestDB(t)
+			db := setupBillingStatementTestDB(t)
 			require.NoError(t, db.Exec("CREATE INDEX idx_logs_sort_repair ON logs(created_at,id)").Error)
 			if state != "new_and_repair" {
 				require.NoError(t, db.Migrator().DropIndex(&Log{}, "idx_created_at_id"))
@@ -159,7 +159,7 @@ func TestReadWriteIndexRepairResumesAfterInterruption(t *testing.T) {
 func TestReadWriteIndexRefusesUnexpectedConstraints(t *testing.T) {
 	for _, scenario := range []string{"unique_old", "wrong_replacement", "missing_replacement", "unique_sort"} {
 		t.Run(scenario, func(t *testing.T) {
-			db := setupBillingStatementVersionTestDB(t)
+			db := setupBillingStatementTestDB(t)
 			switch scenario {
 			case "unique_old":
 				require.NoError(t, db.Exec("CREATE UNIQUE INDEX idx_logs_user_id ON logs(user_id)").Error)
@@ -187,7 +187,7 @@ func TestReadWriteIndexRefusesUnexpectedConstraints(t *testing.T) {
 }
 
 func TestReadWriteIndexTaskReplacementPreservesLookupSemantics(t *testing.T) {
-	db := setupBillingStatementVersionTestDB(t)
+	db := setupBillingStatementTestDB(t)
 	require.NoError(t, db.AutoMigrate(&Task{}))
 	require.NoError(t, db.Exec("CREATE INDEX idx_tasks_task_id ON tasks(task_id)").Error)
 	require.NoError(t, db.Exec("CREATE INDEX idx_tasks_user_app_task ON tasks(user_id,app_id,task_id)").Error)

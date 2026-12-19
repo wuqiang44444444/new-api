@@ -51,10 +51,6 @@ func (changes ProviderDiscountChanges) valueAt(base decimal.Decimal, timestamp i
 	return base
 }
 
-func (projection ProviderBillingDiscountProjection) ValueAt(timestamp int64) decimal.Decimal {
-	return projection.Changes.valueAt(projection.Value, timestamp)
-}
-
 func validateProviderDiscountEffectiveDate(month, date int64) error {
 	if date == 0 {
 		return nil

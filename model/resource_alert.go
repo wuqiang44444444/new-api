@@ -23,8 +23,6 @@ type ResourceAlertEpisode struct {
 	MailUserID      int     `gorm:"index:idx_resource_alert_user,priority:2"`
 	MailPending     bool    `gorm:"index"`
 	WalletRejection bool
-
-	UsageReportGeneration string `gorm:"size:32"`
 }
 
 type ResourceAlertDelivery struct {
@@ -60,15 +58,6 @@ func OpenResourceAlertInTx(tx *gorm.DB, episode ResourceAlertEpisode, recipients
 		episode.MailPending = true
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&episode)
 		return result.RowsAffected == 1 && result.Error == nil, result.Error
-	}
-	if episode.UsageReportGeneration != "" {
-		var marker usageReportDayRow
-		result := lockForUpdate(tx).Select("generation").
-			Where("generation = ? AND user_id = -1 AND COALESCE(unavailable_at, 0) = 0", episode.UsageReportGeneration).
-			Limit(1).Find(&marker)
-		if result.Error != nil || result.RowsAffected == 0 {
-			return false, result.Error
-		}
 	}
 	queuedAt := time.Now().UnixNano()
 	if len(recipients) > 0 {

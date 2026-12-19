@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http/httptest"
@@ -70,37 +69,12 @@ func TestCustomerBillingNativeExplanationMatchesActualMetering(t *testing.T) {
 	}
 }
 
-func TestCustomerExportCleanupRotatesUnavailableStorageJobs(t *testing.T) {
-	store := setupCustomerExportServiceTest(t)
-	for i := 0; i < 6; i++ {
-		identity := "old-storage"
-		if i == 5 {
-			identity = store.ExportIdentity()
-		}
-		artifact, err := common.Marshal(model.CustomerExportArtifact{StoreIdentity: identity, Files: []model.CustomerExportArtifactFile{{ObjectKey: fmt.Sprintf("file-%d", i)}}})
-		require.NoError(t, err)
-		require.NoError(t, model.DB.Create(&model.CustomerExportJob{JobID: fmt.Sprintf("cleanup-%d", i), Status: model.CustomerExportJobStatusFailed, Artifact: string(artifact), FinishedAt: common.GetTimestamp()}).Error)
-	}
-	customerExportCleanupPass(context.Background())
-	assert.Empty(t, store.deleted)
-	// A fresh scheduler invocation still rotates based on the persistent attempt.
-	customerExportCleanupPass(context.Background())
-	assert.Contains(t, store.deleted, "file-5")
-	var jobs []model.CustomerExportJob
-	require.NoError(t, model.DB.Order("id asc").Find(&jobs).Error)
-	require.Len(t, jobs, 6)
-	for _, job := range jobs[:5] {
-		assert.NotEmpty(t, job.Artifact)
-	}
-	assert.Empty(t, jobs[5].Artifact)
-}
-
-func TestCustomerExportScopeFreezePreservesZeroAndSummaryIgnoresFilters(t *testing.T) {
+func TestCustomerExportScopeFreezePreservesZero(t *testing.T) {
 	zero := 0
 	start := time.Date(2026, 9, 1, 0, 0, 0, 0, billingExportTimezone()).Unix()
 	end := time.Date(2026, 10, 1, 0, 0, 0, 0, billingExportTimezone()).Unix()
 	request := CustomerExportRequest{StartTimestamp: start, EndTimestamp: end, TokenId: &zero, ChannelId: &zero, TokenName: "key", Group: "vip", RequestId: "req", UpstreamRequestId: "up", Username: "customer", BillingMode: "token", ModelName: "m"}
-	filters, err := normalizeCustomerExportFilters(model.CustomerExportJobTypeStatementDetails, request)
+	filters, err := normalizeCustomerExportFilters(model.CustomerExportJobTypeUsageLogs, request)
 	require.NoError(t, err)
 	raw, err := common.Marshal(filters)
 	require.NoError(t, err)
@@ -110,17 +84,7 @@ func TestCustomerExportScopeFreezePreservesZeroAndSummaryIgnoresFilters(t *testi
 	require.NotNil(t, frozen.TokenId)
 	assert.Zero(t, *frozen.TokenId)
 	assert.Equal(t, filters, frozen)
-	summary, err := normalizeCustomerExportFilters(model.CustomerExportJobTypeStatementSummary, request)
-	require.NoError(t, err)
-	assert.Nil(t, summary.TokenId)
-	assert.Nil(t, summary.ChannelId)
-	assert.Empty(t, summary.TokenName)
-	assert.Empty(t, summary.ModelName)
-	assert.Empty(t, summary.BillingMode)
-	assert.Empty(t, summary.RequestId)
-	assert.Empty(t, summary.UpstreamRequestId)
-	assert.Empty(t, summary.Group)
-	assert.Empty(t, summary.Username)
+
 }
 
 func TestCustomerBillingExplanationRejectsPartialFrozenUsage(t *testing.T) {

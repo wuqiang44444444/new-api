@@ -34,7 +34,6 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getLogStats, getUsageLogRate, getUserLogStats } from '../api'
-import { DEFAULT_LOG_STATS } from '../constants'
 import { buildApiParams } from '../lib/utils'
 import type { GetLogStatsParams } from '../types'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
@@ -72,16 +71,14 @@ export function CommonLogsStats(props: {
   const rateScope = hashKey([userId, viewAccess, searchParams])
   return (
     <>
-      {!searchParams.billing && (
-        <LiveRates
-          key={rateScope}
-          scope={rateScope}
-          isAdmin={isAdminView}
-          searchParams={searchParams}
-        />
-      )}
+      <LiveRates
+        key={rateScope}
+        scope={rateScope}
+        isAdmin={isAdminView}
+        searchParams={searchParams}
+      />
       <RangeStatistics
-        key={searchParams.billing ? 'billing' : scope}
+        key={scope}
         scope={scope}
         isAdmin={isAdminView}
         searchParams={searchParams}
@@ -170,7 +167,6 @@ function RangeStatistics({
 }) {
   const { t } = useTranslation()
   const { sensitiveVisible } = useUsageLogsContext()
-  const billing = !!searchParams.billing
   const [requested, setRequested] = useState(false)
   const {
     data: stats,
@@ -178,8 +174,8 @@ function RangeStatistics({
     isError,
     refetch,
   } = useQuery({
-    enabled: billing,
-    ...(billing ? {} : { retry: false }),
+    enabled: false,
+    retry: false,
     queryKey: ['usage-logs-stats', scope],
     queryFn: async ({ signal }) => {
       const params: GetLogStatsParams = buildApiParams({
@@ -190,40 +186,34 @@ function RangeStatistics({
         isAdmin,
       })
 
-      if (!searchParams.billing) {
-        if (!window) throw new Error('Missing usage log statistics window')
-        params.mode = 'summary'
-        params.start_timestamp = window.start
-        params.end_timestamp = window.end
-        params.resolved_log_range = true
-      }
+      if (!window) throw new Error('Missing usage log statistics window')
+      params.mode = 'summary'
+      params.start_timestamp = window.start
+      params.end_timestamp = window.end
+      params.resolved_log_range = true
       const result = isAdmin
         ? requireServerSuccess(await getLogStats(params, signal))
         : requireServerSuccess(await getUserLogStats(params, signal))
 
       if (
-        !billing &&
-        (!result.data ||
-          typeof result.data.total !== 'number' ||
-          typeof result.data.quota !== 'number')
+        !result.data ||
+        typeof result.data.total !== 'number' ||
+        typeof result.data.quota !== 'number'
       ) {
         throw new Error('Missing usage log summary')
       }
-      return result.success
-        ? result.data || DEFAULT_LOG_STATS
-        : DEFAULT_LOG_STATS
+      return result.data
     },
-    placeholderData: billing ? (previousData) => previousData : undefined,
   })
 
-  const showRetry = (billing || requested) && isError && !isFetching
-  if ((!billing && !requested) || showRetry) {
+  const showRetry = requested && isError && !isFetching
+  if (!requested || showRetry) {
     return (
       <div className='flex flex-wrap items-center gap-2'>
         <Button
           variant='outline'
           size='sm'
-          disabled={windowPending || (!billing && !window)}
+          disabled={windowPending || !window}
           onClick={() => {
             setRequested(true)
             void refetch({ cancelRefetch: false })
@@ -231,7 +221,7 @@ function RangeStatistics({
         >
           {showRetry ? t('Retry') : t('View range statistics')}
         </Button>
-        {!billing && showRetry && (
+        {showRetry && (
           <span role='alert' className='text-destructive text-xs'>
             {t('Range statistics are temporarily unavailable.')}
           </span>
@@ -240,12 +230,11 @@ function RangeStatistics({
     )
   }
 
-  if (billing ? !stats && isFetching : isFetching) {
+  if (isFetching) {
     return (
       <div className='flex items-center gap-2' aria-busy='true'>
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
-        {billing && <Skeleton className='h-7 w-[120px] rounded-md' />}
       </div>
     )
   }
@@ -253,7 +242,7 @@ function RangeStatistics({
   return (
     <div className='flex flex-wrap items-center gap-2'>
       <StatBadge
-        label={searchParams.billing ? t('Net amount') : t('Usage')}
+        label={t('Usage')}
         value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}
         accent='bg-sky-500/70'
       />
@@ -263,20 +252,6 @@ function RangeStatistics({
           value={stats.total}
           accent='bg-slate-400/70'
         />
-      )}
-      {billing && (
-        <>
-          <StatBadge
-            label={t('RPM')}
-            value={stats?.rpm || 0}
-            accent='bg-rose-500/65'
-          />
-          <StatBadge
-            label={t('TPM')}
-            value={stats?.tpm || 0}
-            accent='bg-slate-400/70'
-          />
-        </>
       )}
     </div>
   )

@@ -51,6 +51,7 @@ import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import { ExportLogsDialog } from './dialogs/export-logs-dialog'
+import { ExportUsageLogsButton } from './export-usage-logs-button'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -517,7 +518,14 @@ export function CommonLogsFilterBar<TData>(
       compactMobile
       stats={statsBar}
       actionStart={sensitiveToggle}
-      actionEnd={<ExportLogsDialog />}
+      actionEnd={
+        <>
+          <ExportLogsDialog />
+          {props.statisticsWindow && !props.statisticsWindowPending && (
+            <ExportUsageLogsButton window={props.statisticsWindow} />
+          )}
+        </>
+      }
       primaryFilters={
         <>
           {dateRangeFilter}

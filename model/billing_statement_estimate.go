@@ -1,7 +1,6 @@
 package model
 
 import (
-	"github.com/shopspring/decimal"
 	"slices"
 )
 
@@ -14,10 +13,6 @@ const (
 	BillingEstimateAuxiliaryCharge  = "auxiliary_charge"
 	BillingEstimateAmountOutOfRange = "amount_out_of_range"
 	BillingEstimateCombinationLimit = "combination_limit"
-	// BillingEstimateTestAmountPending marks channel-test rows whose recorded
-	// fee cannot be explained from frozen facts. Usage stays; the row counts
-	// under usage_without_amount_rows carrying this reason.
-	BillingEstimateTestAmountPending = "test_amount_pending"
 )
 
 func billingStatementEstimateReasons(parsed parsedBillingReconciliationLog) []string {
@@ -54,23 +49,6 @@ func statementOriginalUnavailableReasons(parsed parsedBillingReconciliationLog) 
 	return reasons
 }
 
-func accumulateBillingEstimateReasonQuality(quality *BillingReconciliationDataQuality, reasons []string) {
-	if quality == nil || len(reasons) == 0 {
-		return
-	}
-	priceEvidence := false
-	for _, reason := range reasons {
-		if reason == BillingEstimateAuxiliaryCharge {
-			quality.AuxiliaryChargeRows++
-		} else if reason != BillingEstimateTestAmountPending {
-			priceEvidence = true
-		}
-	}
-	if priceEvidence {
-		quality.MissingHistoricalPriceRows++
-	}
-}
-
 // Preserve all blockers in mixed aggregates, with deterministic output for
 // frozen statements, comparisons and CSVs.
 func mergeBillingEstimateReasons(target []string, source ...string) []string {
@@ -81,20 +59,4 @@ func mergeBillingEstimateReasons(target []string, source ...string) []string {
 	}
 	slices.Sort(target)
 	return target
-}
-
-// BillingStatementEstimatedSavings uses only the displayed frozen original
-// estimate and settled net. Decimal subtraction avoids signed integer overflow.
-func BillingStatementEstimatedSavings(original *int64, net int64) *int64 {
-	if original == nil {
-		return nil
-	}
-	return billingStatementOriginalQuota(decimal.NewFromInt(*original).Sub(decimal.NewFromInt(net)))
-}
-
-func finalizeBillingModelSavings(summary *BillingReconciliationModelSummary) {
-	summary.DiscountQuota = BillingStatementEstimatedSavings(summary.OriginalQuota, summary.Usage.NetQuota)
-	if summary.OriginalQuota != nil && summary.DiscountQuota == nil {
-		summary.EstimateReasons = mergeBillingEstimateReasons(summary.EstimateReasons, BillingEstimateAmountOutOfRange)
-	}
 }

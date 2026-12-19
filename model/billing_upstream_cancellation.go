@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -62,71 +61,6 @@ type UpstreamUsageTokens struct {
 	CacheWriteTokens int64 `json:"cache_write_tokens"`
 }
 
-// UpstreamUsageMeters preserves per-meter presence in the reconciliation
-// projection. A receipt itself requires all four meters.
-type UpstreamUsageMeters struct {
-	InputTokens      *int64 `json:"input_tokens,omitempty"`
-	OutputTokens     *int64 `json:"output_tokens,omitempty"`
-	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
-}
-
-func (t UpstreamUsageTokens) meters() UpstreamUsageMeters {
-	return UpstreamUsageMeters{&t.InputTokens, &t.OutputTokens, &t.CacheReadTokens, &t.CacheWriteTokens}
-}
-
-func (t *UpstreamUsageMeters) add(v *UpstreamUsageMeters) {
-	if v == nil {
-		return
-	}
-	add := func(dst **int64, src *int64) {
-		if src != nil {
-			if *dst == nil {
-				*dst = new(int64)
-			}
-			**dst += *src
-		}
-	}
-	add(&t.InputTokens, v.InputTokens)
-	add(&t.OutputTokens, v.OutputTokens)
-	add(&t.CacheReadTokens, v.CacheReadTokens)
-	add(&t.CacheWriteTokens, v.CacheWriteTokens)
-}
-
-func (t UpstreamUsageMeters) sub(v UpstreamUsageMeters) UpstreamUsageMeters {
-	difference := func(a, b *int64) *int64 {
-		if a == nil || b == nil {
-			return nil
-		}
-		n := *a - *b
-		return &n
-	}
-	return UpstreamUsageMeters{
-		difference(t.InputTokens, v.InputTokens), difference(t.OutputTokens, v.OutputTokens),
-		difference(t.CacheReadTokens, v.CacheReadTokens), difference(t.CacheWriteTokens, v.CacheWriteTokens),
-	}
-}
-
-// Comparison classifies a difference when at least one comparable meter
-// differs. Equality requires that every required meter could be compared.
-func (d *UpstreamCancellationDetail) Comparison() string {
-	if d == nil || d.Delta == nil {
-		return "unknown"
-	}
-	complete := true
-	for _, v := range []*int64{d.Delta.InputTokens, d.Delta.OutputTokens, d.Delta.CacheReadTokens, d.Delta.CacheWriteTokens} {
-		if v == nil {
-			complete = false
-		} else if *v != 0 {
-			return "different"
-		}
-	}
-	if complete {
-		return "matching"
-	}
-	return "unknown"
-}
-
 // UpstreamUsageReceipt adds supplier evidence without changing the original log.
 type UpstreamUsageReceipt struct {
 	LogID       int64               `gorm:"primaryKey;autoIncrement:false" json:"-"`
@@ -143,69 +77,6 @@ type UpstreamUsageReceipt struct {
 	Cache12h    *int64              `json:"cache_creation_12h_tokens,omitempty"`
 	ImageInput  *int64              `json:"image_input_tokens,omitempty"`
 	ImageOutput *int64              `json:"image_output_tokens,omitempty"`
-}
-
-type UpstreamCancellationDetail struct {
-	Local        UpstreamUsageMeters   `json:"local"`
-	MeterVersion int                   `json:"meter_version,omitempty"`
-	Confirmed    *UpstreamUsageMeters  `json:"confirmed,omitempty"`
-	Delta        *UpstreamUsageMeters  `json:"delta,omitempty"`
-	Source       string                `json:"source,omitempty"`
-	Receipt      *UpstreamUsageReceipt `json:"receipt,omitempty"`
-}
-
-type UpstreamCancellationUsage struct {
-	Requests      int64                `json:"requests"`
-	Confirmed     int64                `json:"confirmed"`
-	LocalReported int64                `json:"local_reported"`
-	Synced        int64                `json:"synced"`
-	Local         UpstreamUsageMeters  `json:"local"`
-	MeterVersion  int                  `json:"meter_version,omitempty"`
-	Final         *UpstreamUsageMeters `json:"final,omitempty"`
-	Delta         *UpstreamUsageMeters `json:"delta,omitempty"`
-}
-
-func accumulateUpstreamCancellation(target **UpstreamCancellationUsage, source *UpstreamCancellationUsage) {
-	if source == nil {
-		return
-	}
-	if *target == nil {
-		*target = &UpstreamCancellationUsage{}
-	}
-	dst := *target
-	dst.Requests += source.Requests
-	dst.Confirmed += source.Confirmed
-	dst.LocalReported += source.LocalReported
-	dst.Synced += source.Synced
-	dst.MeterVersion = 1
-	source = source.withMeterEvidence()
-	dst.Local.add(&source.Local)
-	if source.Final != nil {
-		if dst.Final == nil {
-			dst.Final = new(UpstreamUsageMeters)
-		}
-		dst.Final.add(source.Final)
-	}
-	if source.Delta != nil {
-		if dst.Delta == nil {
-			dst.Delta = new(UpstreamUsageMeters)
-		}
-		dst.Delta.add(source.Delta)
-	}
-}
-
-func upstreamCancellationTotal(d *UpstreamCancellationDetail) *UpstreamCancellationUsage {
-	if d == nil {
-		return nil
-	}
-	total := &UpstreamCancellationUsage{Requests: 1, MeterVersion: 1, Local: d.Local, Final: d.Confirmed, Delta: d.Delta}
-	switch d.Source {
-	case "sub2api":
-		total.Synced, total.Confirmed = 1, 1
-	case "reported":
-		total.LocalReported, total.Confirmed = 1, 1
-	}
-	return total
 }
 
 type upstreamCancellationLog struct {
@@ -227,104 +98,6 @@ func decodeUpstreamCancellation(log Log) (upstreamCancellationLog, bool) {
 	return v, ok
 }
 
-func projectUpstreamCancellation(log Log, item UpstreamBillingDetailItem, parsed parsedBillingReconciliationLog) *UpstreamCancellationDetail {
-	v, ok := decodeUpstreamCancellation(log)
-	if !ok || item.BillingMode != BillingReconciliationModeToken || item.Event != "call" {
-		return nil
-	}
-	local := UpstreamUsageTokens{item.RecordedInputTokens, item.OutputTokens, item.CacheReadTokens, item.CacheWriteTokens}.meters()
-	if item.DataQuality != nil && item.DataQuality.InputTokensUnavailableRequests != 0 {
-		local.InputTokens = nil
-	}
-	if parsed.cacheReadEvidence != upstreamCacheRecorded {
-		local.CacheReadTokens = nil
-	}
-	if parsed.cacheWriteEvidence != upstreamCacheRecorded {
-		local.CacheWriteTokens = nil
-	}
-	d := &UpstreamCancellationDetail{Local: local, MeterVersion: 1}
-	if v.StreamStatus.ResponseStatus == "completed" &&
-		(v.AdminInfo.UsageBillingPath == "billing-usage-anthropic" || v.AdminInfo.UsageBillingPath == "billing-usage-openai") {
-		d.setConfirmed(d.Local, "reported")
-	}
-	return d
-}
-
-func (d *UpstreamCancellationDetail) setConfirmed(v UpstreamUsageMeters, source string) {
-	d.Confirmed = &v
-	delta := v.sub(d.Local)
-	d.Delta, d.Source = &delta, source
-}
-
-func (d *UpstreamCancellationDetail) ApplyReceipt(r UpstreamUsageReceipt, channel int, req string) {
-	if d != nil && r.ChannelID == channel && req != "" && r.RequestID == req {
-		d.setConfirmed(r.Usage.meters(), "sub2api")
-		d.Receipt = &r
-	}
-}
-
-// Old frozen cancellations did not preserve evidence for individual cache
-// meters. Keep proven supplier receipt values, and do not infer local zero.
-func (d *UpstreamCancellationDetail) restoreMeterEvidence(q *BillingReconciliationDataQuality) {
-	if d == nil || d.MeterVersion != 0 {
-		return
-	}
-	d.MeterVersion = 1
-	d.Local.CacheReadTokens, d.Local.CacheWriteTokens = nil, nil
-	if q != nil && q.InputTokensUnavailableRequests > 0 {
-		d.Local.InputTokens = nil
-	}
-	if d.Source == "reported" {
-		d.setConfirmed(d.Local, d.Source)
-	} else if d.Receipt != nil {
-		d.setConfirmed(d.Receipt.Usage.meters(), d.Source)
-	}
-}
-
-func (s *UpstreamCancellationUsage) withMeterEvidence() *UpstreamCancellationUsage {
-	if s.MeterVersion != 0 {
-		return s
-	}
-	out := *s
-	out.Local.CacheReadTokens, out.Local.CacheWriteTokens = nil, nil
-	clearCache := func(v *UpstreamUsageMeters) *UpstreamUsageMeters {
-		if v == nil {
-			return nil
-		}
-		value := *v
-		value.CacheReadTokens, value.CacheWriteTokens = nil, nil
-		return &value
-	}
-	out.Final, out.Delta = clearCache(s.Final), clearCache(s.Delta)
-	return &out
-}
-
-// loadUpstreamUsageReceipts enriches one bounded scan batch for live views
-// and candidate builds. Published reads use the snapshot already in the row.
-func loadUpstreamUsageReceipts(ctx context.Context, rows []UpstreamBillingDetailItem) error {
-	var ids []int64
-	for _, row := range rows {
-		if row.Cancellation != nil && row.Cancellation.Confirmed == nil {
-			ids = append(ids, row.RowId)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	receipts, err := upstreamUsageReceipts(ctx, ids)
-	if err != nil {
-		return err
-	}
-	for _, row := range rows {
-		rec, found := receipts[row.RowId]
-		if found && rec.ChannelID == row.ChannelId && rec.RequestID != "" && rec.RequestID == row.RequestId &&
-			row.Cancellation != nil && row.Cancellation.Confirmed == nil {
-			row.Cancellation.ApplyReceipt(rec, row.ChannelId, row.RequestId)
-		}
-	}
-	return nil
-}
-
 func upstreamUsageReceipts(ctx context.Context, ids []int64) (map[int64]UpstreamUsageReceipt, error) {
 	var receipts []UpstreamUsageReceipt
 	if len(ids) > 0 {
@@ -340,15 +113,13 @@ func upstreamUsageReceipts(ctx context.Context, ids []int64) (map[int64]Upstream
 }
 
 type UpstreamCancellationCandidate struct {
-	LogID          int64
-	ChannelID      int
-	CreatedAt      int64
-	RequestID      string
-	Call           UpstreamUsageCall
-	Detail         *UpstreamCancellationDetail
-	SourceRetained bool
-	ReportURL      string
-	Binding        *UpstreamUsageBinding
+	LogID     int64
+	ChannelID int
+
+	RequestID string
+	Call      UpstreamUsageCall
+
+	ReportURL string
 }
 
 func upstreamUsageIdentity(call UpstreamUsageCall) string {
@@ -366,17 +137,10 @@ type UpstreamUsageReceiptInput struct {
 	LegacyScope string
 }
 
-type SavedUpstreamUsageReceipts struct {
-	Inserted int
-	ByLog    map[int64]UpstreamUsageReceipt
-}
-
-// SaveUpstreamUsageReceipts writes the receipt and a full rebuild marker in
-// one transaction. Its result always describes the persisted receipt.
-func SaveUpstreamUsageReceipts(ctx context.Context, input []UpstreamUsageReceiptInput, actor int, batch string) (SavedUpstreamUsageReceipts, error) {
-	saved := SavedUpstreamUsageReceipts{ByLog: make(map[int64]UpstreamUsageReceipt, len(input))}
+// SaveUpstreamUsageReceipts returns the number of newly stored receipts.
+func SaveUpstreamUsageReceipts(ctx context.Context, input []UpstreamUsageReceiptInput, actor int, batch string) (int, error) {
+	var saved int
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		days := make(map[int64]struct{})
 		for _, entry := range input {
 			c := entry.Candidate
 			if c.LogID <= 0 || c.ChannelID <= 0 || c.RequestID == "" || !ValidUpstreamUsageCallID(c.Call.ID) || len(c.Call.Scope) != 64 {
@@ -402,7 +166,6 @@ func SaveUpstreamUsageReceipts(ctx context.Context, input []UpstreamUsageReceipt
 					if old.LogID != r.LogID || old.ChannelID != r.ChannelID || old.RequestID != r.RequestID {
 						return ErrUpstreamUsageBindingConflict
 					}
-					saved.ByLog[c.LogID] = old
 					continue
 				}
 			}
@@ -419,25 +182,14 @@ func SaveUpstreamUsageReceipts(ctx context.Context, input []UpstreamUsageReceipt
 				if err != nil {
 					return err
 				}
-				saved.ByLog[c.LogID] = previous
 				continue
 			}
-			saved.ByLog[c.LogID] = r
-			saved.Inserted++
-			days[upstreamCancellationDay(c.CreatedAt)] = struct{}{}
+			saved++
 		}
-		return queueUpstreamUsageRebuilds(tx, days)
+		return nil
 	})
 	if err != nil {
-		return SavedUpstreamUsageReceipts{}, err
+		return 0, err
 	}
 	return saved, nil
-}
-
-func queueUpstreamUsageRebuilds(tx *gorm.DB, days map[int64]struct{}) error {
-	starts := make([]int64, 0, len(days))
-	for day := range days {
-		starts = append(starts, day)
-	}
-	return queueFullDailyReportRebuilds(tx, starts, time.Now().UnixNano(), true)
 }

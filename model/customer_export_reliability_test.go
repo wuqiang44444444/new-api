@@ -21,10 +21,10 @@ func TestCustomerExportRevokedAdminCannotAccessCustomerArtifact(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCustomerExportNotFound)
 	_, err = CancelCustomerExportJob(job.JobID, 1)
 	assert.ErrorIs(t, err, ErrCustomerExportNotFound)
-	jobs, _, err := ListCustomerExportJobs(context.Background(), 1, 1, 50)
+	jobs, _, err := ListScopedCustomerExports(context.Background(), 1, 1, 50, true)
 	require.NoError(t, err)
 	assert.Empty(t, jobs)
-	claimed, err := ClaimNextQueuedCustomerExportJob("exec", common.GetTimestamp()+120, 1800)
+	claimed, err := ClaimConsumptionExport("exec", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	err = CheckCustomerExportExecution(context.Background(), claimed.JobID, "exec", common.GetTimestamp())
 	assert.ErrorIs(t, err, ErrCustomerExportNotFound)
@@ -34,7 +34,7 @@ func TestCustomerExportCancelledCannotPublishAndExpiredCancellationRecovers(t *t
 	setupCustomerExportTestDB(t)
 	job, _, err := CreateCustomerExportJob(1, 1, CustomerExportJobTypeUsageLogs, customerExportTestFilters(1000))
 	require.NoError(t, err)
-	_, err = ClaimNextQueuedCustomerExportJob("exec", common.GetTimestamp()+120, 1800)
+	_, err = ClaimConsumptionExport("exec", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	cancelled, err := CancelCustomerExportJob(job.JobID, 1)
 	require.NoError(t, err)
@@ -60,9 +60,9 @@ func TestCustomerExportExpiredWorkerCannotRenewOrPublish(t *testing.T) {
 	setupCustomerExportTestDB(t)
 	job, _, err := CreateCustomerExportJob(1, 1, CustomerExportJobTypeUsageLogs, customerExportTestFilters(1000))
 	require.NoError(t, err)
-	_, err = ClaimNextQueuedCustomerExportJob("old", common.GetTimestamp()-1, 1800)
+	_, err = ClaimConsumptionExport("old", common.GetTimestamp()-1, 1800)
 	require.NoError(t, err)
-	assert.ErrorIs(t, RenewCustomerExportLease(job.JobID, "old", common.GetTimestamp()+120), ErrCustomerExportStateConflict)
+	assert.ErrorIs(t, CheckCustomerExportExecution(t.Context(), job.JobID, "old", common.GetTimestamp()), ErrCustomerExportStateConflict)
 	assert.ErrorIs(t, FinishCustomerExportJob(job.JobID, "old", CustomerExportJobStatusSucceeded, "", "", &CustomerExportArtifact{}), ErrCustomerExportStateConflict)
 }
 
@@ -70,10 +70,11 @@ func TestCustomerExportPendingObjectsSurviveFailedJobRetention(t *testing.T) {
 	setupCustomerExportTestDB(t)
 	job, _, err := CreateCustomerExportJob(1, 1, CustomerExportJobTypeUsageLogs, customerExportTestFilters(1000))
 	require.NoError(t, err)
-	_, err = ClaimNextQueuedCustomerExportJob("exec", common.GetTimestamp()+120, 1800)
+	_, err = ClaimConsumptionExport("exec", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	artifact := &CustomerExportArtifact{Files: []CustomerExportArtifactFile{{ObjectKey: "exports/jobs/pending/file.csv"}}, StoreIdentity: "test"}
-	require.NoError(t, StageCustomerExportArtifact(context.Background(), job.JobID, artifact))
+	require.ErrorIs(t, SaveCustomerExportArtifact(t.Context(), job.JobID, "previous", artifact, false), ErrCustomerExportStateConflict)
+	require.NoError(t, SaveCustomerExportArtifact(t.Context(), job.JobID, "exec", artifact, false))
 	staged, err := GetCustomerExportJob(job.JobID)
 	require.NoError(t, err)
 	assert.Nil(t, staged.ToView().Artifact)
@@ -85,22 +86,10 @@ func TestCustomerExportPendingObjectsSurviveFailedJobRetention(t *testing.T) {
 	pending, err := FindExpiredCustomerExportArtifacts(5)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	require.NoError(t, DeleteCustomerExportArtifactRecord(job.JobID))
+	require.NoError(t, SaveCustomerExportCleanupRemainder(t.Context(), job.JobID, nil))
 	n, err = CleanupCustomerExportJobRecords(common.GetTimestamp(), 60)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
-}
-
-func TestCustomerStatementIncompleteContractDoesNotInventSavings(t *testing.T) {
-	setupBillingReconciliationTestDB(t)
-	require.NoError(t, LOG_DB.Create(&Log{UserId: 7, TokenId: 4, Type: LogTypeConsume, ModelName: "m", CreatedAt: 1000, Quota: 100, Other: `{"group_ratio":0.5,"model_ratio":1,"contract_id":7}`}).Error)
-	statement, err := GetBillingCustomerStatement(context.Background(), 7, 900, 1100, "api_key", 0, "", "")
-	require.NoError(t, err)
-	assert.EqualValues(t, 100, statement.Summary.NetQuota)
-	assert.Nil(t, statement.OriginalQuota)
-	assert.Nil(t, statement.DiscountQuota)
-	require.Len(t, statement.DiscountCombinations, 1)
-	assert.False(t, statement.DiscountCombinations[0].OriginalKnown)
 }
 
 func TestCustomerExportManualRefundCrossPeriodDuplicateAndAuxiliaryFacts(t *testing.T) {

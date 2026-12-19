@@ -100,7 +100,7 @@ func ensureArchiveParts(ctx context.Context, path string, live []monthArchiveRou
 	return nil
 }
 
-// Only the receipt being released needs another complete digest check.
+// The new receipt is verified before its source is detached.
 // Check the identity and catalog of the other immutable parts without
 // reading their payloads on every pass.
 func checkArchivePart(ctx context.Context, path, part string, a ArchiveReceipt) error {
@@ -228,10 +228,10 @@ func InspectArchiveInventory(ctx context.Context, db *gorm.DB, path string) (Arc
 		out.QueryBytes = info.Size()
 	}
 	for _, r := range routes {
-		if r.RetryAfter > time.Now().Unix() {
+		if r.State == "copying" && r.RetryAfter > time.Now().Unix() {
 			out.Deferred++
 		}
-		if r.State != "released" && (out.OldestPendingMonth == 0 || r.Month < out.OldestPendingMonth) {
+		if r.State == "copying" && (out.OldestPendingMonth == 0 || r.Month < out.OldestPendingMonth) {
 			out.OldestPendingMonth = r.Month
 		}
 		switch r.State {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gorm.io/gorm"
 	"strconv"
 	"strings"
 
@@ -135,6 +136,7 @@ type CustomerContractSettlement struct {
 }
 
 type CustomerExportBatchParams struct {
+	settlementOnly    bool
 	ModelName         string
 	UserId            int
 	StartTimestamp    int64 // 含起点
@@ -150,7 +152,6 @@ type CustomerExportBatchParams struct {
 	UpperId           int64
 	CursorId          int64
 	Limit             int
-	StatementScope    bool // 账单明细：沿用客户结算口径，排除渠道测试行
 }
 
 // NextCustomerExportLogBatch 按 (时间范围, id) keyset 游标读取一批候选行。
@@ -163,9 +164,30 @@ func NextCustomerExportLogBatch(ctx context.Context, params CustomerExportBatchP
 	if params.Limit <= 0 || params.Limit > 5000 {
 		params.Limit = 1000
 	}
-	query := LOG_DB.WithContext(ctx).Model(&Log{}).
-		Select(customerExportScanColumns()).
-		Where("user_id = ? AND created_at >= ? AND created_at < ?", params.UserId, params.StartTimestamp, params.EndTimestamp)
+	db, closeDB, err := params.logDB(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer closeDB()
+	query, err := params.apply(db.Model(&Log{}).Select(customerExportScanColumns()))
+	if err != nil {
+		return nil, err
+	}
+	var rows []customerExportScanRow
+	err = query.Order("id asc").Limit(params.Limit).Scan(&rows).Error
+	return rows, err
+}
+
+func (params CustomerExportBatchParams) logDB(ctx context.Context, upper bool) (*gorm.DB, func(), error) {
+	scope := archiveLogScope{export: &params, upper: upper}
+	return archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, scope), usageReportLogDB(ctx), params.StartTimestamp, params.EndTimestamp-1, params.UserId)
+}
+
+func (params CustomerExportBatchParams) apply(query *gorm.DB) (*gorm.DB, error) {
+	query = query.Where("user_id = ? AND created_at >= ? AND created_at < ?", params.UserId, params.StartTimestamp, params.EndTimestamp)
+	if params.settlementOnly {
+		query = query.Scopes(customerSettlementLogs)
+	}
 	if len(params.LogTypes) > 0 {
 		query = query.Where("type IN ?", params.LogTypes)
 	}
@@ -181,15 +203,10 @@ func NextCustomerExportLogBatch(ctx context.Context, params CustomerExportBatchP
 			query = query.Where(map[string]any{column: value})
 		}
 	}
-	if !params.StatementScope {
-		var err error
-		query, err = applyExplicitLogTextFilter(query, "model_name", params.ModelName)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if params.StatementScope {
-		query = query.Scopes(customerSettlementLogs).Where("type IN ?", []int{LogTypeConsume, LogTypeRefund})
+	var err error
+	query, err = applyExplicitLogTextFilter(query, "model_name", params.ModelName)
+	if err != nil {
+		return nil, err
 	}
 	if params.UpperId > 0 {
 		query = query.Where("id <= ?", params.UpperId)
@@ -198,9 +215,7 @@ func NextCustomerExportLogBatch(ctx context.Context, params CustomerExportBatchP
 		cursor := params.CursorId
 		query = query.Where("id > ?", cursor)
 	}
-	var rows []customerExportScanRow
-	err := query.Order("id asc").Limit(params.Limit).Scan(&rows).Error
-	return rows, err
+	return query, nil
 }
 
 // BuildCustomerExportRows 把一批候选行转换为已按客户模型/计费方式过滤的
@@ -447,11 +462,6 @@ func (f customerExportFacts) string(key string) string {
 	return billingBreakdownString(f.raw(key))
 }
 
-func (f customerExportFacts) number(key string) float64 {
-	value, _ := f.float(key)
-	return value
-}
-
 func (f customerExportFacts) pricingRule(parsed parsedBillingReconciliationLog) string {
 	if parsed.billingMode == BillingReconciliationModePerCall {
 		if _, ok := f.float("model_price"); ok {
@@ -510,8 +520,17 @@ func customerBillingLogScanRow(log *Log) customerExportScanRow {
 	return customerExportScanRow{UserId: log.UserId, TokenId: log.TokenId, TokenName: log.TokenName, ChannelId: log.ChannelId, ModelName: log.ModelName, Type: log.Type, Quota: log.Quota, PromptTokens: log.PromptTokens, CompletionTokens: log.CompletionTokens, Other: log.Other, Content: log.Content, IsStream: &log.IsStream, GroupName: log.Group, RequestId: log.RequestId, CreatedAt: log.CreatedAt}
 }
 
-func CustomerExportLogUpperBound(ctx context.Context) (int64, error) {
+func CustomerExportLogUpperBound(ctx context.Context, params CustomerExportBatchParams) (int64, error) {
 	var row struct{ ID int64 }
-	err := LOG_DB.WithContext(ctx).Model(&Log{}).Select("id").Order("id desc").Limit(1).Scan(&row).Error
+	db, closeDB, err := params.logDB(ctx, true)
+	if err != nil {
+		return 0, err
+	}
+	defer closeDB()
+	query, err := params.apply(db.Model(&Log{}))
+	if err != nil {
+		return 0, err
+	}
+	err = query.Select("id").Order("id desc").Limit(1).Scan(&row).Error
 	return row.ID, err
 }

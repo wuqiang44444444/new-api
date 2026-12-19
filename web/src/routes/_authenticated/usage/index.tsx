@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
-import { MyUsage } from '@/features/usage-analytics/index'
+import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-page'
 
 const usageSearchSchema = z.object({
   period: z.enum(['day', 'week', 'month']).optional().catch('day'),
@@ -39,10 +39,13 @@ function UsageRoute() {
   const navigate = Route.useNavigate()
 
   return (
-    <MyUsage
+    <ConsumptionPage
+      view='self'
       period={search.period ?? 'day'}
       date={search.date}
-      onSearchChange={(next) => navigate({ search: (current) => ({ ...current, ...next }) })}
+      onChange={(period, date) =>
+        navigate({ search: (current) => ({ ...current, period, date }) })
+      }
     />
   )
 }

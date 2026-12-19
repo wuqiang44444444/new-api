@@ -184,3 +184,7 @@ func TestUsageLogRequestIDSearchUsesAllowedRange(t *testing.T) {
 	assert.False(t, explicit.TotalPending)
 	assert.Zero(t, explicit.Total)
 }
+
+func GetNumberedUsageLogPage(ctx context.Context, userID int, filter LogFilter, token string, page, size int, maxRange int64, role int) (NumberedUsageLogPage, error) {
+	return GetUsageLogPage(ctx, userID, filter, token, page, size, maxRange, role, "")
+}

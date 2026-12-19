@@ -2,74 +2,12 @@ package model
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestStatementRefundRecoveryAcrossCompleteKeyHistory(t *testing.T) {
-	for _, duplicate := range []bool{false, true} {
-		t.Run(fmt.Sprint("duplicate=", duplicate), func(t *testing.T) {
-			db := setupBillingReconciliationTestDB(t)
-			require.NoError(t, db.Create(&User{Id: 7, Username: "customer"}).Error)
-			original := Log{UserId: 7, TokenId: 4, ChannelId: 3, ModelName: "video", Type: LogTypeConsume, CreatedAt: 800, Quota: 87, Other: `{"group_ratio":0.87,"statement_snapshot":{"billing_mode":"token"},"admin_info":{"statement_original_quota":103}}`}
-			require.NoError(t, db.Create(&original).Error)
-			// A real regression boundary: unrelated older refunds must not suppress
-			// an explicit reference when the key passes the former 1,000-row limit.
-			history := make([]Log, 1001)
-			for i := range history {
-				history[i] = Log{UserId: 7, TokenId: 4, Type: LogTypeRefund, CreatedAt: 100, Other: `{}`}
-			}
-			require.NoError(t, db.CreateInBatches(history, 100).Error)
-			refund := Log{UserId: 7, TokenId: 4, ChannelId: 3, ModelName: "video", Type: LogTypeRefund, CreatedAt: 1000, Quota: 87, Other: fmt.Sprintf(`{"admin_info":{"original_preauth_log_id":%d}}`, original.Id)}
-			require.NoError(t, db.Create(&refund).Error)
-			if duplicate {
-				extra := refund
-				extra.Id = 0
-				extra.CreatedAt = 2000
-				require.NoError(t, db.Create(&extra).Error)
-			}
-			require.NoError(t, migrateBillingStatementLogIndex(db))
-			sqlDB, err := db.DB()
-			require.NoError(t, err)
-			sqlDB.SetMaxOpenConns(1)
-			statement, err := GetBillingCustomerStatement(context.Background(), 7, 900, 1100, "api_key", 0, "", "")
-			require.NoError(t, err)
-			assert.EqualValues(t, -87, statement.Summary.NetQuota)
-			details, err := GetBillingStatementLogs(context.Background(), BillingStatementLogFilter{UserId: 7, Start: 900, End: 1100}, 1, 20, common.RoleCommonUser)
-			require.NoError(t, err)
-			require.Len(t, details.Items, 1)
-			batch, err := NextCustomerExportLogBatch(context.Background(), CustomerExportBatchParams{UserId: 7, StartTimestamp: 900, EndTimestamp: 1101, Limit: 1, StatementScope: true})
-			require.NoError(t, err)
-			exported, err := BuildCustomerExportRows(context.Background(), batch, "", "", nil)
-			require.NoError(t, err)
-			require.Len(t, exported, 1)
-			row := CustomerBillingLogRow(details.Items[0])
-			for _, fact := range []CustomerExportRow{row, exported[0]} {
-				if duplicate {
-					assert.Equal(t, "unknown", fact.BillingMode)
-					assert.Empty(t, fact.RecordedOriginal)
-				} else {
-					assert.Equal(t, "token", fact.BillingMode)
-					assert.Equal(t, "-103", fact.RecordedOriginal)
-				}
-				assert.EqualValues(t, 87, fact.Quota)
-				assert.Zero(t, fact.RequestCount)
-			}
-			if duplicate {
-				assert.Nil(t, statement.OriginalQuota)
-			} else {
-				require.NotNil(t, statement.OriginalQuota)
-				assert.EqualValues(t, -103, *statement.OriginalQuota)
-				assert.Zero(t, statement.DataQuality.UnknownBillingModeRequests)
-				assert.Zero(t, statement.DataQuality.MissingHistoricalPriceRows)
-			}
-		})
-	}
-}
 
 func TestStatementHistoricalOpenAIInputEvidence(t *testing.T) {
 	for _, tc := range []struct {

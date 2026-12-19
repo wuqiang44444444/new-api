@@ -30,16 +30,15 @@ const (
 
 type reportAdmissionDecision struct {
 	quietBaselineOnly bool
-	idle              bool
-	localCompleted    int64
-	localActive       int64
-	localArrivalRate  float64
-	cleanupBurst      bool
-	calibrating       bool
-	recovering        bool
-	pressure          reportPressure
-	at                time.Time
-	reasons           []string
+
+	localActive      int64
+	localArrivalRate float64
+	cleanupBurst     bool
+	calibrating      bool
+	recovering       bool
+	pressure         reportPressure
+	at               time.Time
+	reasons          []string
 }
 
 // Keep the triggers at the highest observed pressure. A recovery hold also
@@ -125,9 +124,9 @@ func checkReportAdmission(ctx context.Context, sample func(context.Context) ([]m
 		return previous
 	}
 	quietAt := state.quietAt
-	// Snapshot reads, final validation and SQLite structure checks cannot park. Postpone periodic calibration,
+	// SQLite structure checks cannot park. Postpone periodic calibration,
 	// keeping all live pressure checks and the initial calibration.
-	comparing := model.BillingComparisonSnapshotActive() || model.DailyReportValidationActive() || model.ArchiveStructureCheckActive()
+	comparing := model.ArchiveStructureCheckActive()
 	startQuiet := state.lastQuiet.IsZero() || (!comparing && elapsed <= 4*reportObservationInterval && now.Sub(state.lastQuiet) >= reportBaselineInterval)
 	if startQuiet {
 		quietAt = now
@@ -191,20 +190,27 @@ func checkReportAdmission(ctx context.Context, sample func(context.Context) ([]m
 	} else {
 		state.healthy = 0
 	}
-	recovering := level < reportPause && previous.pressure == reportPause && state.healthy < reportRecoverySamples
+	// Recovery hysteresis only smooths consecutive samples. A pause observed
+	// by an earlier task, or before a long gap, is stale and must not delay
+	// a fresh healthy sample.
+	continuous := elapsed <= 4*reportObservationInterval
+	if !continuous && level == reportHealthy {
+		state.healthy = reportRecoverySamples
+	}
+	recovering := continuous && level < reportPause && previous.pressure == reportPause && state.healthy < reportRecoverySamples
 	if recovering {
 		calibrating = previous.calibrating && level == reportHealthy
 		level = reportPause
 		recovery := fmt.Sprintf("source=admission trigger=recovery_healthy_samples sample=%d threshold=%d", state.healthy, reportRecoverySamples)
 		pressure.reasons = append([]string{recovery}, pressure.reasons...)
 	}
-	idle := state.local.requestRate == 0 && currentForeground.Active == 0
+
 	cleanupBurst := state.local.cleanupBurst
 	for _, peer := range state.peers {
 		cleanupBurst = cleanupBurst || peer.cleanupBurst
-		idle = idle && peer.requestRate == 0 && peer.snapshot.Active == 0
+
 	}
-	state.decision = reportAdmissionDecision{quietBaselineOnly: calibrating && pressure.level == reportHealthy, idle: idle, localCompleted: currentForeground.Operations[common.ReportForegroundRequest].Completed, localActive: currentForeground.Active, localArrivalRate: state.local.arrivalRate, cleanupBurst: cleanupBurst, pressure: level, at: now, calibrating: calibrating, recovering: recovering, reasons: pressure.reasons}
+	state.decision = reportAdmissionDecision{quietBaselineOnly: calibrating && pressure.level == reportHealthy, localActive: currentForeground.Active, localArrivalRate: state.local.arrivalRate, cleanupBurst: cleanupBurst, pressure: level, at: now, calibrating: calibrating, recovering: recovering, reasons: pressure.reasons}
 	return state.decision
 }
 
