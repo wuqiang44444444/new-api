@@ -160,7 +160,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: Radio,
           },
           {
-            title: t('Upstream balances'),
+            title: t('Upstream statements'),
             url: '/admin/upstream-balances',
             icon: Wallet,
           },
@@ -180,7 +180,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: BadgePercent,
           },
           {
-            title: t('Billing reconciliation'),
+            title: t('Customer statements'),
             url: '/admin/billing',
             icon: Scale,
           },

@@ -15,13 +15,22 @@ func consumptionCacheCount(n int64, reported *bool) *int64 {
 	return &n
 }
 
-func logCache(m *consumptionMeters, other map[string]json.RawMessage) {
+func logCache(m *consumptionMeters, other map[string]json.RawMessage, channelTest bool) {
 	count := func(key string) *int64 { return consumptionValue[int64](other[key]) }
 	if n := count("cache_tokens"); n != nil {
 		m.Read = consumptionCacheCount(*n, consumptionValue[bool](other["cache_read_tokens_reported"]))
 	}
-	m.Write5m = count("cache_creation_tokens_5m")
-	m.Write1h = count("cache_creation_tokens_1h")
+	// Channel tests always serialize both durations, even when omitted upstream.
+	// The aggregate write flag does not establish presence for either duration.
+	period := func(key string) *int64 {
+		n := count(key)
+		if channelTest && n != nil && *n == 0 {
+			return nil
+		}
+		return n
+	}
+	m.Write5m = period("cache_creation_tokens_5m")
+	m.Write1h = period("cache_creation_tokens_1h")
 	m.Write12h = count("cache_creation_tokens_12h")
 	reported := consumptionValue[bool](other["cache_write_tokens_reported"])
 	key := "cache_write_tokens"

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { expect, it, vi } from 'vitest'
@@ -55,8 +55,7 @@ it.each(['en', 'zh'])(
             values: { write_1h: 0, write: 1.6 },
           },
           charge: {
-            final: 0,
-            original: null,
+            amounts: [{ currency: 'USD', final: '0', original: null }],
             missing_amount: 0,
             missing_original: 1,
             expression: p.group === 'detail' ? 'p * 7' : undefined,
@@ -65,25 +64,26 @@ it.each(['en', 'zh'])(
       ],
     }))
     const i = await mount(language, 'self', load)
-    expect(await screen.findByText(/1\/3/)).toBeTruthy()
-    expect(screen.getByText(`${i.t('Amount paid')} $0.00`)).toBeTruthy()
-    expect(screen.getByText(`${i.t('Write · 1h')} 0`)).toBeTruthy()
-    expect(screen.getByText(`${i.t('Cache write')} 1.6`)).toBeTruthy()
+    expect((await screen.findAllByText('0 USD')).length).toBeGreaterThan(0)
+    expect(screen.getByText(i.t('Billing components'))).not.toBeVisible()
+    fireEvent.click(screen.getByText('0 USD', { selector: 'strong' }))
     expect(
-      screen.getByText(i.t('Pending settlement: {{count}}', { count: 2 }))
+      screen.getByText(`${i.t('Billed cache write · 1h')} 0`)
+    ).toBeVisible()
+    expect(screen.getByText(`${i.t('Billed cache write')} 1.6`)).toBeTruthy()
+    expect(
+      screen.getByText(i.t('Awaiting billing results: {{count}}', { count: 2 }))
     ).toBeTruthy()
-    expect(screen.queryByText('p * 7')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /2026-12-31/ }))
     expect(await screen.findByText('p * 7')).toBeTruthy()
     expect(load).toHaveBeenLastCalledWith(
       'self',
-      { ...scope, end: day + 86400, group: 'detail', page: 1, page_size: 25 },
+      { ...scope, group: 'detail', page: 1, page_size: 25 },
       expect.anything()
     )
   }
 )
 
-it('loads the daily summary on a Strict Mode remount even when the first request was cancelled', async () => {
+it('loads the current details on a Strict Mode remount even when the first request was cancelled', async () => {
   const adapter = api.defaults.adapter
   const start = 1797523200
   const i18n = createInstance().use(initReactI18next)
@@ -117,9 +117,7 @@ it('loads the daily summary on a Strict Mode remount even when the first request
       </QueryClientProvider>,
       { reactStrictMode: true }
     )
-    expect(
-      await screen.findByRole('button', { name: '2026-12-18 Published' })
-    ).toBeVisible()
+    expect(await screen.findByText(/2026-12-18/)).toBeVisible()
   } finally {
     api.defaults.adapter = adapter
   }
@@ -136,11 +134,11 @@ it('distinguishes queued days, interrupted builds and gaps without a synthetic a
     ],
     rows: [],
   }))
-  expect(await screen.findByText(/0\/3/)).toBeVisible()
+  expect(await screen.findByText(/Incomplete coverage/)).toBeVisible()
   expect(screen.queryByText(/Amount paid/)).toBeNull()
-  expect(screen.getByRole('button', { name: /Queued/ })).toBeDisabled()
+  expect(screen.getByText(/Queued/)).toBeVisible()
   expect(screen.getByText(/Waiting to retry/)).toBeVisible()
-  expect(screen.getByText(/Not started.*Incomplete coverage/)).toBeVisible()
+  expect(screen.getByText(/Not started/)).toBeVisible()
 })
 
 it('tracks a not-yet-due period through calculation and stops refreshing after publication', async () => {
@@ -165,7 +163,7 @@ it('tracks a not-yet-due period through calculation and stops refreshing after p
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(await screen.findByText(/计算中/)).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
-    expect(await screen.findByText(/2026-12-31 已发布/)).toBeVisible()
+    expect(await screen.findByText(/数据截至 2026-12-31/)).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(load).toHaveBeenCalledTimes(3)
   } finally {
@@ -193,15 +191,11 @@ it('keeps checking unpublished days when the month has a source gap', async () =
       })
     await mount('en', 'admin', load)
     expect(
-      await screen.findByText(/Source records for the affected month/)
+      await screen.findByText(/Incomplete source records for 2026-12/)
     ).toBeVisible()
-    expect(
-      screen.getByText(/Waiting for calculation.*Incomplete coverage/)
-    ).toBeVisible()
+    expect(screen.getByText(/Waiting for calculation/)).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
-    expect(
-      await screen.findByText(/Published.*Incomplete coverage/)
-    ).toBeVisible()
+    expect(await screen.findByText(/Data through 2026-12-31/)).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(load).toHaveBeenCalledTimes(2)
   } finally {
@@ -209,7 +203,7 @@ it('keeps checking unpublished days when the month has a source gap', async () =
   }
 })
 
-it.each([503, 403])(
+it.each([503, 403, 400])(
   'only retries temporary report errors after HTTP %i',
   async (status) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -227,9 +221,12 @@ it.each([503, 403])(
       expect(
         await screen.findByText('Unable to load consumption')
       ).toBeVisible()
-      const permissions = screen.queryByText(/access permissions/)
+      const permissions = screen.queryByText(/do not have access/)
       await act(() => vi.advanceTimersByTimeAsync(60_000))
-      if (status === 403) {
+      if (status === 400) {
+        expect(screen.getByText(/Invalid report filters/)).toBeVisible()
+        expect(load).toHaveBeenCalledTimes(1)
+      } else if (status === 403) {
         expect(permissions).toBeVisible()
         expect(load).toHaveBeenCalledTimes(1)
       } else {
@@ -252,12 +249,16 @@ it('returns to the latest first page when the published version changes during p
     .fn<ReportLoader>()
     .mockResolvedValueOnce({ ...published, version: 'old', more: true })
     .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
-    .mockResolvedValue({ ...published, more: false, active: 2 })
+    .mockResolvedValue({
+      ...published,
+      more: false,
+      rows: [{ reference: 'new_reference' }],
+    })
   await mount('en', 'admin', load)
   fireEvent.click(
     await screen.findByRole('button', { name: 'Go to next page' })
   )
-  expect(await screen.findByText('Active customers 2')).toBeVisible()
+  expect(await screen.findByText('new_reference')).toBeVisible()
   expect(load).toHaveBeenLastCalledWith(
     'admin',
     expect.objectContaining({ page: 1, version: undefined }),
@@ -281,11 +282,9 @@ it('keeps test traffic without a customer out of unfiltered drilldowns', async (
       },
     ],
   }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Customers' }))
-  const table = within(await screen.findByRole('table'))
-  expect(
-    table.getByRole('button', { name: 'Consumption details' })
-  ).toBeDisabled()
+  expect(await screen.findByText(/Test traffic/)).toBeVisible()
+  expect(screen.queryByText('Amount paid')).toBeNull()
+  expect(screen.queryByText('Contract discount')).toBeNull()
 })
 it('shows an interrupted upstream receipt and monthly source warning', async () => {
   await mount('en', 'upstream', async () => ({
@@ -307,10 +306,9 @@ it('shows an interrupted upstream receipt and monthly source warning', async () 
     ],
   }))
   expect(
-    await screen.findByText(/Source records for the affected month/)
+    await screen.findByText(/Incomplete source records for 2026-12/)
   ).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Consumption details' }))
-  expect(await screen.findByText('Receipt pending')).toBeVisible()
+  expect(await screen.findByText('Usage pending confirmation 1')).toBeVisible()
 })
 
 it('shows monetary charges and preserves small amounts without exposing ledger integers', async () => {
@@ -322,14 +320,44 @@ it('shows monetary charges and preserves small amounts without exposing ledger i
       {
         day,
         charge: {
-          final: 160000,
-          original: 160001,
+          amounts: [{ currency: 'CNY', final: '0.32', original: '0.320002' }],
           missing_amount: 0,
           missing_original: 0,
         },
       },
     ],
   }))
-  expect(await screen.findByText('Amount paid $0.32')).toBeTruthy()
-  expect(screen.getByText('Amount before discount $0.320002')).toBeTruthy()
+  const price = await screen.findByText('0.32 CNY', { selector: 'strong' })
+  expect(screen.getByText('0.320002 CNY')).not.toBeVisible()
+  fireEvent.click(price)
+  expect(screen.getByText('0.320002 CNY')).toBeVisible()
+})
+
+it('labels the billing hour on a storage detail and keeps a recorded zero fee', async () => {
+  await mount('en', 'self', async () => ({
+    published: 1,
+    more: false,
+    calendar: [{ day, status: 'published' }],
+    rows: [
+      {
+        dispatch: 'storage',
+        day,
+        finished_at: day + 3600,
+        usage: { rows: 1, calls: 0, pending: 0, values: { token_hours: 40 } },
+        charge: {
+          amounts: [{ currency: 'USD', final: '0', original: null }],
+          missing_amount: 0,
+          missing_original: 1,
+        },
+      },
+    ],
+  }))
+  const hour = await screen.findByText(/Billing hour.*01:00/, {
+    selector: 'span',
+  })
+  expect(hour).toBeVisible()
+  fireEvent.click(hour)
+  expect(screen.getByText('Token hours 40')).toBeVisible()
+  expect(screen.getByText('0 USD', { selector: 'strong' })).toBeVisible()
+  expect(screen.queryByText('Regular requests')).toBeNull()
 })

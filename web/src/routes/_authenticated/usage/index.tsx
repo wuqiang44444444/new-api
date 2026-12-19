@@ -22,7 +22,10 @@ import { z } from 'zod'
 import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-page'
 
 const usageSearchSchema = z.object({
-  period: z.enum(['day', 'week', 'month']).optional().catch('day'),
+  period: z
+    .enum(['day', 'week', 'month', 'last7', 'last30'])
+    .optional()
+    .catch('last30'),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -40,8 +43,9 @@ function UsageRoute() {
 
   return (
     <ConsumptionPage
+      usage
       view='self'
-      period={search.period ?? 'day'}
+      period={search.period ?? 'last30'}
       date={search.date}
       onChange={(period, date) =>
         navigate({ search: (current) => ({ ...current, period, date }) })

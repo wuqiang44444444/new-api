@@ -16,7 +16,7 @@ func GetUpstreamBalanceURLGroups(channels []*Channel) (map[int]UpstreamBalanceUR
 	}
 	groups := make(map[int]UpstreamBalanceURLGroup, len(channels))
 	for _, channel := range channels {
-		key, name := billingURLGroupIdentity(*channel, true, channel.Id)
+		key, name := currentUpstreamURL(*channel)
 		if alias := names[key]; alias != "" {
 			name = alias
 		}

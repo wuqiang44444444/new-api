@@ -47,4 +47,24 @@ func TestConsumptionReadOnlyController(t *testing.T) {
 			assert.Empty(t, rec.Body.String())
 		}
 	}
+
+	// A monthly ranking is a GET with metric and sort, never a total query.
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{
+		{"group=model&metric=calls&asc=false&page=1&page_size=10", 200},
+		{"group=key&model=m&metric=prompt_tokens&asc=false&page=1&page_size=10", 200},
+		{"group=model&metric=cache_write_1h_tokens&asc=true", 200},
+		{"group=model&order=amount", 200},
+		{"group=day&order=amount", 200},
+		{"group=day&order=amount&metric=calls", 403},
+		{"group=model&metric=input", 403},
+		{"group=model&metric=calls&metric=prompt_tokens", 400},
+		{"group=total&metric=prompt_tokens", 403},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", "/self?start=1609430400&end=1612108800&"+tc.query, nil))
+		assert.Equal(t, tc.status, rec.Code, tc.query)
+	}
 }

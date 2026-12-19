@@ -16,13 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { hashKey, useQuery } from '@tanstack/react-query'
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   formatLogQuota,
@@ -167,6 +167,8 @@ function RangeStatistics({
 }) {
   const { t } = useTranslation()
   const { sensitiveVisible } = useUsageLogsContext()
+  const client = useQueryClient()
+  const queryKey = ['usage-logs-stats', scope]
   const [requested, setRequested] = useState(false)
   const {
     data: stats,
@@ -176,7 +178,8 @@ function RangeStatistics({
   } = useQuery({
     enabled: false,
     retry: false,
-    queryKey: ['usage-logs-stats', scope],
+    gcTime: 0,
+    queryKey,
     queryFn: async ({ signal }) => {
       const params: GetLogStatsParams = buildApiParams({
         page: 1,
@@ -202,7 +205,7 @@ function RangeStatistics({
       ) {
         throw new Error('Missing usage log summary')
       }
-      return result.data
+      return { total: result.data.total, quota: result.data.quota }
     },
   })
 
@@ -230,11 +233,21 @@ function RangeStatistics({
     )
   }
 
-  if (isFetching) {
+  if (isFetching || !stats) {
     return (
-      <div className='flex items-center gap-2' aria-busy='true'>
-        <Skeleton className='h-7 w-[150px] rounded-md' />
-        <Skeleton className='h-7 w-[100px] rounded-md' />
+      <div className='flex items-center gap-2'>
+        <RangeStatisticsProgress />
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => {
+            setRequested(false)
+            void client.cancelQueries({ queryKey, exact: true })
+          }}
+        >
+          {t('Cancel')}
+        </Button>
       </div>
     )
   }
@@ -243,16 +256,35 @@ function RangeStatistics({
     <div className='flex flex-wrap items-center gap-2'>
       <StatBadge
         label={t('Usage')}
-        value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}
+        value={sensitiveVisible ? formatLogQuota(stats.quota) : '••••'}
         accent='bg-sky-500/70'
       />
-      {stats && 'total' in stats && typeof stats.total === 'number' && (
-        <StatBadge
-          label={t('Total Count')}
-          value={stats.total}
-          accent='bg-slate-400/70'
-        />
-      )}
+      <StatBadge
+        label={t('Total Count')}
+        value={stats.total}
+        accent='bg-slate-400/70'
+      />
     </div>
+  )
+}
+
+function RangeStatisticsProgress() {
+  const { t } = useTranslation()
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const timer = setInterval(() => {
+      setSeconds(Math.floor((Date.now() - start) / 1000))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  return (
+    <LoadingState
+      inline
+      size='sm'
+      className='tabular-nums'
+      message={`${t('Calculating...')} ${t('{{seconds}} s', { seconds })}`}
+    />
   )
 }

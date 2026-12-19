@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -66,6 +67,15 @@ type consumptionMeterSet[T int64 | billedTokens] struct {
 type consumptionMeters = consumptionMeterSet[int64]
 type customerMeters = consumptionMeterSet[billedTokens]
 
+// Customer summaries are integer counts from the consumption record.
+// The existing decimal meters hold independent settlement components.
+type customerUsageCounts struct {
+	PromptTokens, CompletionTokens, CacheReadTokens, CacheWriteTokens        *int64
+	CacheWrite1hTokens                                                       *int64 `gorm:"column:cache_write_1h_tokens"`
+	CacheWrite12hTokens                                                      *int64 `gorm:"column:cache_write_12h_tokens"`
+	ImageInputTokens, ImageOutputTokens, AudioInputTokens, AudioOutputTokens *int64
+}
+
 type consumptionGroup struct {
 	CustomerNameID int64
 	TokenNameID    int64
@@ -83,6 +93,7 @@ type consumptionGroup struct {
 }
 
 type consumptionDetail struct {
+	Usage                                    customerUsageCounts `gorm:"embedded;embeddedPrefix:customer_"`
 	Interrupted                              bool
 	ReceiptIncluded                          bool
 	Day                                      int64            `gorm:"primaryKey;autoIncrement:false"`
@@ -93,8 +104,7 @@ type consumptionDetail struct {
 	Waiting                     consumptionFields
 	Customer                    customerMeters    `gorm:"embedded;embeddedPrefix:customer_"`
 	Upstream                    consumptionMeters `gorm:"embedded;embeddedPrefix:upstream_"`
-	FinalQuota                  *int64
-	OriginalQuota               *int64
+	FinalQuota, OriginalQuota   *int64
 	PricingSnapshotID           *int64
 	GroupRatio, ContractRatio   *float64
 	ContractID, ContractVersion int64
@@ -103,16 +113,18 @@ type consumptionDetail struct {
 }
 
 type consumptionDaily struct {
-	CustomerNameID, TokenNameID                                int64             `gorm:"primaryKey;autoIncrement:false"`
-	Day                                                        int64             `gorm:"primaryKey;autoIncrement:false"`
-	UserID, AppID, TokenID, ChannelID                          int               `gorm:"primaryKey;autoIncrement:false"`
-	ModelID, ProviderID, AddressID, ProtocolID, ModeID, UnitID int64             `gorm:"primaryKey;autoIncrement:false"`
-	Test                                                       bool              `gorm:"primaryKey"`
-	Customer                                                   customerMeters    `gorm:"embedded;embeddedPrefix:customer_"`
-	Upstream                                                   consumptionMeters `gorm:"embedded;embeddedPrefix:upstream_"`
+	Usage                                                      customerUsageCounts `gorm:"embedded;embeddedPrefix:customer_"`
+	CustomerNameID, TokenNameID                                int64               `gorm:"primaryKey;autoIncrement:false"`
+	Day                                                        int64               `gorm:"primaryKey;autoIncrement:false"`
+	UserID, AppID, TokenID, ChannelID                          int                 `gorm:"primaryKey;autoIncrement:false"`
+	ModelID, ProviderID, AddressID, ProtocolID, ModeID, UnitID int64               `gorm:"primaryKey;autoIncrement:false"`
+	Test                                                       bool                `gorm:"primaryKey"`
+	Customer                                                   customerMeters      `gorm:"embedded;embeddedPrefix:customer_"`
+	Upstream                                                   consumptionMeters   `gorm:"embedded;embeddedPrefix:upstream_"`
 
-	CustomerRows, UpstreamRows, PairedRows   int64
-	FinalQuota, OriginalQuota, ChargedImages *int64
+	CustomerRows, UpstreamRows, PairedRows  int64
+	ChargedImages                           *int64
+	FinalQuota, OriginalQuota, StorageQuota *int64
 
 	MissingAmount, MissingOriginal, Pending, UpstreamPending int64
 	CustomerMissingUsage, UpstreamMissingUsage               int64
@@ -129,13 +141,90 @@ func consumptionPartitioned(db *gorm.DB) (bool, error) {
 	return version >= 120000, err
 }
 
+func checkConsumptionLayout(tx *gorm.DB, dependencies []any, upgrade bool) error {
+	m := tx.Migrator()
+	type addition struct {
+		table any
+		name  string
+	}
+	var add []addition
+	for _, t := range dependencies {
+		if !m.HasTable(t) {
+			return errConsumptionPartition
+		}
+	}
+	if !m.HasTable(&ProviderURLGroupDisplayName{}) || m.HasTable("consumption_reviews") || m.HasTable("consumption_revisits") {
+		return errConsumptionPartition
+	}
+	// A table that lacks a column the worker reads is never ready.
+	required := append(slices.Clone(dependencies), &consumptionDetail{})
+	if m.HasTable(&consumptionRebuild{}) {
+		required = append(required, &consumptionRebuild{})
+	}
+	for _, t := range required {
+		columns, err := m.ColumnTypes(t)
+		if err != nil {
+			return err
+		}
+		stmt := &gorm.Statement{DB: tx}
+		if err := stmt.Parse(t); err != nil {
+			return err
+		}
+		for _, field := range stmt.Schema.Fields {
+			name := field.DBName
+			if name == "" || slices.ContainsFunc(columns, func(c gorm.ColumnType) bool { return c.Name() == name }) {
+				continue
+			}
+			_, daily := t.(*consumptionDaily)
+			_, detail := t.(*consumptionDetail)
+			metric, customer := strings.CutPrefix(name, "customer_")
+			usageColumn := (daily || detail) && customer && slices.Contains(customerCountNames[:], metric)
+			quotaColumn := (detail || daily) && (name == "final_quota" || name == "original_quota") || daily && name == "storage_quota"
+			if !upgrade || !(usageColumn || quotaColumn) {
+				return fmt.Errorf("%w: %s.%s missing", errConsumptionPartition, stmt.Schema.Table, name)
+			}
+			add = append(add, addition{t, name})
+		}
+	}
+	for _, t := range []any{&consumptionIdentity{}, &consumptionName{}, &consumptionPricingSnapshot{}} {
+		if !m.HasIndex(t, "Digest") {
+			return errConsumptionPartition
+		}
+	}
+
+	for _, col := range add {
+		if err := m.AddColumn(col.table, col.name); err != nil {
+			return err
+		}
+	}
+	if len(add) > 0 {
+		return checkConsumptionLayout(tx, dependencies, false)
+	}
+	return nil
+}
+
 func prepareConsumptionSchema(db *gorm.DB, first, last int64, extend bool) error {
+	return prepareConsumptionLayout(db, first, last, extend, true)
+}
+
+// Only startup may upgrade columns. Adding a monthly partition requires a complete layout.
+func prepareConsumptionLayout(db *gorm.DB, first, last int64, extend, upgrade bool) error {
 	if first <= 0 || last < first {
 		return errConsumptionPartition
 	}
 	partitioned, err := consumptionPartitioned(db)
 	if err != nil {
 		return err
+	}
+	dependencies := []any{&consumptionIdentity{}, &consumptionName{}, &consumptionPricingSnapshot{}, &consumptionDaily{},
+		&consumptionDay{}, &consumptionOpen{}, &consumptionRevision{}, &consumptionException{},
+		&consumptionProgress{}}
+
+	// MySQL ALTER TABLE implicitly commits. Upgrade only after validating the old layout.
+	if upgrade && db.Dialector.Name() == "mysql" && db.Migrator().HasTable(&consumptionDetail{}) {
+		if err := checkConsumptionLayout(db, dependencies, true); err != nil {
+			return err
+		}
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if partitioned {
@@ -148,9 +237,6 @@ func prepareConsumptionSchema(db *gorm.DB, first, last int64, extend bool) error
 		if m.HasTable("consumption_reviews") || m.HasTable("consumption_revisits") {
 			return errConsumptionPartition
 		}
-		dependencies := []any{&consumptionIdentity{}, &consumptionName{}, &consumptionPricingSnapshot{}, &consumptionDaily{},
-			&consumptionDay{}, &consumptionOpen{}, &consumptionRevision{}, &consumptionException{},
-			&consumptionProgress{}}
 		for _, table := range dependencies {
 			if m.HasTable(table) != exists {
 				return errConsumptionPartition
@@ -165,32 +251,34 @@ func prepareConsumptionSchema(db *gorm.DB, first, last int64, extend bool) error
 			}
 		}
 		if exists {
-			// A table that lacks a column the worker reads is never ready.
-			for _, t := range append(slices.Clone(dependencies), &consumptionDetail{}) {
-				columns, err := m.ColumnTypes(t)
-				if err != nil {
-					return err
-				}
-				stmt := &gorm.Statement{DB: tx}
-				if err := stmt.Parse(t); err != nil {
-					return err
-				}
-				for _, field := range stmt.Schema.Fields {
-					if field.DBName != "" && !slices.ContainsFunc(columns, func(c gorm.ColumnType) bool { return c.Name() == field.DBName }) {
-						return fmt.Errorf("%w: %s.%s missing", errConsumptionPartition, stmt.Schema.Table, field.DBName)
-					}
-				}
-			}
-			for _, t := range []any{&consumptionIdentity{}, &consumptionName{}, &consumptionPricingSnapshot{}} {
-				if !m.HasIndex(t, "Digest") {
-					return errConsumptionPartition
-				}
+			if err := checkConsumptionLayout(tx, dependencies, upgrade && db.Dialector.Name() != "mysql"); err != nil {
+				return err
 			}
 		}
 		if !exists {
 			if err := m.CreateTable(dependencies...); err != nil {
 				return err
 			}
+		}
+		if !m.HasTable(&consumptionRebuild{}) {
+			if !upgrade {
+				return errConsumptionPartition
+			}
+			if exists {
+				var withdrawn consumptionDay
+				if err := tx.Where("source=?", consumptionWithdrawn).Limit(1).Find(&withdrawn).Error; err != nil {
+					return err
+				}
+				if withdrawn.Day != 0 {
+					return errConsumptionPartition
+				}
+			}
+			if err := m.CreateTable(&consumptionRebuild{}); err != nil {
+				return err
+			}
+		}
+		if !m.HasIndex(&consumptionRebuild{}, "ActiveDay") {
+			return errConsumptionPartition
 		}
 		if !partitioned {
 			if exists {

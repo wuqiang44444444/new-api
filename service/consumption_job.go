@@ -6,25 +6,42 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
 
-func SubmitConsumptionExport(ctx context.Context, actor int, f model.ConsumptionFilter, lang string) (*model.CustomerExportJob, error) {
+func SubmitConsumptionExport(ctx context.Context, actor int, f model.ConsumptionFilter, lang, snapshot string) (*model.CustomerExportJob, error) {
 	state, err := StartConsumptionExport(ctx, model.ScheduledConsumptionReader(), actor, f, common.GetTimestamp(), lang)
 	if err != nil {
 		return nil, err
+	}
+	if snapshot != "" {
+		current, err := consumptionSnapshot(state.Selection)
+		if err != nil {
+			return nil, err
+		}
+		if current != snapshot {
+			return nil, model.ErrConsumptionChanged
+		}
 	}
 	if _, err := currentExportObjectStore(); err != nil {
 		return nil, err
 	}
 	kind := model.CustomerExportJobTypeConsumption
-	currency := consumptionCurrency()
-	filters := model.CustomerExportFilters{Currency: currency.Currency, CurrencyRate: currency.CurrencyRate, QuotaPerUnit: currency.QuotaPerUnit, Consumption: &state.Selection, StartTimestamp: f.Start, EndTimestamp: f.End, Timezone: model.UsageAnalyticsTimezone, Language: lang, FieldVersion: customerExportFormatVersion(kind)}
+	filters := model.CustomerExportFilters{Consumption: &state.Selection, StartTimestamp: f.Start, EndTimestamp: f.End, Timezone: model.UsageAnalyticsTimezone, Language: lang, FieldVersion: customerExportFormatVersion(kind)}
+	if f.View != "upstream" {
+		display := currentConsumptionDisplay()
+		if !display.valid() {
+			return nil, model.ErrConsumptionScope
+		}
+		filters.Currency, filters.QuotaPerUnit, filters.CurrencyRate = display.currency, display.quotaPerUSD, display.rate
+	}
 	job, created, err := model.CreateCustomerExportJob(actor, state.Selection.Filter.UserID, kind, filters)
 	if err == nil && created {
 		_, _, _ = EnqueueSystemTask(SystemTaskTypeCustomerExport, nil)
@@ -58,7 +75,11 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 	if err := os.MkdirAll(workDir, 0700); err != nil {
 		return nil, err
 	}
-	writer := ConsumptionCSV{reader: reader, policy: policy, currency: customerExportScopeColumns{Currency: filters.Currency, CurrencyRate: filters.CurrencyRate, QuotaPerUnit: filters.QuotaPerUnit}}
+	display := consumptionDisplay{filters.Currency, filters.QuotaPerUnit, filters.CurrencyRate}
+	if filters.Consumption.Filter.View != "upstream" && !display.valid() {
+		return nil, model.ErrConsumptionScope
+	}
+	writer := ConsumptionCSV{reader: reader, policy: policy, display: display}
 	for !state.Done {
 		next, file, path, err := writer.WritePart(ctx, job.UserId, state, workDir)
 		if err != nil {
@@ -147,6 +168,11 @@ func restartConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 	if err != nil {
 		return err
 	}
+	// A revision may refresh quantities but must not silently reassign channels.
+	old := filters.Consumption
+	if !maps.Equal(old.Hosts, fresh.Selection.Hosts) || !slices.Equal(old.Deleted, fresh.Selection.Deleted) || !slices.Equal(old.Addresses, fresh.Selection.Addresses) {
+		return model.ErrConsumptionChanged
+	}
 	current, err := model.GetCustomerExportJob(job.JobID)
 	if err != nil {
 		return err
@@ -204,6 +230,9 @@ func CheckConsumptionDownload(ctx context.Context, actor int, job *model.Custome
 		f, err := job.DecodeFilters()
 		if job.JobType != model.CustomerExportJobTypeConsumption || err != nil || f.Consumption == nil {
 			return model.ErrConsumptionScope
+		}
+		if f.FieldVersion != customerExportFormatVersion(job.JobType) {
+			return model.ErrConsumptionChanged
 		}
 		return model.ScheduledConsumptionReader().CheckArtifact(ctx, actor, *job, a.Files[0], f.Consumption.Filter, common.GetTimestamp())
 	}

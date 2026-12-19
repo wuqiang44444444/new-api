@@ -134,7 +134,7 @@ func ensureConsumptionMonth(db *gorm.DB, day int64, admit func() bool) error {
 		if admit == nil || !admit() {
 			return ErrDailyReportResourcePressure
 		}
-		return prepareConsumptionSchema(db, day, day, true)
+		return prepareConsumptionLayout(db, day, day, true, false)
 	}
 	if bound != consumptionMonthBound(month.Unix(), month.AddDate(0, 1, 0).Unix()) {
 		return errConsumptionPartition

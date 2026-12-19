@@ -22,7 +22,7 @@ import { z } from 'zod'
 import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-page'
 
 const billingSearchSchema = z.object({
-  period: z.enum(['day', 'week', 'month']).optional(),
+  period: z.enum(['day', 'week', 'month', 'last7', 'last30']).optional(),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)

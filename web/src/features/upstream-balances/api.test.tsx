@@ -32,6 +32,7 @@ const connection: BalanceConnection = {
   key_index: 0,
   key_label: '••••0001',
   origin: 'https://balance.example',
+  host: 'balance.example',
   url_key: 'https://balance.example',
   group_name: 'Balance upstream',
   channels: [],

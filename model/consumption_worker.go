@@ -21,19 +21,23 @@ const (
 )
 
 func consumptionSourceMatches(source int, key any) bool {
+	return source > 0 && consumptionSourceForKey(key) == source
+}
+
+func consumptionSourceForKey(key any) int {
 	switch key {
 	case "sync", "test":
-		return source == consumptionLogs
+		return consumptionLogs
 	case "task":
-		return source == consumptionTasks
+		return consumptionTasks
 	case "batch":
-		return source == consumptionBatches
+		return consumptionBatches
 	case "session":
-		return source == consumptionSessions
+		return consumptionSessions
 	case "storage":
-		return source == consumptionHours
+		return consumptionHours
 	}
-	return false
+	return 0
 }
 
 type consumptionCursor struct {
@@ -130,6 +134,14 @@ func (w consumptionWorker) commit(ctx context.Context, kind string, day int64, n
 // Scan only small day heads, in existing read batches. No 90-day cut-off.
 // A day has exactly one cursor and retry time regardless of how it was found.
 func (w consumptionWorker) next(ctx context.Context, first, now int64) (consumptionDay, error) {
+	head, err := w.nextDue(ctx, first, now)
+	if err != nil || head.Day != 0 {
+		return head, err
+	}
+	return w.nextHistory(ctx, first, now, 0)
+}
+
+func (w consumptionWorker) nextDue(ctx context.Context, first, now int64) (consumptionDay, error) {
 	today := consumptionDate(now)
 	yesterday := today - billingReportDaySeconds
 	if first <= 0 || consumptionDate(first) != first {
@@ -144,7 +156,7 @@ func (w consumptionWorker) next(ctx context.Context, first, now int64) (consumpt
 		if err != nil {
 			return consumptionDay{}, err
 		}
-		if head.PublishedAt == 0 && head.RetryAt <= now {
+		if head.PublishedAt == 0 && head.Source != consumptionWithdrawn && head.RetryAt <= now {
 			return head, nil
 		}
 	}
@@ -152,10 +164,7 @@ func (w consumptionWorker) next(ctx context.Context, first, now int64) (consumpt
 	err := w.batch(ctx, 0, func(ctx context.Context) error {
 		return usageReportMainDB(ctx).WithContext(ctx).Where("published_at>0 AND source BETWEEN ? AND ? AND day<=? AND retry_at<=?", consumptionTasks, consumptionHours, now-consumptionSupplementDelay, now).Order("day").Limit(1).Find(&due).Error
 	})
-	if err != nil || due.Day != 0 {
-		return due, err
-	}
-	return w.nextHistory(ctx, first, now, 0)
+	return due, err
 }
 
 func (w consumptionWorker) nextHistory(ctx context.Context, first, now, skipMonth int64) (consumptionDay, error) {
@@ -184,7 +193,7 @@ func (w consumptionWorker) nextHistory(ctx context.Context, first, now, skipMont
 				if head.Day != day {
 					break
 				}
-				if head.PublishedAt == 0 && head.RetryAt <= now {
+				if head.PublishedAt == 0 && head.Source != consumptionWithdrawn && head.RetryAt <= now {
 					return head, nil
 				}
 				day += billingReportDaySeconds

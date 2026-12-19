@@ -67,6 +67,18 @@ export type CustomerExportArtifactDto = {
 }
 
 export type CustomerExportJobView = {
+  report?: {
+    view: 'self' | 'admin' | 'upstream'
+    model?: string
+    token_id?: number
+    token_name?: string
+    host?: string
+    dispatch?: 'regular' | 'batch'
+    pending_only?: boolean
+    channel_id?: number
+    address_id?: number
+    provider?: string
+  }
   job_id: string
   user_id: number
   target_user_id: number

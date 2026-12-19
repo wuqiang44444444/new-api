@@ -132,18 +132,19 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		assert.True(t, panel[key], "declared route %s is not a registered panel route", key)
 	}
 	for key, scope := range map[string]string{
-		"GET /api/option/mail/preferences":      "option:read",
-		"PUT /api/option/mail/preferences":      "option:write",
-		"GET /api/billing/admin/consumption":    "billing:read",
-		"GET /api/billing/consumption":          "usage:read",
-		"POST /api/billing/consumption/exports": "usage:read",
+		"GET /api/option/mail/preferences":        "option:read",
+		"PUT /api/option/mail/preferences":        "option:write",
+		"POST /api/billing/admin/reports/rebuild": "billing:write",
+		"GET /api/billing/admin/consumption":      "billing:read",
+		"GET /api/billing/consumption":            "usage:read",
+		"POST /api/billing/consumption/exports":   "usage:read",
 	} {
 		rule, ok := middleware.AccessTokenRouteRule(key)
 		require.True(t, ok, key)
 		assert.Equal(t, "scope", rule.Kind(), key)
 		assert.Equal(t, scope, rule.Scope(), key)
 	}
-	for _, old := range []string{"POST /api/billing/exports/:job_id/archive.zip", "POST /api/billing/admin/reports/rebuild", "GET /api/usage/admin/customers", "GET /api/billing/statement/self"} {
+	for _, old := range []string{"POST /api/billing/exports/:job_id/archive.zip", "GET /api/usage/admin/customers", "GET /api/billing/statement/self"} {
 		assert.False(t, registered[old], old)
 	}
 

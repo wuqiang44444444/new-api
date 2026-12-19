@@ -72,8 +72,13 @@ func PrepareConsumptionMail(ctx context.Context, r model.ConsumptionReader, acto
 		if f.View == "admin" && page.Active != nil {
 			field(l.label("Active customers", "消费客户"), *page.Active)
 		}
+		display := currentConsumptionDisplay()
+		if !display.valid() {
+			return "", renderedUsageReportMail{}, model.ErrConsumptionScope
+		}
 		for _, row := range page.Rows {
-			keys, values := l.record(row, false, false, consumptionCurrency())
+			display.project(row.Charge)
+			keys, values := l.record(row, false, false)
 			for i, v := range values {
 				if v != "" && i > 0 {
 					field(keys[i], v)

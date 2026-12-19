@@ -40,7 +40,7 @@ func readConsumptionPage(ctx context.Context, h consumptionDay, limit int) (cons
 		return p, nil
 	case consumptionTasks:
 		var rows []consumptionTaskRow
-		q := db.Model(&Task{}).Where("finish_time >= ? AND finish_time < ? AND id > ?", start, end, h.Cursor.RowID).Order("id").Limit(limit)
+		q := db.Model(&Task{}).Select(consumptionTaskColumns).Where("finish_time >= ? AND finish_time < ? AND id > ?", start, end, h.Cursor.RowID).Order("id").Limit(limit)
 		if h.PublishedAt != 0 {
 			q = q.Select("id")
 		}
@@ -52,7 +52,7 @@ func readConsumptionPage(ctx context.Context, h consumptionDay, limit int) (cons
 			p.Next.RowID = rows[len(rows)-1].ID
 		}
 		if h.PublishedAt != 0 {
-			if err := loadNewConsumption(db.Model(&Task{}).Session(&gorm.Session{}), &rows, func(t consumptionTaskRow) (int64, []any) { return t.ID, []any{"task", t.ID} }); err != nil {
+			if err := loadNewConsumption(db.Model(&Task{}).Select(consumptionTaskColumns), &rows, func(t consumptionTaskRow) (int64, []any) { return t.ID, []any{"task", t.ID} }); err != nil {
 				return p, err
 			}
 		}
@@ -62,54 +62,54 @@ func readConsumptionPage(ctx context.Context, h consumptionDay, limit int) (cons
 
 	case consumptionBatches:
 		return readConsumptionBatch(db, h, limit)
-	case consumptionSessions, consumptionHours:
-		var caches []ArkPrefixCache
-		var hours []ArkPrefixCacheHour
-		if h.Source == consumptionSessions {
-			q := db.Where("inference_settled_at >= ? AND inference_settled_at < ? AND id > ?", start, end, h.Cursor.Reference).Order("id").Limit(limit)
-			if h.PublishedAt != 0 {
-				q = q.Select("id")
-			}
-			if err := q.Find(&caches).Error; err != nil {
+	case consumptionSessions:
+		var caches []consumptionSessionRow
+		q := db.Model(&ArkPrefixCache{}).Select(consumptionSessionColumns).Where("inference_settled_at >= ? AND inference_settled_at < ? AND id > ?", start, end, h.Cursor.Reference).Order("id").Limit(limit)
+		if h.PublishedAt != 0 {
+			q = q.Select("id")
+		}
+		if err := q.Find(&caches).Error; err != nil {
+			return p, err
+		}
+		p.Done = len(caches) < limit
+		if len(caches) > 0 {
+			p.Next.Reference = caches[len(caches)-1].ID
+		}
+		if h.PublishedAt != 0 {
+			if err := loadNewConsumption(db.Model(&ArkPrefixCache{}).Select(consumptionSessionColumns), &caches, func(c consumptionSessionRow) (string, []any) { return c.ID, []any{"session", c.ID} }); err != nil {
 				return p, err
-			}
-			p.Done = len(caches) < limit
-			if len(caches) > 0 {
-				p.Next.Reference = caches[len(caches)-1].ID
-			}
-			if h.PublishedAt != 0 {
-				if err := loadNewConsumption(db, &caches, func(c ArkPrefixCache) (string, []any) { return c.ID, []any{"session", c.ID} }); err != nil {
-					return p, err
-				}
-			}
-		} else {
-			q := db.Where("hour_start >= ? AND hour_start < ? AND id > ?", start, end, h.Cursor.RowID).Order("id").Limit(limit)
-			if h.PublishedAt != 0 {
-				q = q.Select("id,cache_id,hour_start")
-			}
-			if err := q.Find(&hours).Error; err != nil {
-				return p, err
-			}
-			p.Done = len(hours) < limit
-			if len(hours) > 0 {
-				p.Next.RowID = hours[len(hours)-1].ID
-			}
-			if h.PublishedAt != 0 {
-				if err := loadNewConsumption(db, &hours, func(hr ArkPrefixCacheHour) (int64, []any) { return hr.ID, []any{"storage", hr.CacheID, hr.HourStart} }); err != nil {
-					return p, err
-				}
-			}
-			ids := make([]string, 0, len(hours))
-			for _, hour := range hours {
-				ids = append(ids, hour.CacheID)
-			}
-			if len(ids) > 0 {
-				if err := db.Where("id IN ?", ids).Find(&caches).Error; err != nil {
-					return p, err
-				}
 			}
 		}
-		if err := readConsumptionCaches(ctx, h, caches, hours, &p); err != nil {
+		delivered, err := consumptionSessionLogs(ctx, caches)
+		if err != nil {
+			return p, err
+		}
+		for _, cache := range caches {
+			f, err := consumptionFromArk(cache.ArkPrefixCache, nil, delivered[cache.ID], cache.QuotaMissing)
+			p.record(h, cache.UserID, 0, cache.ID, f, err)
+		}
+	case consumptionHours:
+		var hours []ArkPrefixCacheHour
+		if err := db.Select("id,cache_id,hour_start").Where("hour_start >= ? AND hour_start < ? AND id > ?", start, end, h.Cursor.RowID).Order("id").Limit(limit).Find(&hours).Error; err != nil {
+			return p, err
+		}
+		p.Done = len(hours) < limit
+		if len(hours) > 0 {
+			p.Next.RowID = hours[len(hours)-1].ID
+		}
+		var ids []int64
+		if h.PublishedAt != 0 {
+			var err error
+			ids, err = newConsumptionIDs(db, hours, func(hr ArkPrefixCacheHour) (int64, []any) { return hr.ID, []any{"storage", hr.CacheID, hr.HourStart} })
+			if err != nil {
+				return p, err
+			}
+		} else {
+			for _, hour := range hours {
+				ids = append(ids, hour.ID)
+			}
+		}
+		if err := readConsumptionHours(db, h, ids, &p); err != nil {
 			return p, err
 		}
 
@@ -121,15 +121,27 @@ func readConsumptionPage(ctx context.Context, h consumptionDay, limit int) (cons
 
 // The cursor is captured before filtering. Fetch full records for unseen keys only.
 func loadNewConsumption[T any, K int64 | string](db *gorm.DB, rows *[]T, key func(T) (K, []any)) error {
-	if len(*rows) == 0 {
+	ids, err := newConsumptionIDs(db.Session(&gorm.Session{NewDB: true}), *rows, key)
+	if err != nil {
+		return err
+	}
+	*rows = nil
+	if len(ids) == 0 {
 		return nil
 	}
+	return db.Where("id IN ?", ids).Order("id").Find(rows).Error
+}
+
+func newConsumptionIDs[T any, K int64 | string](db *gorm.DB, rows []T, key func(T) (K, []any)) ([]K, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
 	wanted := map[string]K{}
-	for _, row := range *rows {
+	for _, row := range rows {
 		id, k := key(row)
 		raw, err := common.Marshal(k)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		hash := consumptionDigest(string(raw))
 		if _, ok := wanted[hash]; !ok {
@@ -138,23 +150,19 @@ func loadNewConsumption[T any, K int64 | string](db *gorm.DB, rows *[]T, key fun
 	}
 	var known []string
 	if err := db.Model(&consumptionIdentity{}).Where("digest IN ?", slices.Collect(maps.Keys(wanted))).Pluck("digest", &known).Error; err != nil {
-		return err
+		return nil, err
 	}
 	for _, hash := range known {
 		delete(wanted, hash)
 	}
-	*rows = nil
-	if len(wanted) == 0 {
-		return nil
-	}
-	return db.Where("id IN ?", slices.Collect(maps.Values(wanted))).Order("id").Find(rows).Error
+	return slices.Collect(maps.Values(wanted)), nil
 }
 
-func readConsumptionLogs(ctx context.Context, h consumptionDay, logs []Log, p *consumptionPage) error {
+func readConsumptionLogs(ctx context.Context, h consumptionDay, logs []consumptionLogRow, p *consumptionPage) error {
 	calls := map[int64]upstreamCancellationLog{}
 	var ids []int64
 	for _, l := range logs {
-		if v, ok := decodeUpstreamCancellation(l); ok {
+		if v, ok := decodeUpstreamCancellation(l.Log); ok {
 			calls[int64(l.Id)] = v
 			ids = append(ids, int64(l.Id))
 		}
@@ -183,6 +191,12 @@ func readConsumptionLogs(ctx context.Context, h consumptionDay, logs []Log, p *c
 	if err != nil {
 		return err
 	}
+	return p.logFacts(ctx, h, logs, ids, bindings, addresses)
+}
+
+// Rebuilds use the recorded address and wait state, so they can read the
+// persisted receipt without resolving the current channel credentials.
+func (p *consumptionPage) logFacts(ctx context.Context, h consumptionDay, logs []consumptionLogRow, ids []int64, bindings map[int64]UpstreamUsageBinding, addresses map[int64]string) error {
 	receipts, err := upstreamUsageReceipts(ctx, ids)
 	if err != nil {
 		return err
@@ -195,8 +209,14 @@ func readConsumptionLogs(ctx context.Context, h consumptionDay, logs []Log, p *c
 		if found && r.ChannelID == l.ChannelId && r.RequestID == l.RequestId {
 			receipt = &r
 		}
-		f, err := consumptionFromLog(l, l.TokenId, receipt)
+		f, err := l.fact(l.TokenId, receipt)
 		if f != nil {
+			if l.PromptMissing {
+				f.Line.Usage.PromptTokens = nil
+			}
+			if l.CompletionMissing {
+				f.Line.Usage.CompletionTokens = nil
+			}
 			f.Address = addresses[id]
 			if f.Line.Interrupted && (bound || f.Address != "") && receipt == nil && f.Line.Upstream.Input == nil {
 				f.Line.Waiting |= waitReceipt
@@ -236,8 +256,8 @@ func readConsumptionBatch(db *gorm.DB, h consumptionDay, limit int) (consumption
 	}
 	cursor.Reference = job.Id
 	nextJob := consumptionCursor{Reference: job.Id}
-	var lines []BatchJobLine
-	q = db.Where("job_id = ? AND id > ?", job.Id, cursor.RowID).Order("id").Limit(limit)
+	var lines []consumptionBatchRow
+	q = db.Model(&BatchJobLine{}).Select(consumptionBatchColumns).Where("job_id = ? AND id > ?", job.Id, cursor.RowID).Order("id").Limit(limit)
 	q = q.Where("status=?", "completed")
 	if h.PublishedAt != 0 {
 		q = q.Select("id,job_id,custom_id")
@@ -251,7 +271,7 @@ func readConsumptionBatch(db *gorm.DB, h consumptionDay, limit int) (consumption
 		p.Next = cursor
 	}
 	if h.PublishedAt != 0 {
-		if err := loadNewConsumption(db, &lines, func(l BatchJobLine) (int64, []any) { return l.Id, []any{"batch", l.JobId, l.CustomId} }); err != nil {
+		if err := loadNewConsumption(db.Model(&BatchJobLine{}).Select(consumptionBatchColumns), &lines, func(l consumptionBatchRow) (int64, []any) { return l.Id, []any{"batch", l.JobId, l.CustomId} }); err != nil {
 			return p, err
 		}
 		if len(lines) > 0 {
@@ -265,42 +285,58 @@ func readConsumptionBatch(db *gorm.DB, h consumptionDay, limit int) (consumption
 }
 
 func readConsumptionTasks(ctx context.Context, h consumptionDay, records []consumptionTaskRow, p *consumptionPage) error {
-	rows := make([]Task, len(records))
+	rows := make([]consumptionTask, len(records))
 	for i := range records {
 		rows[i] = records[i].task()
 	}
-	legacy, err := legacyConsumptionCharges(ctx, h.Day, rows)
+	legacy, modes, err := consumptionTaskAdjustments(ctx, h.Day, rows)
 	if err != nil {
 		return err
 	}
-	for i, t := range rows {
-		f, err := consumptionFromTask(&rows[i], legacy[t.ID])
+	for i := range rows {
+		t := &rows[i]
+		f, err := consumptionFromTask(t, legacy[t.ID])
+		if f != nil && err == nil {
+			if mode := modes[t.ID]; mode != "" {
+				f.Mode = mode
+				if mode == BillingReconciliationModeToken {
+					f.Line.Customer.TaskTokens = common.GetPointer(int64(t.PrivateData.AsyncBilling.ActualTokens))
+				}
+			}
+			if t.image != nil && t.BillingState == TaskBillingStateSettled && f.Mode != BillingReconciliationModePerCall && f.Unit == "token" {
+				f.Line.readImageUsage(t.image)
+			}
+		}
 		p.record(h, t.UserId, t.ID, "", f, err)
 	}
 	return nil
 }
 
-func readConsumptionCaches(ctx context.Context, h consumptionDay, caches []ArkPrefixCache, hours []ArkPrefixCacheHour, p *consumptionPage) error {
-	var delivered map[string]*Log
-	if h.Source == consumptionSessions {
-		var err error
-		delivered, err = consumptionSessionLogs(ctx, caches)
-		if err != nil {
-			return err
-		}
+// The last hourly settlement and funds closure can commit together.
+// Observe both in one statement, including when completing a reservation.
+func readConsumptionHours(db *gorm.DB, h consumptionDay, ids []int64, p *consumptionPage) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	byID := make(map[string]ArkPrefixCache, len(caches))
-	for _, cache := range caches {
-		byID[cache.ID] = cache
-		if h.Source == consumptionSessions {
-			f, err := consumptionFromArk(cache, nil, delivered[cache.ID])
-			p.record(h, cache.UserID, 0, cache.ID, f, err)
-		}
+	var rows []struct {
+		ArkPrefixCacheHour
+		QuotaMissing bool
+		Cache        ArkPrefixCache `gorm:"embedded;embeddedPrefix:owner_"`
 	}
-	for i, hour := range hours {
-		cache := byID[hour.CacheID]
-		f, err := consumptionFromArk(cache, &hours[i], nil)
-		p.record(h, cache.UserID, hour.ID, hour.CacheID, f, err)
+	err := db.Table("ark_prefix_cache_hours AS h").
+		Select("h.id,h.cache_id,h.hour_start,h.tokens,h.settled_at,h.quota,h.quota IS NULL AS quota_missing,"+
+			"c.id AS owner_id,c.user_id AS owner_user_id,c.token_id AS owner_token_id,c.channel_id AS owner_channel_id,"+
+			"c.model AS owner_model,c.endpoint AS owner_endpoint,c.username AS owner_username,c.token_name AS owner_token_name,"+
+			"c.storage_expr AS owner_storage_expr,c.funds_closed_at AS owner_funds_closed_at").
+		Joins("LEFT JOIN ark_prefix_caches AS c ON c.id=h.cache_id").
+		Where("h.id IN ?", ids).Order("h.id").Find(&rows).Error
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		row := &rows[i]
+		f, err := consumptionFromArk(row.Cache, &row.ArkPrefixCacheHour, nil, row.QuotaMissing)
+		p.record(h, row.Cache.UserID, row.ID, row.CacheID, f, err)
 	}
 	return nil
 }

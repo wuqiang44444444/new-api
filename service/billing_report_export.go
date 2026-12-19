@@ -6,7 +6,7 @@ import (
 
 func customerExportFormatVersion(jobType string) int {
 	if jobType == model.CustomerExportJobTypeConsumption {
-		return 30
+		return 34
 	}
 	if jobType == model.CustomerExportJobTypeUsageLogs {
 		return billingUnitPriceExportFieldVersion

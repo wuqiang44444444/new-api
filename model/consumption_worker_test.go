@@ -65,7 +65,7 @@ func consumptionTestWorker(t *testing.T, mode string) (context.Context, *gorm.DB
 }
 
 func videoEvidence(day, id int64, user int, seconds *int64) consumptionFact {
-	line := consumptionDetail{SourceID: id, FinishedAt: day + 1, Group: consumptionGroup{UserID: user, AppID: 3, ChannelID: 2}, Customer: customerMeters{Calls: 1, SecondsMicros: seconds}, FinalQuota: common.GetPointer(int64(80)), OriginalQuota: common.GetPointer(int64(100))}
+	line := consumptionDetail{SourceID: id, FinishedAt: day + 1, Group: consumptionGroup{UserID: user, AppID: 3, ChannelID: 2}, Customer: customerMeters{Calls: 1, SecondsMicros: seconds}, FinalQuota: testQuota(80), OriginalQuota: testQuota(100)}
 	if seconds == nil {
 		line.Waiting = waitSettlement
 		line.FinalQuota = nil
@@ -106,8 +106,8 @@ func TestConsumptionWorker(t *testing.T) {
 	assert.EqualValues(t, 3, after.Customer.Calls)
 	assert.Equal(t, common.GetPointer(int64(15000000)), after.Customer.SecondsMicros)
 	assert.EqualValues(t, 0, after.Pending)
-	assert.Equal(t, common.GetPointer(int64(160)), d.FinalQuota)
-	assert.Equal(t, common.GetPointer(int64(240)), after.FinalQuota)
+	assert.Equal(t, testQuota(160), d.FinalQuota)
+	assert.Equal(t, testQuota(240), after.FinalQuota)
 	var revs []consumptionRevision
 	require.NoError(t, db.Order("user_id").Find(&revs).Error)
 	assert.Equal(t, []consumptionRevision{{day, 7, 1, 0}, {day, 8, 2, 0}}, revs)

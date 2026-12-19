@@ -1,147 +1,371 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Download01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { Link } from '@tanstack/react-router'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
+import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { UsagePeriodPicker } from '@/features/usage-analytics/period-picker'
 import type { UsagePeriodKind } from '@/features/usage-analytics/types'
-import {
-  shanghaiToday,
-  shiftDate,
-  shiftMonth,
-} from '@/features/usage-analytics/utils'
+import { ROLE } from '@/lib/roles'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { UpstreamReport } from '../upstream-balances'
 import { ConsumptionReport } from './components/consumption-report'
-import { UpstreamDiscountDialog } from './components/upstream-discount-dialog'
-import {
-  loadConsumption,
-  submitConsumption,
-  type ReportQuery,
-  type ReportView,
-} from './consumption'
+import { ExportConfirmation, ScopeLabel } from './components/report-actions'
+import { ReportFilter } from './components/report-filter'
+import { Statement } from './components/statement'
+import { UsageReport } from './components/usage-report'
+import type { ReportScope, ReportView, ReportQuery } from './consumption'
 import { ExportJobsDrawer } from './export-jobs-drawer'
+import { reportPeriod } from './report-scope'
+import { useReport } from './use-report'
 
-export function ConsumptionPage(props: {
+function DispatchPicker({ actor, view, scope, change }: PanelProps) {
+  const { t } = useTranslation()
+  const { data } = useReport(actor, view, {
+    ...scope,
+    dispatch: undefined,
+    group: 'dispatch',
+    page: 1,
+    page_size: 1,
+  })
+  const counts = data?.dispatches
+  if (!scope.dispatch && (!counts?.batch || !counts.regular)) {
+    if (!counts?.batch) return null
+    return (
+      <span>
+        {t('{{batches}} batches · {{requests}} requests', {
+          batches: counts.batches,
+          requests: counts.batch,
+        })}
+      </span>
+    )
+  }
+  return (
+    <div className='flex flex-wrap items-center gap-1'>
+      {(['regular', 'batch'] as const).map((k) => {
+        if (scope.dispatch && scope.dispatch !== k) return null
+        return (
+          <Button
+            key={k}
+            size='sm'
+            variant={scope.dispatch ? 'secondary' : 'outline'}
+            onClick={() =>
+              change({ ...scope, dispatch: scope.dispatch ? undefined : k })
+            }
+          >
+            {k === 'regular' ? t('Regular requests') : t('Batch requests')}{' '}
+            {counts?.[k]} {scope.dispatch && '×'}
+          </Button>
+        )
+      })}
+      {scope.dispatch === 'batch' && counts?.batches != null && (
+        <span>
+          {t('{{batches}} batches · {{requests}} requests', {
+            batches: counts.batches,
+            requests: counts.batch,
+          })}
+        </span>
+      )}
+    </div>
+  )
+}
+
+type PageProps = {
   view: ReportView
+  usage?: boolean
   period: UsagePeriodKind
   date?: string
   customer?: number
   token?: number
   onChange: (period: UsagePeriodKind, date: string, view: ReportView) => void
-}) {
-  const { t, i18n } = useTranslation()
-  const actor = useAuthStore((state) => state.auth.user?.id)
-  const [open, setOpen] = useState(false)
-  const [job, setJob] = useState<string>()
-  const [discount, setDiscount] = useState(false)
-  const client = useQueryClient()
-  const { period, view } = props
-  const yesterday = shiftDate(shanghaiToday(), -1)
-  const day = props.date ?? yesterday
-  const date =
-    Number.isFinite(Date.parse(day)) && shiftDate(day, 0) === day
-      ? day
-      : yesterday
-  const offset = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7
-  let start = date
-  if (period === 'month') start = shiftMonth(date, 0)
-  if (period === 'week') start = shiftDate(date, -offset)
-  const titles = {
-    self: t('My billing'),
-    admin: t('Customer statements'),
-    upstream: t('Admin upstream usage'),
-  }
-  const month = shiftMonth(date, 0).slice(0, 7)
-  const end =
-    period === 'month'
-      ? shiftMonth(start, 1)
-      : shiftDate(start, period === 'week' ? 7 : 1)
-  const submit = useMutation({
-    mutationFn: (params: ReportQuery) =>
-      submitConsumption(view, params, i18n.language),
-    onSuccess: (id) => {
-      setJob(id)
-      setOpen(true)
-      void client.invalidateQueries({ queryKey: ['customer-export-jobs'] })
-    },
-    onError: () => toast.error(t('Unable to submit export.')),
-  })
+}
+export type PanelProps = {
+  overview?: boolean
+  rebuildActor?: number
+  actor: number
+  view: ReportView
+  scope: ReportScope
+  change: (s: ReportScope, label?: string) => void
+  details: (s: ReportScope) => void
+  download: (s: ReportScope) => void
+}
+export function ConsumptionPage(props: PageProps) {
+  const actor = useAuthStore((s) => s.auth.user?.id)
   if (!actor) return null
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4'>
+    <Workspace
+      key={JSON.stringify([
+        actor,
+        props.view,
+        props.usage,
+        props.customer,
+        props.token,
+      ])}
+      {...props}
+      actor={actor}
+    />
+  )
+}
+function Workspace(props: PageProps & { actor: number }) {
+  const { actor, view, period, usage } = props
+  const { t } = useTranslation()
+  const { start, end, date } = reportPeriod(period, props.date)
+  const [selection, setSelection] = useState<ReportScope>({
+    start,
+    end,
+    user_id: props.customer,
+    token_id: props.token || undefined,
+  })
+  const scope = { ...selection, start, end }
+  const main = useRef<HTMLElement>(null)
+  const [customerList, setCustomerList] = useState<{
+    params: ReportQuery
+    offset: number
+  }>()
+  const [name, setName] = useState('')
+  const [detail, setDetail] = useState<ReportScope>()
+  const [download, setDownload] = useState<ReportScope>()
+  const [jobs, setJobs] = useState(false)
+  const [job, setJob] = useState<string>()
+  const up = view === 'upstream'
+  const admin = view === 'admin'
+  const titles = {
+    self: usage ? t('My usage') : t('My billing'),
+    admin: usage ? t('Customer usage') : t('Customer statements'),
+    upstream: t('Upstream statements'),
+  }
+  const change = (next: ReportScope, label?: string) => {
+    if (next.user_id !== scope.user_id) setName(label ?? '')
+    if (admin && !usage && next.user_id && main.current) {
+      main.current.scrollTop = 0
+    }
+    setSelection(next)
+  }
+  let exportLabel =
+    admin && !scope.user_id
+      ? t('Export all customer details')
+      : t('Export details')
+  if (up) {
+    exportLabel =
+      scope.host || scope.pending_only || scope.user_id
+        ? t('Download upstream usage')
+        : t('Download all upstream usage')
+  }
+  const overview =
+    !scope.host && !scope.token_id && !scope.model && !(admin && scope.user_id)
+  let description = t(
+    'Review published charges by completion date and export itemized details for the selected period.'
+  )
+  if (usage) {
+    description = t(
+      'Choose a usage metric to update the daily trend and ranking together.'
+    )
+  }
+  if (up) {
+    description = t(
+      'Review reported usage by domain. Balances reflect the latest connection queries.'
+    )
+  }
+  const root = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
+  const panel: PanelProps = {
+    rebuildActor: root && overview && view !== 'self' ? actor : undefined,
+    overview,
+    view,
+    actor,
+    scope,
+    change,
+    details: setDetail,
+    download: setDownload,
+  }
+  const key = JSON.stringify(scope)
+  const single = admin && scope.user_id
+  return (
+    <main
+      ref={main}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 md:p-6 [&>*]:shrink-0',
+        overview &&
+          'min-w-0 md:gap-4 md:px-7 md:pb-12 [&>*]:mx-auto [&>*]:w-full [&>*]:max-w-[1460px]'
+      )}
+    >
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h1 className='text-lg font-semibold'>{titles[view]}</h1>
-        {view !== 'self' && (
-          <div className='flex gap-2'>
-            {(['admin', 'upstream'] as const).map((target) => (
-              <Button
-                key={target}
-                size='sm'
-                aria-pressed={view === target}
-                variant={view === target ? 'default' : 'outline'}
-                onClick={() => props.onChange(period, date, target)}
-              >
-                {target === 'admin' ? t('Customers') : t('Upstream')}
+        <div>
+          <h1 className='text-xl font-semibold tracking-tight md:text-2xl'>
+            {titles[view]}{' '}
+            {single && !usage && (
+              <span className='text-muted-foreground text-base'>
+                {name} #{single}
+              </span>
+            )}
+          </h1>
+          {overview && (
+            <p className='text-muted-foreground mt-1 text-[13px]'>
+              {description}
+            </p>
+          )}
+        </div>
+        {!usage && (
+          <div
+            className={
+              overview
+                ? 'flex flex-wrap items-center gap-2'
+                : 'flex items-center gap-1'
+            }
+          >
+            {!overview && (
+              <Button onClick={() => setDownload(scope)}>{exportLabel}</Button>
+            )}
+            <Button
+              variant={overview ? 'outline' : 'ghost'}
+              size={overview ? 'lg' : 'default'}
+              aria-label={t('Export history')}
+              title={t('Export history')}
+              onClick={() => {
+                setJob(undefined)
+                setJobs(true)
+              }}
+            >
+              {overview ? t('Export history') : '•••'}
+            </Button>
+            {overview && (
+              <Button size='lg' onClick={() => setDownload(scope)}>
+                <HugeiconsIcon icon={Download01Icon} aria-hidden />
+                {exportLabel}
               </Button>
-            ))}
+            )}
           </div>
         )}
       </div>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
+      <div className='flex flex-wrap items-center gap-2'>
         <UsagePeriodPicker
           period={period}
+          rolling={usage || period === 'last7' || period === 'last30'}
           date={date}
-          onPeriodChange={(next) => props.onChange(next, date, view)}
-          onDateChange={(next) => props.onChange(period, next, view)}
+          onDateChange={(d) => props.onChange(period, d, view)}
+          onPeriodChange={(p) => props.onChange(p, date, view)}
         />
-        <div className='flex gap-2'>
-          {view === 'upstream' && (
-            <Button variant='outline' onClick={() => setDiscount(true)}>
-              {t('Set discount')}
-            </Button>
-          )}
+        {admin && (
+          <ReportFilter {...panel} group='customer' customerName={name} />
+        )}
+        {!up && <ReportFilter {...panel} group='model' />}
+        {(view === 'self' || !!single) && (
+          <ReportFilter {...panel} group='key' />
+        )}
+        {!!single && !usage && (
           <Button
-            variant='outline'
-            onClick={() => {
-              setJob(undefined)
-              setOpen(true)
-            }}
+            variant='secondary'
+            size='sm'
+            onClick={() => change({ start, end })}
           >
-            {t('Export jobs')}
+            {t('Back to customers')}
           </Button>
-        </div>
+        )}
+        {up && !!scope.user_id && (
+          <span>
+            {t('Customer')} #{scope.user_id}
+          </span>
+        )}
+        {scope.host && (
+          <Button
+            variant='secondary'
+            onClick={() =>
+              change({ ...scope, host: undefined, dispatch: undefined })
+            }
+          >
+            {scope.host} ×
+          </Button>
+        )}
+        {(scope.host || scope.model || !!scope.token_id) && (
+          <DispatchPicker {...panel} />
+        )}
+        {scope.pending_only && (
+          <Button
+            variant='secondary'
+            onClick={() => change({ ...scope, pending_only: undefined })}
+          >
+            {t('Usage pending confirmation')} ×
+          </Button>
+        )}
+        {!overview && !up && !usage && (view === 'self' || !!single) && (
+          <span className='text-muted-foreground inline-flex flex-wrap items-center gap-2 text-xs'>
+            {t('Daily aggregation starts at 03:00 Beijing time the next day.')}
+            {view === 'self' && (
+              <Link
+                className='text-primary'
+                to='/usage-logs/$section'
+                params={{ section: 'common' }}
+                search={{ scope: 'self' }}
+              >
+                {t("Today's usage logs")} ↗
+              </Link>
+            )}
+          </span>
+        )}
       </div>
-      <ConsumptionReport
-        actor={actor}
-        view={view}
-        scope={{
-          start: Date.parse(`${start}T00:00:00+08:00`) / 1000,
-          end: Date.parse(`${end}T00:00:00+08:00`) / 1000,
-          user_id: props.customer,
-          token_id: props.token || undefined,
-        }}
-        load={loadConsumption}
-        onExport={submit.mutate}
-        exporting={submit.isPending}
-      />
-      {discount && (
-        <UpstreamDiscountDialog
-          channelId={0}
-          month={month}
-          periodStart={Date.parse(`${month}-01T00:00:00+08:00`) / 1000}
-          onClose={() => setDiscount(false)}
-          onSaved={async () => {}}
+      {up && <UpstreamReport {...panel} date={date} />}
+      {!up && usage && (
+        <UsageReport key={JSON.stringify([period, start, end])} {...panel} />
+      )}
+      {!up && !usage && (
+        <Statement
+          key={key}
+          {...panel}
+          list={customerList}
+          remember={(params) =>
+            setCustomerList({ params, offset: main.current?.scrollTop ?? 0 })
+          }
+          restore={(offset) => {
+            if (main.current) main.current.scrollTop = offset
+            setCustomerList(undefined)
+          }}
         />
       )}
-      <ExportJobsDrawer
-        key={actor}
-        adminExports={view !== 'self'}
-        open={open}
-        onOpenChange={setOpen}
-        focusedJobId={job}
-      />
-    </div>
+      {!usage && detail && (
+        <Dialog
+          title={t('Consumption details')}
+          description={<ScopeLabel view={view} scope={detail} />}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDetail(undefined)
+          }}
+          contentClassName='sm:max-w-6xl'
+        >
+          <ConsumptionReport
+            actor={actor}
+            view={view}
+            scope={detail}
+            onExport={(s) => {
+              setDetail(undefined)
+              setDownload(s)
+            }}
+          />
+        </Dialog>
+      )}
+      {!usage && download && (
+        <ExportConfirmation
+          actor={actor}
+          view={view}
+          scope={download}
+          close={() => setDownload(undefined)}
+          created={(id) => {
+            setDownload(undefined)
+            setJob(id)
+            setJobs(true)
+          }}
+        />
+      )}
+      {!usage && (
+        <ExportJobsDrawer
+          adminExports={view !== 'self'}
+          open={jobs}
+          onOpenChange={setJobs}
+          focusedJobId={job}
+        />
+      )}
+    </main>
   )
 }

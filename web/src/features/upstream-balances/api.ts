@@ -6,6 +6,7 @@ export type BalanceConnection = {
   key_index: number
   key_label: string
   origin: string
+  host: string
   url_key: string
   group_name: string
   channels: { id: number; key_index: number; name: string; enabled: boolean }[]

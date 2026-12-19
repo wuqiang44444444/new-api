@@ -36,6 +36,7 @@ const connection: BalanceConnection = {
   key_index: 0,
   key_label: '••••0001',
   origin: 'https://balance.example',
+  host: 'balance.example',
   url_key: 'https://balance.example',
   group_name: 'Balance upstream',
   channels: [{ id: 1, key_index: 0, name: 'Channel A', enabled: true }],
@@ -71,6 +72,7 @@ it.each(['en', 'zhCN'])(
                 id: 'unsupported',
                 channel_id: 2,
                 origin: 'https://azure.example',
+                host: 'azure.example',
                 url_key: 'https://azure.example',
                 group_name: 'Azure upstream',
                 queryable: false,
@@ -89,6 +91,10 @@ it.each(['en', 'zhCN'])(
       )
     )
     const { client } = renderPage()
+    expect(await screen.findByText('11-15 06:13')).toHaveAttribute(
+      'title',
+      '2023-11-15 06:13:20 +08:00'
+    )
     fireEvent.click(
       await screen.findByRole('button', { name: /Balance upstream/ })
     )
@@ -108,10 +114,8 @@ it.each(['en', 'zhCN'])(
       screen.getByRole('textbox', { name: 'Search upstream connections' }),
       { target: { value: 'Azure' } }
     )
-    expect(
-      screen.queryByText('https://balance.example')
-    ).not.toBeInTheDocument()
-    expect(screen.getByText('https://azure.example')).toBeInTheDocument()
+    expect(screen.queryByText('balance.example')).not.toBeInTheDocument()
+    expect(screen.getByText('azure.example')).toBeInTheDocument()
     client.clear()
   }
 )
@@ -204,7 +208,7 @@ it('limits concurrent queries and does not send cancelled queued requests', asyn
   await waitFor(() => expect(get).toHaveBeenCalledTimes(4))
 })
 
-it('groups keys by URL, uses reconciliation names and preserves expansion across refresh', async () => {
+it('groups keys by domain, uses reconciliation names and preserves expansion across refresh', async () => {
   const second = {
     ...connection,
     id: 'second-key',
@@ -233,17 +237,17 @@ it('groups keys by URL, uses reconciliation names and preserves expansion across
   )
   const { client } = renderPage()
   const group = await screen.findByRole('button', {
-    name: /Balance upstream.*2 keys/,
+    name: /Balance upstream.*3 keys/,
   })
   expect(
     screen.getAllByRole('button', { name: /Balance upstream/ })
-  ).toHaveLength(2)
+  ).toHaveLength(1)
   expect(group).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByText('••••0001')).not.toBeInTheDocument()
   fireEvent.click(group)
   expect(await screen.findByText('••••0001')).toBeInTheDocument()
   expect(screen.getByText('••••0002')).toBeInTheDocument()
-  expect(screen.queryByText('••••0003')).not.toBeInTheDocument()
+  expect(screen.getByText('••••0003')).toBeInTheDocument()
   await waitFor(() =>
     expect(
       screen.getByRole('button', { name: 'Refresh all balances' })
@@ -265,6 +269,103 @@ it('groups keys by URL, uses reconciliation names and preserves expansion across
   )
   expect(
     screen.getAllByRole('button', { name: /Balance upstream/ })
+  ).toHaveLength(1)
+  client.clear()
+})
+
+it('labels unsupported balances and defers multi-key requests until the user opens the keys', async () => {
+  get.mockImplementation((url: string) =>
+    Promise.resolve(
+      reply(
+        url.endsWith('/upstream-balances/')
+          ? [
+              connection,
+              {
+                ...connection,
+                id: 'second',
+                key_index: 1,
+                key_label: '••••0002',
+              },
+              {
+                ...connection,
+                id: 'third',
+                channel_id: 2,
+                host: 'other.example',
+                group_name: 'Other',
+                queryable: false,
+                reason: 'not_connected',
+              },
+            ]
+          : { status: 'error', reason: 'timeout', checked_at: 1 }
+      )
+    )
+  )
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <UpstreamBalances
+        panel={{
+          actor: 1,
+          view: 'upstream',
+          scope: { start: 1, end: 2 },
+          change: vi.fn(),
+          details: vi.fn(),
+          download: vi.fn(),
+        }}
+        data={{ rows: [], calendar: [], published: 0, more: false }}
+      />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('Balance queries unsupported')).toBeVisible()
+  const button = screen.getByRole('button', {
+    name: /Balance upstream.*2 keys/,
+  })
+  expect(button).toHaveTextContent('View by key')
+  expect(get).toHaveBeenCalledTimes(1)
+  fireEvent.click(button)
+  expect(
+    await screen.findAllByText('The balance query timed out')
   ).toHaveLength(2)
+  expect(get).toHaveBeenCalledTimes(3)
+  client.clear()
+})
+
+it('queries balances for the visible page and follows a search across all domains', async () => {
+  const entries = Array.from({ length: 26 }, (_, index) => ({
+    ...connection,
+    id: String(index + 1),
+    host: `domain${index + 1}.example`,
+    url_key: `https://domain${index + 1}.example`,
+    channel_id: index + 1,
+    queryable: index === 25,
+    group_name: '',
+  }))
+  get.mockImplementation((url: string) =>
+    Promise.resolve(
+      reply(
+        url.endsWith('/upstream-balances/')
+          ? entries
+          : { status: 'ok', amounts: [], checked_at: 1 }
+      )
+    )
+  )
+  const { client } = renderPage()
+  expect(await screen.findByText('domain25.example')).toBeVisible()
+  expect(screen.queryByText('domain26.example')).toBeNull()
+  expect(get).not.toHaveBeenCalledWith(
+    '/api/upstream-balances/26/0',
+    expect.anything()
+  )
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Search upstream connections' }),
+    { target: { value: 'domain26.example' } }
+  )
+  expect(await screen.findByText('domain26.example')).toBeVisible()
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/upstream-balances/26/0',
+      expect.anything()
+    )
+  )
   client.clear()
 })

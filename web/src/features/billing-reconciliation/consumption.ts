@@ -9,14 +9,20 @@ export type ReportScope = {
   user_id?: number
   app_id?: number
   token_id?: number
+  unnamed_key?: boolean
   token_name?: string
   model?: string
   provider?: string
   protocol?: string
   channel_id?: number
   address_id?: number
+  host?: string
+  pending_only?: boolean
+  dispatch?: 'batch' | 'regular'
 }
 export type ReportGroup =
+  | 'host_model'
+  | 'dispatch'
   | 'total'
   | 'day'
   | 'model'
@@ -31,8 +37,16 @@ export type ReportQuery = ReportScope & {
   version?: string
   page: number
   page_size: number
+  order?: 'amount' | 'delta'
+  metric?: string
+  asc?: boolean
+  compare_from?: number
+  snapshot?: string
 }
 export type Coverage = {
+  rebuild_id?: number
+  rebuild_status?: 'queued' | 'running' | 'published' | 'failed'
+  rebuild_failure?: 'coverage' | 'unavailable'
   day: number
   source_gap?: 'partial'
   status: 'not_started' | 'building' | 'published'
@@ -46,9 +60,19 @@ export type Meters = {
   rows: number
   calls: number
   pending: number
+  missing_usage?: number
   values: Record<string, number>
 }
+export type RecordedCharge = {
+  currency: string
+  final: string | null
+  original: string | null
+  storage?: string | null
+}
+
 export type ReportRow = {
+  previous?: number
+  dispatch?: string
   day?: number
   finished_at?: number
   reference?: string
@@ -62,13 +86,18 @@ export type ReportRow = {
   unit?: string
   usage?: Meters
   charge?: {
-    original: number | null
-    final: number | null
+    amounts?: RecordedCharge[]
     missing_amount: number
     missing_original: number
     expression?: string
     contract_id?: number
     contract_version?: number
+    discounts?: {
+      count: number
+      min: number | null
+      max: number | null
+      missing: number
+    }
     contract_ratio?: number
     group_ratio?: number
     charged_images?: number
@@ -77,6 +106,7 @@ export type ReportRow = {
     receipt_status?: 'pending' | 'included'
     channel_id?: number
     address_id?: number
+    host?: string
     address?: string
     provider?: string
     protocol?: string
@@ -88,6 +118,8 @@ export type ReportRow = {
   }
 }
 export type ReportPage = {
+  snapshot?: string
+  dispatches?: { batch: number; regular: number; batches?: number }
   version?: string
   calendar: Coverage[]
   published: number

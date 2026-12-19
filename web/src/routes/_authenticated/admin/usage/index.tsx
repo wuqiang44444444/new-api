@@ -24,7 +24,10 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 const adminUsageSearchSchema = z.object({
-  period: z.enum(['day', 'week', 'month']).optional().catch('day'),
+  period: z
+    .enum(['day', 'week', 'month', 'last7', 'last30'])
+    .optional()
+    .catch('last30'),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -33,11 +36,18 @@ const adminUsageSearchSchema = z.object({
 })
 
 export const Route = createFileRoute('/_authenticated/admin/usage/')({
-  beforeLoad: () => {
+  beforeLoad: ({ search }) => {
     const { auth } = useAuthStore.getState()
 
     if (!auth.user || auth.user.role < ROLE.ADMIN) {
       throw redirect({ to: '/403' })
+    }
+    if (search.section === 'upstream') {
+      throw redirect({
+        to: '/admin/upstream-balances',
+        replace: true,
+        search: { period: search.period ?? 'day', date: search.date },
+      })
     }
   },
   validateSearch: adminUsageSearchSchema,
@@ -50,16 +60,16 @@ function AdminUsageRoute() {
 
   return (
     <ConsumptionPage
-      view={search.section === 'upstream' ? 'upstream' : 'admin'}
-      period={search.period ?? 'day'}
+      usage
+      view='admin'
+      period={search.period ?? 'last30'}
       date={search.date}
-      onChange={(period, date, view) =>
+      onChange={(period, date) =>
         navigate({
           search: (current) => ({
             ...current,
             period,
             date,
-            section: view === 'upstream' ? 'upstream' : 'customers',
           }),
         })
       }

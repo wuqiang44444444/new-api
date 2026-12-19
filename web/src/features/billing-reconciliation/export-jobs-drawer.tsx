@@ -79,11 +79,13 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
   const [pageSize, setPageSize] = useState(20)
   const [activeJobId, setActiveJobId] = useState<string>()
   const [busyJobId, setBusyJobId] = useState<string>()
-  useEffect(() => {
-    if (!props.open || !props.focusedJobId) return
-    setActiveJobId(props.focusedJobId)
+  const focus = props.open ? props.focusedJobId : undefined
+  const [lastFocus, setLastFocus] = useState<string>()
+  if (focus !== lastFocus) {
+    setLastFocus(focus)
+    setActiveJobId(focus)
     setPage(1)
-  }, [props.focusedJobId, props.open])
+  }
   const focusedQuery = useQuery({
     queryKey: ['customer-export-job', actor, props.adminExports, activeJobId],
     queryFn: activeJobId
@@ -303,10 +305,21 @@ function ExportJobCard(props: {
   const { job } = props
   const { status } = job
   const usageRecords = job.job_type === 'usage_logs'
-  const title = usageRecords ? t('Usage records') : t('Consumption details')
-  const audience = job.target_user_id
+  const report = job.report
+  const upstream = report?.view === 'upstream'
+  let title = usageRecords ? t('Usage records') : t('Consumption details')
+  if (upstream) title = t('Upstream usage')
+  let audience = job.target_user_id
     ? t('Customer #{{id}}', { id: job.target_user_id })
     : t('All customers')
+  if (upstream) {
+    audience = [
+      report.host || t('All authorized upstreams'),
+      job.target_user_id ? audience : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   const statusLabel = exportStatusLabel(job, t)
   const files = job.artifact?.files
   const cancelling = status === 'cancelling' || job.cancel_requested
@@ -325,6 +338,25 @@ function ExportJobCard(props: {
       </div>
       <div className='text-muted-foreground mt-1 space-y-0.5 text-xs'>
         <p className='font-medium'>{audience}</p>
+        {report && (
+          <p className='break-all'>
+            {[
+              report.model,
+              report.provider,
+              report.token_id &&
+                `${report.token_name || 'API Key'} #${report.token_id}`,
+              report.channel_id && `${t('Channel')} #${report.channel_id}`,
+              report.address_id && `${t('Address')} #${report.address_id}`,
+              report.dispatch &&
+                (report.dispatch === 'batch'
+                  ? t('Batch requests')
+                  : t('Regular requests')),
+              report.pending_only && t('Usage pending confirmation'),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        )}
         <p>
           {dateFormat.format(job.filters.start_timestamp * 1000)} ~{' '}
           {dateFormat.format((job.filters.end_timestamp - 1) * 1000)} ·{' '}
@@ -451,7 +483,7 @@ function ExportScope({ job }: { job: CustomerExportJobView }) {
         .join(', '),
     ],
     [t('Language'), f.language],
-    [t('Currency'), f.currency],
+    [t('Currency'), job.report?.view === 'upstream' ? undefined : f.currency],
   ].filter(([, value]) => value != null && value !== '')
   return (
     <Collapsible>
@@ -483,20 +515,24 @@ function ExportFiles(props: {
   fileCount: number
 }) {
   const { t } = useTranslation()
-  const [expired, setExpired] = useState(false)
+  const [expiredThrough, setExpiredThrough] = useState(0)
   const download = useMutation({
     mutationFn: () => requestExportDownload(props.jobId, props.adminExports),
+    onSuccess: () => setExpiredThrough(Date.now()),
   })
   const files = download.data?.files
+  const expiresAt = files?.length
+    ? Math.min(...files.map((file) => file.expires_at * 1000))
+    : undefined
+  const expired = expiresAt != null && expiresAt <= expiredThrough
   useEffect(() => {
-    if (!files?.length) return
-    const remaining =
-      Math.min(...files.map((file) => file.expires_at * 1000)) - Date.now()
-    setExpired(remaining <= 0)
-    if (remaining <= 0) return
-    const timer = window.setTimeout(() => setExpired(true), remaining)
+    if (expiresAt == null || expired) return
+    const timer = window.setTimeout(
+      () => setExpiredThrough(expiresAt),
+      Math.max(0, expiresAt - Date.now())
+    )
     return () => window.clearTimeout(timer)
-  }, [files])
+  }, [expiresAt, expired])
 
   let downloadLabel = download.data
     ? t('Refresh download links')
@@ -549,7 +585,7 @@ function ExportFiles(props: {
                 onClick={(event) => {
                   if (file.expires_at * 1000 <= Date.now()) {
                     event.preventDefault()
-                    setExpired(true)
+                    setExpiredThrough(Date.now())
                   }
                 }}
               >

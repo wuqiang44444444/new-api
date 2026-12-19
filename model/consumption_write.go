@@ -67,6 +67,11 @@ func (c *consumptionChanges) apply(tx *gorm.DB, old, next consumptionDetail) err
 		}
 		c.groups[g] = group
 	}
+	if c.source == consumptionHours && next.customerRow() {
+		if err := changeTotal(&group.StorageQuota, old.FinalQuota, next.FinalQuota); err != nil {
+			return err
+		}
+	}
 	if err := group.apply(old, next); err != nil {
 		return err
 	}

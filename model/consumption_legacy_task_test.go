@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,9 +36,11 @@ func TestConsumptionLegacyCharges(t *testing.T) {
 	publishConsumptionDay(t, ctx, w, s, p.Rows...)
 	var group consumptionDaily
 	require.NoError(t, db.Take(&group).Error)
-	assert.Equal(t, common.GetPointer(int64(200000)), group.FinalQuota)
 	assert.EqualValues(t, 4, group.Customer.Calls)
 	assert.EqualValues(t, 3, group.MissingAmount)
+	assert.Equal(t, testQuota(200000), group.FinalQuota)
+	assert.EqualValues(t, 3, group.MissingOriginal)
+	assert.Equal(t, testQuota(200000), group.OriginalQuota)
 	var kept []Log
 	require.NoError(t, db.Order("id").Find(&kept).Error)
 	assert.Equal(t, logs, kept)
@@ -51,11 +52,20 @@ func TestConsumptionLegacyCharges(t *testing.T) {
 	logs[4].RequestId = "task-billing:4:customer_refund"
 	logs[4].Other = `{"actual_quota":0}`
 	require.NoError(t, db.Create(&logs[4]).Error)
-	charges, err := legacyConsumptionCharges(ctx, s.day, tasks)
+	rows := []consumptionTask{{Task: tasks[3]}}
+	charges, _, err := consumptionTaskAdjustments(ctx, s.day, rows)
 	require.NoError(t, err)
-	assert.Equal(t, map[int64]*int64{4: common.GetPointer(int64(200000))}, charges)
-	tasks[3].PrivateData.TokenId = 9
-	charges, err = legacyConsumptionCharges(ctx, s.day, tasks)
+	assert.Equal(t, map[int64]*consumptionLegacyCharge{4: {quota: testQuota(200000)}}, charges)
+	duplicate := logs[4]
+	duplicate.Id = 7
+	duplicate.RequestId = "task-billing:4:adjustment"
+	duplicate.Other = `{"task_billing_event":"adjustment","actual_quota":0}`
+	require.NoError(t, db.Create(&duplicate).Error)
+	charges, _, err = consumptionTaskAdjustments(ctx, s.day, rows)
+	require.NoError(t, err)
+	assert.Nil(t, charges[4])
+	rows[0].PrivateData.TokenId = 9
+	charges, _, err = consumptionTaskAdjustments(ctx, s.day, rows)
 	require.NoError(t, err)
 	assert.Empty(t, charges)
 }

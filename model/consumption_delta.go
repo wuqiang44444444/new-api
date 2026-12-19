@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
@@ -29,7 +30,41 @@ func (m *consumptionMeterSet[T]) tokens() [tokenMetricCount]**T {
 func (m *consumptionMeterSet[T]) counts() [7]**int64 {
 	return [7]**int64{&m.Write5m, &m.Write30m, &m.Reasoning, &m.Images, &m.TokenHours, &m.SecondsMicros, &m.TaskTokens}
 }
+
+var customerCountNames = [...]string{
+	"prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens",
+	"cache_write_1h_tokens", "cache_write_12h_tokens", "image_input_tokens", "image_output_tokens",
+	"audio_input_tokens", "audio_output_tokens",
+}
+
+func (m *customerUsageCounts) fields() [len(customerCountNames)]**int64 {
+	return [len(customerCountNames)]**int64{&m.PromptTokens, &m.CompletionTokens, &m.CacheReadTokens, &m.CacheWriteTokens,
+		&m.CacheWrite1hTokens, &m.CacheWrite12hTokens, &m.ImageInputTokens, &m.ImageOutputTokens, &m.AudioInputTokens, &m.AudioOutputTokens}
+}
+
+func IsConsumptionBillingComponent(metric string) bool {
+	return slices.Contains(consumptionMetricNames[:tokenMetricCount], metric)
+}
+
+func CustomerConsumptionMetrics(detail bool) []string {
+	names := append([]string{}, customerCountNames[:]...)
+	names = append(names, "write_5m", "write_30m", "images", "token_hours", "seconds_micros", "task_tokens")
+	if detail {
+		names = append(names, consumptionMetricNames[:tokenMetricCount]...)
+	}
+	return names
+}
+
 func recordedTokens(i int64) *billedTokens { return &billedTokens{decimal.NewFromInt(i)} }
+
+// The V2 no-discount convention applies to bills and their subtotals.
+func (l consumptionDetail) reportOriginalQuota() *int64 {
+	if l.OriginalQuota != nil {
+		return l.OriginalQuota
+	}
+	return l.FinalQuota
+}
+
 func (l consumptionDetail) customerRow() bool {
 	return l.Customer.Calls > 0 || l.Customer.TokenHours != nil
 }
@@ -75,6 +110,12 @@ func fillConsumption(old consumptionDetail, f consumptionFact) consumptionDetail
 			next.ChargedImages = l.ChargedImages
 		}
 		fillMeters(&next.Customer, &l.Customer)
+		usage := l.Usage.fields()
+		for i, dest := range next.Usage.fields() {
+			if *dest == nil {
+				*dest = *usage[i]
+			}
+		}
 		fillMeters(&next.Upstream, &l.Upstream)
 		next.Waiting &^= waitSettlement
 	}
@@ -146,8 +187,18 @@ func (m consumptionMeterSet[T]) callsOnly() bool {
 	return calls > 0 && m == (consumptionMeterSet[T]{})
 }
 
+func (l consumptionDetail) callsOnly() bool {
+	return l.Customer.callsOnly() && l.ChargedImages == nil && l.Usage == (customerUsageCounts{})
+}
+
 func (d *consumptionDaily) apply(old, next consumptionDetail) error {
-	d.CustomerMissingUsage += countChange(old.Customer.callsOnly() && old.ChargedImages == nil, next.Customer.callsOnly() && next.ChargedImages == nil)
+	before, after := old.Usage.fields(), next.Usage.fields()
+	for i, dest := range d.Usage.fields() {
+		if err := changeTotal(dest, *before[i], *after[i]); err != nil {
+			return err
+		}
+	}
+	d.CustomerMissingUsage += countChange(old.callsOnly(), next.callsOnly())
 	d.UpstreamMissingUsage += countChange(old.Upstream.callsOnly(), next.Upstream.callsOnly())
 	d.CustomerRows += countChange(old.customerRow(), next.customerRow())
 	d.UpstreamRows += countChange(old.upstreamRow(), next.upstreamRow())
@@ -167,11 +218,27 @@ func (d *consumptionDaily) apply(old, next consumptionDetail) error {
 		return err
 	}
 	d.MissingAmount += countChange(old.customerRow() && old.FinalQuota == nil, next.FinalQuota == nil)
-	d.MissingOriginal += countChange(old.customerRow() && old.OriginalQuota == nil, next.OriginalQuota == nil)
+	beforeOriginal, afterOriginal := old.reportOriginalQuota(), next.reportOriginalQuota()
+	d.MissingOriginal += countChange(old.customerRow() && beforeOriginal == nil, afterOriginal == nil)
 	if err := changeTotal(&d.FinalQuota, old.FinalQuota, next.FinalQuota); err != nil {
 		return err
 	}
-	return changeTotal(&d.OriginalQuota, old.OriginalQuota, next.OriginalQuota)
+	if beforeOriginal != nil {
+		if afterOriginal == nil || d.OriginalQuota == nil {
+			return errConsumptionConflict
+		}
+		if *beforeOriginal == *afterOriginal {
+			return nil
+		}
+		// A pending settlement can replace the no-discount value with an
+		// explicitly recorded original. Remove the previous contribution first.
+		sum, before := *d.OriginalQuota, *beforeOriginal
+		if before > 0 && sum < math.MinInt64+before || before < 0 && sum > math.MaxInt64+before {
+			return errConsumptionConflict
+		}
+		d.OriginalQuota = common.GetPointer(sum - before)
+	}
+	return changeTotal(&d.OriginalQuota, nil, afterOriginal)
 }
 
 // Include zero-valued dimensions (in particular test=false and token_id=0).

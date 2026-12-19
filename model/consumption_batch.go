@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/types"
+	"gorm.io/gorm"
 )
 
 func batchFinishedAt(job BatchJob) int64 {
@@ -24,12 +24,27 @@ func batchFinishedAt(job BatchJob) int64 {
 	return finished
 }
 
-func (p *consumptionPage) batch(h consumptionDay, job BatchJob, lines []BatchJobLine) {
+type consumptionBatchRow struct {
+	BatchJobLine `gorm:"embedded"`
+	QuotaMissing bool
+}
+
+const consumptionBatchColumns = "*, final_quota IS NULL AS quota_missing"
+
+type consumptionSessionRow struct {
+	ArkPrefixCache `gorm:"embedded"`
+	QuotaMissing   bool
+}
+
+const consumptionSessionColumns = "*, inference_quota IS NULL AS quota_missing"
+
+func (p *consumptionPage) batch(h consumptionDay, job BatchJob, lines []consumptionBatchRow) {
 	var frozen struct {
-		Expr       json.RawMessage `json:"expr"`
-		GroupRatio json.RawMessage `json:"group_ratio"`
-		Contract   json.RawMessage `json:"contract_fact"`
-		Connection json.RawMessage `json:"connection"`
+		AdapterVersion string          `json:"adapter_version"`
+		Expr           json.RawMessage `json:"expr"`
+		GroupRatio     json.RawMessage `json:"group_ratio"`
+		Contract       json.RawMessage `json:"contract_fact"`
+		Connection     json.RawMessage `json:"connection"`
 	}
 	invalid := len(job.FrozenSnapshot) > 0 && common.UnmarshalJsonStr(string(job.FrozenSnapshot), &frozen) != nil
 	expr := consumptionValue[string](frozen.Expr)
@@ -56,19 +71,30 @@ func (p *consumptionPage) batch(h consumptionDay, job BatchJob, lines []BatchJob
 		l.FinishedAt, l.SourceID = batchFinishedAt(job), line.Id
 		// OutputTokens is passed unchanged. Input and cache are provider
 		// counts, not separately persisted final p/cr values.
-		l.Customer = customerMeters{Calls: 1, Output: recordedTokens(line.OutputTokens)}
+		l.Customer.Calls = 1
 		l.Upstream = consumptionMeters{Calls: 1, Input: &line.InputTokens, Output: &line.OutputTokens}
-		var calc billingexpr.Calculation
-		_ = common.UnmarshalJsonStr(string(line.Calculation), &calc)
+		calc := readConsumptionSettlement([]byte(line.Calculation))
 		if line.CachedTokens != 0 {
 			l.Upstream.Read = &line.CachedTokens
 		}
 		l.GroupRatio = ratio
 		f.applyContract(contract)
-		f.applyCalculation(&calc)
+		f.Unit, l.ChargedImages = calc.unit, calc.images
+		tokenContract := !invalid && frozen.AdapterVersion == "azure_batch_v1" && !calc.invalidUnit && f.Unit == ""
+		if job.SettleState == BatchSettleSettled && (f.Unit == "token" || tokenContract) {
+			l.Usage.PromptTokens = &line.InputTokens
+			l.Usage.CompletionTokens = &line.OutputTokens
+			if line.CachedTokens != 0 {
+				l.Usage.CacheReadTokens = &line.CachedTokens
+			}
+			l.Customer.Output = recordedTokens(line.OutputTokens)
+		}
 		switch job.SettleState {
 		case BatchSettleSettled:
-			l.FinalQuota = common.GetPointer(int64(line.FinalQuota))
+			if !line.QuotaMissing {
+				l.FinalQuota = common.GetPointer(int64(line.FinalQuota))
+			}
+			l.OriginalQuota = calc.original
 		case BatchSettlePending, BatchSettleDebt, BatchSettleFailed:
 			l.Waiting = waitSettlement
 		}
@@ -85,26 +111,7 @@ func (w consumptionWorker) refreshBatch(ctx context.Context, day int64, items []
 		for _, item := range items {
 			ids = append(ids, item.SourceID)
 		}
-		var lines []BatchJobLine
-		if err := db.Where("id IN ?", ids).Find(&lines).Error; err != nil {
-			return err
-		}
-		byJob := map[string][]BatchJobLine{}
-		var refs []string
-		for _, line := range lines {
-			if byJob[line.JobId] == nil {
-				refs = append(refs, line.JobId)
-			}
-			byJob[line.JobId] = append(byJob[line.JobId], line)
-		}
-		var jobs []BatchJob
-		if err := db.Where("id IN ?", refs).Find(&jobs).Error; err != nil {
-			return err
-		}
-		for _, job := range jobs {
-			page.batch(consumptionDay{Day: day, Source: consumptionBatches}, job, byJob[job.Id])
-		}
-		return nil
+		return readConsumptionBatchLines(db, day, ids, &page)
 	})
 	if err != nil || len(page.Rows)+len(page.Exceptions) == 0 {
 		return err
@@ -112,7 +119,30 @@ func (w consumptionWorker) refreshBatch(ctx context.Context, day int64, items []
 	return w.completePage(ctx, day, consumptionBatches, page.Rows, page.Exceptions)
 }
 
-func consumptionFromArk(cache ArkPrefixCache, hour *ArkPrefixCacheHour, delivered *Log) (*consumptionFact, error) {
+func readConsumptionBatchLines(db *gorm.DB, day int64, ids []int64, page *consumptionPage) error {
+	var lines []consumptionBatchRow
+	if err := db.Model(&BatchJobLine{}).Select(consumptionBatchColumns).Where("id IN ?", ids).Find(&lines).Error; err != nil {
+		return err
+	}
+	byJob := map[string][]consumptionBatchRow{}
+	var refs []string
+	for _, line := range lines {
+		if byJob[line.JobId] == nil {
+			refs = append(refs, line.JobId)
+		}
+		byJob[line.JobId] = append(byJob[line.JobId], line)
+	}
+	var jobs []BatchJob
+	if err := db.Where("id IN ?", refs).Find(&jobs).Error; err != nil {
+		return err
+	}
+	for _, job := range jobs {
+		page.batch(consumptionDay{Day: day, Source: consumptionBatches}, job, byJob[job.Id])
+	}
+	return nil
+}
+
+func consumptionFromArk(cache ArkPrefixCache, hour *ArkPrefixCacheHour, delivered *Log, quotaMissing bool) (*consumptionFact, error) {
 	if cache.ID == "" || cache.UserID <= 0 || cache.TokenID <= 0 {
 		return nil, errConsumptionEvidence
 	}
@@ -122,26 +152,41 @@ func consumptionFromArk(cache ArkPrefixCache, hour *ArkPrefixCacheHour, delivere
 	if hour == nil {
 		f.Key = []any{"session", cache.ID}
 		l.FinishedAt = cache.InferenceSettledAt
-		l.FinalQuota = common.GetPointer(int64(cache.InferenceQuota))
-		l.Customer = customerMeters{Calls: 1, Input: recordedTokens(int64(cache.InputTokens)), Read: recordedTokens(int64(cache.ReadTokens)), Output: recordedTokens(int64(cache.OutputTokens))}
+		if !quotaMissing {
+			l.FinalQuota = common.GetPointer(int64(cache.InferenceQuota))
+		}
+		l.Customer.Calls = 1
 		l.Upstream = consumptionMeters{Calls: 1, Input: common.GetPointer(int64(cache.InputTokens)), Read: common.GetPointer(int64(cache.ReadTokens)), Output: common.GetPointer(int64(cache.OutputTokens))}
 		payload := cache.InferenceLog
-		if delivered != nil {
+		if payload == "" && delivered != nil {
 			payload = delivered.Other
 			l.SourceID = int64(delivered.Id)
 		}
 		var other map[string]json.RawMessage
 		if common.UnmarshalJsonStr(payload, &other) == nil {
-			f.readStatement(other)
+			var admin map[string]json.RawMessage
+			_ = common.Unmarshal(other["admin_info"], &admin)
+			l.OriginalQuota = consumptionValue[int64](admin[StatementOriginalQuotaLogKey])
+			if f.readStatement(other) {
+				l.Usage.PromptTokens = common.GetPointer(int64(cache.InputTokens))
+				l.Usage.CompletionTokens = common.GetPointer(int64(cache.OutputTokens))
+				l.Usage.CacheReadTokens = common.GetPointer(int64(cache.ReadTokens))
+			}
 		}
 	} else {
 		f.Key = []any{"storage", cache.ID, hour.HourStart}
 		f.Expression = cache.StorageExpr
 		l.FinishedAt, l.SourceID = hour.HourStart, hour.ID
-		l.Customer.TokenHours = common.GetPointer(int64(hour.Tokens))
+
 		l.Upstream.TokenHours = common.GetPointer(int64(hour.Tokens))
 		if hour.SettledAt > 0 {
-			l.FinalQuota = common.GetPointer(int64(hour.Quota))
+			if !quotaMissing {
+				l.FinalQuota = common.GetPointer(int64(hour.Quota))
+			}
+			l.Customer.TokenHours = common.GetPointer(int64(hour.Tokens))
+		} else if cache.FundsClosedAt > 0 {
+			// Keep the identity so an existing reservation can be released.
+			f.SkipCharge = true
 		} else {
 			l.Waiting = waitSettlement
 		}

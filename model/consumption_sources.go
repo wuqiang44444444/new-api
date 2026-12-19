@@ -9,7 +9,7 @@ import (
 
 // Only interrupted calls need a channel address for administrator sync.
 // The captured credential scope limits which address may be used.
-func consumptionReceiptAddresses(ctx context.Context, calls map[int64]upstreamCancellationLog, logs []Log) (map[int64]string, error) {
+func consumptionReceiptAddresses(ctx context.Context, calls map[int64]upstreamCancellationLog, logs []consumptionLogRow) (map[int64]string, error) {
 	out := map[int64]string{}
 	channels := map[int]bool{}
 	for _, l := range logs {
@@ -45,7 +45,7 @@ func consumptionReceiptAddresses(ctx context.Context, calls map[int64]upstreamCa
 	return out, nil
 }
 
-func consumptionSessionLogs(ctx context.Context, caches []ArkPrefixCache) (map[string]*Log, error) {
+func consumptionSessionLogs(ctx context.Context, caches []consumptionSessionRow) (map[string]*Log, error) {
 	out := map[string]*Log{}
 	owners := map[string]ArkPrefixCache{}
 	keys := make([]string, 0, len(caches))
@@ -54,7 +54,7 @@ func consumptionSessionLogs(ctx context.Context, caches []ArkPrefixCache) (map[s
 		if c.TokenID <= 0 || c.UserID <= 0 {
 			continue
 		}
-		owners[c.ID] = c
+		owners[c.ID] = c.ArkPrefixCache
 		if c.InferenceLog != "" || c.InferenceSettledAt <= 0 || c.CreatedAt <= 0 {
 			continue
 		}

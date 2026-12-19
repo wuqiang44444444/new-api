@@ -233,7 +233,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     for (const scope of legacyPagination.current.keys()) {
       legacyPagination.current.set(scope, undefined)
     }
-  }, [])
+  }, [setLegacyTotalScope])
   const listScope = [
     logCategory,
     viewAccess,
@@ -627,7 +627,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
                 table={table}
                 onSearch={resetLogSnapshot}
                 statisticsWindow={
-                  data?.end_timestamp && !isPlaceholderData && !isError
+                  data?.end_timestamp && !isError
                     ? {
                         start: data.start_timestamp ?? 0,
                         end: data.end_timestamp,

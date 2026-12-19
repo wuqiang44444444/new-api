@@ -35,6 +35,7 @@ func GetUpstreamBalanceConnections(c *gin.Context) {
 	rows := make([]service.UpstreamBalanceConnection, 0)
 	for _, group := range groupOrder {
 		for _, row := range service.UpstreamBalanceInventory(groupChannels[group.URLKey]) {
+			row.Host = model.ConsumptionHost(group.URLKey)
 			row.URLKey, row.GroupName = group.URLKey, group.Name
 			rows = append(rows, row)
 		}

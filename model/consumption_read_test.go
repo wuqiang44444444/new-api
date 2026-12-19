@@ -16,7 +16,7 @@ func consumptionReaderFixture(t *testing.T, mode string) (context.Context, *gorm
 	pool, err := db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
-	require.NoError(t, db.Migrator().CreateTable(&User{}))
+	require.NoError(t, db.Migrator().CreateTable(&User{}, &Channel{}))
 	for _, id := range []int{7, 8, 9} {
 		role := common.RoleCommonUser
 		if id == 9 {
@@ -25,6 +25,39 @@ func consumptionReaderFixture(t *testing.T, mode string) (context.Context, *gorm
 		require.NoError(t, db.Create(&User{Id: id, AffCode: string(rune(65 + id)), Username: map[int]string{7: "renamed", 8: "other", 9: "admin"}[id], Role: role, Status: common.UserStatusEnabled}).Error)
 	}
 	return ctx, db, NewConsumptionReader(db, s.day), w, s
+}
+
+func TestConsumptionBeforeDiscount(t *testing.T) {
+	ctx, _, reader, worker, s := consumptionReaderFixture(t, "parallel")
+	start := s.day
+	_, discounted := consumptionTestLog(t, start, 1, 80)
+	discounted.Line.OriginalQuota = testQuota(100)
+	_, regular := consumptionTestLog(t, start, 2, 50)
+	regular.Line.ContractRatio = common.GetPointer(0.8)
+	_, unknown := consumptionTestLog(t, start, 3, 0)
+	unknown.Line.FinalQuota, unknown.Line.OriginalQuota = nil, nil
+	publishConsumptionDay(t, ctx, worker, s, discounted, regular, unknown)
+	s.day += 86400
+	_, originalOnly := consumptionTestLog(t, s.day, 4, 0)
+	originalOnly.Line.FinalQuota = nil
+	originalOnly.Line.OriginalQuota = testQuota(30)
+	publishConsumptionDay(t, ctx, worker, s, originalOnly)
+
+	for _, dispatch := range []string{"", "regular"} {
+		f := ConsumptionFilter{View: "admin", Start: start, End: s.day + 86400, Group: "total", Model: "model", Dispatch: dispatch}
+		set, err := reader.Select(ctx, 9, f, f.End+dailyReportCloseDelay)
+		require.NoError(t, err)
+		page, _, err := reader.Read(ctx, 9, set, ConsumptionCursor{}, 25, &ConsumptionNames{})
+		require.NoError(t, err)
+		require.Len(t, page.Rows, 1)
+		row := page.Rows[0]
+		assert.EqualValues(t, 4, row.Usage.Calls)
+		assert.Equal(t, common.GetPointer[int64](1), page.Active)
+		assert.Equal(t, testQuota(180), row.Charge.OriginalQuota)
+		assert.Equal(t, testQuota(130), row.Charge.FinalQuota)
+		assert.EqualValues(t, 1, row.Charge.MissingOriginal)
+		assert.EqualValues(t, 2, row.Charge.MissingAmount)
+	}
 }
 
 func TestConsumptionReadDatabase(t *testing.T) {
@@ -63,7 +96,7 @@ func TestConsumptionReadDatabase(t *testing.T) {
 	assert.Equal(t, "0", string(out.Rows[0].Usage.Values["read"]))
 	assert.Equal(t, "600", string(out.Rows[0].Usage.Values["input"]))
 	assert.Equal(t, common.GetPointer(int64(2)), out.Rows[0].Charge.ChargedImages)
-	assert.Equal(t, common.GetPointer(int64(80)), out.Rows[0].Charge.Final)
+	assert.Equal(t, testQuota(80), out.Rows[0].Charge.FinalQuota)
 	assert.Empty(t, out.Rows[0].Charge.Expression)
 	f.Group = "detail"
 	out = page(7, f)
@@ -148,7 +181,7 @@ func TestConsumptionReadKnownZeroAndRangeGap(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	assert.Equal(t, "published", page.Calendar[0].Status)
-	assert.Equal(t, common.GetPointer(int64(0)), page.Rows[0].Charge.Final)
+	assert.Empty(t, page.Rows[0].Charge.Amounts)
 	f.Group = "day"
 	dates, err := r.Select(ctx, 7, f, now)
 	require.NoError(t, err)
@@ -156,7 +189,7 @@ func TestConsumptionReadKnownZeroAndRangeGap(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, empty.Rows, 1)
 	assert.Equal(t, s.day, empty.Rows[0].Day)
-	assert.Equal(t, common.GetPointer(int64(0)), empty.Rows[0].Charge.Final)
+	assert.Empty(t, empty.Rows[0].Charge.Amounts)
 	f.View = "admin"
 	gap := consumptionException{Day: s.day, UserID: 8, Level: "range", Reason: "evidence"}
 	require.NoError(t, db.Create(&gap).Error)
@@ -201,7 +234,7 @@ func TestConsumptionReadFilePermissions(t *testing.T) {
 
 func TestConsumptionReadReceiptScope(t *testing.T) {
 	ctx, db, r, w, s := consumptionReaderFixture(t, "parallel")
-	require.NoError(t, db.Migrator().CreateTable(&Channel{}, &UpstreamUsageBinding{}, &UpstreamUsageReceipt{}))
+	require.NoError(t, db.Migrator().CreateTable(&UpstreamUsageBinding{}, &UpstreamUsageReceipt{}))
 	l, _ := consumptionTestLog(t, s.day, 1, 80)
 	l.TokenId = 3
 	l.IsStream = true
@@ -214,7 +247,7 @@ func TestConsumptionReadReceiptScope(t *testing.T) {
 	b := UpstreamUsageBinding{LogID: 1, RequestID: l.RequestId, ChannelID: 2, Identity: upstreamUsageIdentity(call), Scope: call.Scope, CallID: call.ID}
 	require.NoError(t, db.Create(&b).Error)
 	var result consumptionPage
-	require.NoError(t, readConsumptionLogs(ctx, consumptionDay{Day: s.day}, []Log{l}, &result))
+	require.NoError(t, readConsumptionLogs(ctx, consumptionDay{Day: s.day}, []consumptionLogRow{{Log: l}}, &result))
 	require.Len(t, result.Rows, 1)
 	publishConsumptionDay(t, ctx, w, s, result.Rows[0])
 	var alias ProviderURLGroupDisplayName
@@ -379,7 +412,7 @@ func TestConsumptionBilledDecimals(t *testing.T) {
 	for i, n := range []string{"0.1", "0.2"} {
 		l, _ := consumptionTestLog(t, s.day, i+1, 30)
 		l.Other = `{"billing_tokens":{"p":` + n + `,"cc1h":1.6}}`
-		f, err := consumptionFromLog(l, 3, nil)
+		f, err := (consumptionLogRow{Log: l}).fact(3, nil)
 		require.NoError(t, err)
 		publishConsumptionDay(t, ctx, w, s, *f)
 		s.day += 86400
@@ -405,7 +438,7 @@ func TestConsumptionUpstreamPinsIncludeSettlement(t *testing.T) {
 	f.UserID = 8
 	b, err := r.Select(ctx, 9, f, f.End+dailyReportCloseDelay)
 	require.NoError(t, err)
-	item.Line.FinalQuota = common.GetPointer(int64(80))
+	item.Line.FinalQuota = testQuota(80)
 	item.Line.Waiting = 0
 	require.NoError(t, w.complete(ctx, s.day, consumptionTasks, []consumptionFact{item}))
 	require.ErrorIs(t, r.Validate(ctx, 9, a, true), ErrConsumptionChanged)

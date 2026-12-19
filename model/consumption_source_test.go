@@ -12,7 +12,7 @@ import (
 func TestConsumptionStoredMeters(t *testing.T) {
 	l, _ := consumptionTestLog(t, 1798646400, 1, 81)
 	l.Other = `{"billing_mode":"tiered_expr","model_price":3,"billing_unit":"token","billing_tokens":{"p":12000,"cr":5,"cc":11000,"cc1h":0,"cc12h":1.6,"ai_cr":3,"ao":"invalid"},"cache_creation_tokens_12h":4000,"admin_info":{"usage_billing_path":"upstream","statement_snapshot":{"contract_discount":null,"billing_mode":"stored"},"image_token_usage":{"image_input":7,"image_output":8}}}`
-	f, err := consumptionFromLog(l, 3, nil)
+	f, err := (consumptionLogRow{Log: l}).fact(3, nil)
 	require.NoError(t, err)
 	require.NotNil(t, f)
 	assert.Equal(t, "stored", f.Mode)
@@ -31,10 +31,10 @@ func TestConsumptionStoredMeters(t *testing.T) {
 	assert.Equal(t, common.GetPointer(int64(7)), f.Line.Upstream.ImageInput)
 	for _, raw := range []string{`{"billing_tokens":"invalid"}`, `{"billing_mode":"tiered_expr","model_price":1,"expr_b64":"!","billing_unit":"request","image_count":1}`} {
 		l.Other = raw
-		f, err := consumptionFromLog(l, 3, nil)
+		f, err := (consumptionLogRow{Log: l}).fact(3, nil)
 		require.NoError(t, err)
 		require.NotNil(t, f)
-		assert.Equal(t, common.GetPointer(int64(81)), f.Line.FinalQuota)
+		assert.Equal(t, testQuota(81), f.Line.FinalQuota)
 		assert.Empty(t, f.Mode)
 		assert.Empty(t, f.Unit)
 		assert.Nil(t, f.Line.Customer.Input)
@@ -43,7 +43,7 @@ func TestConsumptionStoredMeters(t *testing.T) {
 }
 
 func TestConsumptionTaskSettlement(t *testing.T) {
-	task := Task{ID: 1, UserId: 7, AppID: 3, ChannelId: 2, Status: TaskStatusSuccess, FinishTime: 1798646400, Quota: 500, BillingState: TaskBillingStateDebt}
+	task := consumptionTask{Task: Task{ID: 1, UserId: 7, AppID: 3, ChannelId: 2, Status: TaskStatusSuccess, FinishTime: 1798646400, Quota: 500, BillingState: TaskBillingStateDebt}}
 	f, err := consumptionFromTask(&task, nil)
 	require.NoError(t, err)
 	assert.Nil(t, f.Line.FinalQuota)
@@ -53,17 +53,17 @@ func TestConsumptionTaskSettlement(t *testing.T) {
 	task.VideoRefundQuota = 1000
 	f, err = consumptionFromTask(&task, nil)
 	require.NoError(t, err)
-	assert.Equal(t, common.GetPointer(int64(1000)), f.Line.FinalQuota)
+	assert.Equal(t, testQuota(1000), f.Line.FinalQuota)
 	assert.Zero(t, f.Line.Waiting)
 	assert.Empty(t, f.Mode)
 	assert.Empty(t, f.Unit)
 }
 
 func TestConsumptionTaskReportedTokens(t *testing.T) {
-	task := Task{ID: 1, UserId: 7, AppID: 3, Status: TaskStatusSuccess, FinishTime: 1798646400, Quota: 80, BillingState: TaskBillingStateSettled}
+	task := consumptionTask{Task: Task{ID: 1, UserId: 7, AppID: 3, Status: TaskStatusSuccess, FinishTime: 1798646400, Quota: 80, BillingState: TaskBillingStateSettled}}
 	task.PrivateData.AsyncBilling = &TaskAsyncBillingContext{ActualUsageReported: true, ActualTokens: 123, CalculationSource: "settlement"}
 	for _, unit := range []billingexpr.BillingUnit{"", billingexpr.BillingUnitRequest, billingexpr.BillingUnitToken} {
-		task.PrivateData.AsyncBilling.Calculation = &billingexpr.Calculation{BillingUnit: unit}
+		task.settlement.unit = string(unit)
 		f, err := consumptionFromTask(&task, nil)
 		require.NoError(t, err)
 		require.NotNil(t, f)
@@ -79,7 +79,7 @@ func TestConsumptionTaskReportedTokens(t *testing.T) {
 func TestConsumptionExpressionAndReportedZero(t *testing.T) {
 	l, _ := consumptionTestLog(t, 1798646400, 1, 0)
 	l.Other = `{"expr_b64":"IHAg","billing_mode":"tiered_expr","cache_tokens":0,"cache_read_tokens_reported":true,"cache_write_tokens":0,"cache_write_tokens_reported":false,"billing_tokens":{"cc":0},"admin_info":{"usage_billing_path":"upstream","statement_snapshot":{"expr_b64":"ignored"}}}`
-	f, err := consumptionFromLog(l, 3, nil)
+	f, err := (consumptionLogRow{Log: l}).fact(3, nil)
 	require.NoError(t, err)
 	require.NotNil(t, f)
 	assert.Equal(t, " p ", f.Expression)
@@ -88,21 +88,21 @@ func TestConsumptionExpressionAndReportedZero(t *testing.T) {
 	assert.Equal(t, "0", f.Line.Customer.Write.String())
 	assert.Nil(t, f.Line.Upstream.Write)
 	assert.Equal(t, common.GetPointer(int64(0)), f.Line.Upstream.Read)
-	assert.Equal(t, common.GetPointer(int64(0)), f.Line.FinalQuota)
+	assert.Equal(t, testQuota(0), f.Line.FinalQuota)
 	l.Other = `{"admin_info":{"usage_billing_path":"upstream"},"usage_semantic":"anthropic","cache_tokens":0,"cache_creation_tokens":10,"cache_creation_tokens_5m":7,"billing_tokens":{"cc":13}}`
-	f, err = consumptionFromLog(l, 3, nil)
+	f, err = (consumptionLogRow{Log: l}).fact(3, nil)
 	require.NoError(t, err)
 	assert.Nil(t, f.Line.Upstream.Read)
 	assert.Nil(t, f.Line.Upstream.Write)
 	assert.Equal(t, common.GetPointer(int64(7)), f.Line.Upstream.Write5m)
 	assert.Equal(t, "13", f.Line.Customer.Write.String())
 	l.Other = `{"image_count":2,"billing_unit":"request"}`
-	f, err = consumptionFromLog(l, 3, nil)
+	f, err = (consumptionLogRow{Log: l}).fact(3, nil)
 	require.NoError(t, err)
 	assert.Equal(t, common.GetPointer(int64(2)), f.Line.ChargedImages)
 	assert.Nil(t, f.Line.Customer.Images)
 	l.RequestId = "task-billing:3:create"
-	f, err = consumptionFromLog(l, 3, nil)
+	f, err = (consumptionLogRow{Log: l}).fact(3, nil)
 	require.NoError(t, err)
 	assert.Nil(t, f)
 }
@@ -111,7 +111,7 @@ func TestConsumptionReceiptWithoutCompletionDay(t *testing.T) {
 	l, _ := consumptionTestLog(t, 1798646400, 1, 0)
 	l.IsStream = true
 	l.Other = `{"stream_status":{"end_reason":"client_gone"}}`
-	f, err := consumptionFromLog(l, 3, &UpstreamUsageReceipt{RecordedAt: l.CreatedAt + 3600})
+	f, err := (consumptionLogRow{Log: l}).fact(3, &UpstreamUsageReceipt{RecordedAt: l.CreatedAt + 3600})
 	require.ErrorIs(t, err, errConsumptionEvidence)
 	assert.Nil(t, f)
 }
@@ -121,7 +121,7 @@ func TestConsumptionChannelTestUsesOnlyReportedMeters(t *testing.T) {
 	l.TokenId, l.TokenName, l.Content = 0, nativeChannelTestMarker, nativeChannelTestMarker
 	for _, path := range []string{"upstream", "local", "billing-usage-openai-estimated"} {
 		l.Other = `{"admin_info":{"usage_billing_path":"` + path + `"}}`
-		fact, err := consumptionFromLog(l, 0, nil)
+		fact, err := (consumptionLogRow{Log: l}).fact(0, nil)
 		require.NoError(t, err)
 		require.NotNil(t, fact)
 		assert.Nil(t, fact.Line.FinalQuota)
@@ -137,6 +137,49 @@ func TestConsumptionChannelTestUsesOnlyReportedMeters(t *testing.T) {
 	}
 }
 
+func TestConsumptionRequestUnitWithLegacyTokenSnapshot(t *testing.T) {
+	ctx, _, r, w, s := consumptionReaderFixture(t, "parallel")
+	image, _ := consumptionTestLog(t, s.day, 1, 6006)
+	image.ChannelId = 0
+	image.PromptTokens, image.CompletionTokens = 2097, 14400
+	image.Other = `{"billing_mode":"tiered_expr","billing_unit":"request","image_count":2,"fixed_price":0.015015015015015015,"cache_tokens":0,"admin_info":{"usage_billing_path":"upstream","statement_snapshot":{"billing_mode":"token"}}}`
+	f, err := (consumptionLogRow{Log: image}).fact(3, nil)
+	require.NoError(t, err)
+	require.NotNil(t, f)
+	assert.Equal(t, "token", f.Mode)
+	assert.Empty(t, f.Unit)
+	assert.Nil(t, f.Line.ChargedImages)
+	assert.Nil(t, f.Line.Customer.Images)
+	assert.Nil(t, f.Line.Usage.PromptTokens)
+	assert.Nil(t, f.Line.Usage.CompletionTokens)
+	assert.Nil(t, f.Line.Usage.CacheReadTokens)
+	assert.Equal(t, common.GetPointer(int64(14400)), f.Line.Upstream.Output)
+
+	// A token-only snapshot without a recorded unit still contributes its own usage.
+	text, _ := consumptionTestLog(t, s.day, 2, 80)
+	text.ChannelId = 0
+	text.PromptTokens, text.CompletionTokens = 8, 2
+	text.Other = `{"billing_mode":"tiered_expr","admin_info":{"statement_snapshot":{"billing_mode":"token"}}}`
+	g, err := (consumptionLogRow{Log: text}).fact(3, nil)
+	require.NoError(t, err)
+	require.NotNil(t, g)
+	publishConsumptionDay(t, ctx, w, s, *f, *g)
+	filter := ConsumptionFilter{View: "self", Start: s.day, End: s.day + 86400, Group: "total"}
+	sel, err := r.Select(ctx, 7, filter, s.day+100000)
+	require.NoError(t, err)
+	page, _, err := r.Read(ctx, 7, sel, ConsumptionCursor{}, 5, &ConsumptionNames{})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	row := page.Rows[0]
+	assert.EqualValues(t, 2, row.Usage.Calls)
+	assert.Empty(t, row.Charge.Amounts)
+	assert.EqualValues(t, 1, row.Usage.MissingUsage)
+	assert.Nil(t, row.Charge.ChargedImages)
+	assert.Equal(t, "8", row.Usage.Values["prompt_tokens"].String())
+	assert.Equal(t, "2", row.Usage.Values["completion_tokens"].String())
+	assert.NotContains(t, row.Usage.Values, "cache_read_tokens")
+}
+
 func TestConsumptionImageCountAcrossDays(t *testing.T) {
 	ctx, _, r, w, s := consumptionReaderFixture(t, "sqlite")
 	start := s.day
@@ -147,7 +190,7 @@ func TestConsumptionImageCountAcrossDays(t *testing.T) {
 		l, _ := consumptionTestLog(t, s.day, i+1, 80)
 		l.ChannelId = 0
 		l.Other = other
-		f, err := consumptionFromLog(l, 3, nil)
+		f, err := (consumptionLogRow{Log: l}).fact(3, nil)
 		require.NoError(t, err)
 		require.NotNil(t, f)
 		assert.Equal(t, "request", f.Unit)
@@ -162,15 +205,16 @@ func TestConsumptionImageCountAcrossDays(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	row := page.Rows[0]
-	assert.Equal(t, common.GetPointer(int64(160)), row.Charge.Final)
-	assert.Equal(t, common.GetPointer(int64(3)), row.Charge.ChargedImages)
+	assert.Empty(t, row.Charge.Amounts)
+	assert.Equal(t, common.GetPointer(int64(1)), row.Charge.ChargedImages)
 	assert.Equal(t, "2", string(row.Usage.Values["images"]))
-	assert.Zero(t, row.Usage.MissingUsage)
+	assert.EqualValues(t, 1, row.Usage.MissingUsage)
 }
 
 func TestConsumptionImageDeliveryAndReportedUsage(t *testing.T) {
-	task := Task{ID: 1, UserId: 7, AppID: 3, Status: TaskStatusSuccess, FinishTime: 1798646400, BillingState: TaskBillingStateSettled}
-	task.PrivateData.BillingContext = &TaskBillingContext{SettlementCalculation: &billingexpr.Calculation{BillingUnit: billingexpr.BillingUnitToken, ImageCount: common.GetPointer(3)}}
+	task := consumptionTask{Task: Task{ID: 1, UserId: 7, AppID: 3, Status: TaskStatusSuccess, FinishTime: 1798646400, BillingState: TaskBillingStateSettled}}
+	task.PrivateData.BillingContext = &TaskBillingContext{}
+	task.settlement = consumptionSettlement{unit: "token", images: common.GetPointer(int64(3))}
 	img := &TaskImageExecutionData{GenerationComplete: true, ResultManifest: make([]TaskImageArtifact, 4), ImageCount: 2}
 	task.PrivateData.ImageTask = img
 	require.NoError(t, common.UnmarshalJsonStr(`{"prompt_tokens":105,"completion_tokens":9,"cache_write_tokens_reported":true,"prompt_tokens_details":{"cached_creation_tokens":400,"cached_tokens":5}}`, &img.Usage))

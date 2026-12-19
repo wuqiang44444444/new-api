@@ -35,7 +35,22 @@ func consumptionHandler(reader model.ConsumptionReader, view, method string) gin
 		}
 		for key, values := range query {
 			switch key {
-			case "start", "end", "user_id", "app_id", "token_id", "token_name", "model", "group", "version", "channel_id", "address_id", "provider", "protocol", "page", "page_size":
+			case "host", "pending_only":
+				if view != "upstream" {
+					c.AbortWithStatus(http.StatusBadRequest)
+					return
+				}
+			case "order", "metric", "compare_from", "asc":
+				if method != http.MethodGet {
+					c.AbortWithStatus(http.StatusBadRequest)
+					return
+				}
+			case "snapshot":
+				if method != http.MethodPost {
+					c.AbortWithStatus(http.StatusBadRequest)
+					return
+				}
+			case "unnamed_key", "dispatch", "start", "end", "user_id", "app_id", "token_id", "token_name", "model", "group", "version", "channel_id", "address_id", "provider", "protocol", "page", "page_size":
 			default:
 				c.AbortWithStatus(http.StatusBadRequest)
 				return
@@ -60,11 +75,19 @@ func consumptionHandler(reader model.ConsumptionReader, view, method string) gin
 		}
 		params.View = view
 		if method == http.MethodPost {
+			if params.Group == "dispatch" {
+				c.AbortWithStatus(http.StatusBadRequest)
+				return
+			}
 			lang := "en"
 			if len(c.GetHeader("Accept-Language")) >= 2 && c.GetHeader("Accept-Language")[:2] == "zh" {
 				lang = "zh"
 			}
-			job, err := service.SubmitConsumptionExport(c.Request.Context(), c.GetInt("id"), params.ConsumptionFilter, lang)
+			job, err := service.SubmitConsumptionExport(c.Request.Context(), c.GetInt("id"), params.ConsumptionFilter, lang, query.Get("snapshot"))
+			if errors.Is(err, model.ErrConsumptionChanged) {
+				c.AbortWithStatus(http.StatusConflict)
+				return
+			}
 			if errors.Is(err, model.ErrConsumptionScope) {
 				c.AbortWithStatus(http.StatusForbidden)
 				return
@@ -85,6 +108,15 @@ func consumptionHandler(reader model.ConsumptionReader, view, method string) gin
 		case err != nil:
 			c.AbortWithStatus(http.StatusServiceUnavailable)
 		default:
+			if view != "self" && c.GetInt("role") == common.RoleRootUser && (params.Group == "total" || params.Group == "channel") {
+				if err := reader.RebuildStatuses(c.Request.Context(), result.Calendar); errors.Is(err, model.ErrConsumptionChanged) {
+					c.AbortWithStatus(http.StatusConflict)
+					return
+				} else if err != nil {
+					c.AbortWithStatus(http.StatusServiceUnavailable)
+					return
+				}
+			}
 			common.ApiSuccess(c, result)
 		}
 	}

@@ -37,7 +37,7 @@ func TestConsumptionScheduleDatabase(t *testing.T) {
 	assert.Equal(t, []int64{yesterday}, dates)
 	var group consumptionDaily
 	require.NoError(t, db.Where("day=? AND user_id=7", yesterday).Take(&group).Error)
-	assert.Equal(t, common.GetPointer(int64(80)), group.FinalQuota)
+	assert.Zero(t, group.MissingAmount)
 	assert.Equal(t, log.TokenId, group.AppID)
 	require.NoError(t, db.Model(&Task{}).Where("id=?", task.ID).Updates(map[string]any{"billing_state": TaskBillingStateSettled, "quota": 138}).Error)
 	adjust := TaskBillingDelivery{TaskRowID: task.ID, Event: "adjustment", BeforeQuota: 200, AfterQuota: 138, CreatedAt: yesterday + 67, DeliveredAt: yesterday + 70}
@@ -45,10 +45,11 @@ func TestConsumptionScheduleDatabase(t *testing.T) {
 	require.NoError(t, run(ctx))
 	var paid consumptionDaily
 	require.NoError(t, db.Where("day=? AND user_id=10", yesterday).Take(&paid).Error)
-	assert.Equal(t, common.GetPointer(int64(138)), paid.FinalQuota)
+	assert.Zero(t, paid.MissingAmount)
+	assert.Equal(t, testQuota(138), paid.FinalQuota)
 	var historical consumptionDaily
 	require.NoError(t, db.Where("day=?", history).Take(&historical).Error)
-	assert.Equal(t, common.GetPointer(int64(43)), historical.FinalQuota)
+	assert.Zero(t, historical.MissingAmount)
 	var progress consumptionProgress
 	require.NoError(t, db.Take(&progress).Error)
 	assert.Equal(t, yesterday+billingReportDaySeconds, progress.NextDay, "three historical dates published under the same lease")
@@ -66,9 +67,9 @@ func TestConsumptionScheduleDatabase(t *testing.T) {
 
 func TestConsumptionSessionScopedToStoredOwner(t *testing.T) {
 	ctx, db, _, s := consumptionDayFixture(t, "parallel")
-	caches := []ArkPrefixCache{
-		{ID: ArkSessionCacheIDPrefix + "aaa", UserID: 7, TokenID: 2, CreatedAt: s.day, InferenceSettledAt: s.day + 1},
-		{ID: ArkSessionCacheIDPrefix + "bbb", UserID: 8, TokenID: 3, CreatedAt: s.day, InferenceSettledAt: s.day + 1},
+	caches := []consumptionSessionRow{
+		{ArkPrefixCache: ArkPrefixCache{ID: ArkSessionCacheIDPrefix + "aaa", UserID: 7, TokenID: 2, CreatedAt: s.day, InferenceSettledAt: s.day + 1}},
+		{ArkPrefixCache: ArkPrefixCache{ID: ArkSessionCacheIDPrefix + "bbb", UserID: 8, TokenID: 3, CreatedAt: s.day, InferenceSettledAt: s.day + 1}},
 	}
 	logs := []Log{
 		{UserId: 7, RequestId: "ark-session:aaa", CreatedAt: s.day},
@@ -110,7 +111,7 @@ func TestConsumptionScheduleCrossYear(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		require.NotNil(t, page.Rows[0].Charge)
-		assert.Equal(t, common.GetPointer(int64(80)), page.Rows[0].Charge.Final)
+		assert.Empty(t, page.Rows[0].Charge.Amounts)
 	}
 	var saved []TaskBillingDelivery
 	require.NoError(t, db.Order("id").Find(&saved).Error)

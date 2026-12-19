@@ -59,9 +59,9 @@ var (
 // frozen at acceptance and never re-resolved from current settings.
 type CustomerExportFilters struct {
 	Consumption       *ConsumptionSelection `json:"consumption,omitempty"`
-	QuotaPerUnit      float64               `json:"quota_per_unit"`
-	Currency          string                `json:"currency"`
-	CurrencyRate      float64               `json:"currency_rate"`
+	QuotaPerUnit      float64               `json:"quota_per_unit,omitempty"`
+	Currency          string                `json:"currency,omitempty"`
+	CurrencyRate      float64               `json:"currency_rate,omitempty"`
 	FieldVersion      int                   `json:"field_version"`
 	StartTimestamp    int64                 `json:"start_timestamp"` // 含起点
 	EndTimestamp      int64                 `json:"end_timestamp"`   // 不含终点（左闭右开）
@@ -225,6 +225,7 @@ func (job *CustomerExportJob) DecodeArtifact() *CustomerExportArtifact {
 }
 
 type CustomerExportJobView struct {
+	Report          *ConsumptionExportLabel `json:"report,omitempty"`
 	JobID           string                  `json:"job_id"`
 	UserId          int                     `json:"user_id"`
 	TargetUserId    int                     `json:"target_user_id"`
@@ -262,7 +263,18 @@ func (job *CustomerExportJob) ToView() CustomerExportJobView {
 	}
 	if filters, err := job.DecodeFilters(); err == nil {
 		view.Filters = filters
+		if job.JobType == CustomerExportJobTypeConsumption {
+			view.Filters.Currency = ""
+			view.Filters.QuotaPerUnit, view.Filters.CurrencyRate = 0, 0
+		}
 
+		if filters.Consumption != nil {
+			f := filters.Consumption.Filter
+			view.Report = &ConsumptionExportLabel{View: f.View, Model: f.Model, TokenID: f.TokenID, TokenName: f.TokenName, Dispatch: f.Dispatch}
+			if f.View == "upstream" {
+				view.Report.Host, view.Report.PendingOnly, view.Report.Provider, view.Report.ChannelID, view.Report.AddressID = f.Host, f.PendingOnly, f.Provider, f.ChannelID, f.AddressID
+			}
+		}
 		view.Filters.Consumption = nil
 	}
 	if artifact := job.DecodeArtifact(); artifact != nil && job.Status == CustomerExportJobStatusSucceeded {

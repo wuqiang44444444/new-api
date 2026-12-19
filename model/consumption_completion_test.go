@@ -39,12 +39,16 @@ func TestConsumptionBatchPendingSettlement(t *testing.T) {
 		var count int64
 		require.NoError(t, db.Model(&consumptionOpen{}).Where("source_id IN ?", []int{1, 2}).Count(&count).Error)
 		require.NoError(t, err)
-		assert.Equal(t, common.GetPointer(int64(100)), after.FinalQuota)
+		assert.Zero(t, after.MissingAmount)
+		assert.Equal(t, testQuota(100), after.FinalQuota)
+		assert.Zero(t, after.MissingOriginal)
+		assert.Equal(t, testQuota(100), after.OriginalQuota)
 		assert.Zero(t, count)
 		assert.Zero(t, after.Pending)
 		var other consumptionDaily
 		require.NoError(t, db.Where("user_id=9").Take(&other).Error)
-		assert.Equal(t, common.GetPointer(int64(30)), other.FinalQuota)
+		assert.Zero(t, other.MissingAmount)
+		assert.Equal(t, testQuota(30), other.FinalQuota)
 		assert.Zero(t, other.Pending)
 	}
 }
@@ -81,7 +85,7 @@ func TestConsumptionReservationVisible(t *testing.T) {
 				assert.Zero(t, scoped.Calendar[0].Unassigned)
 			} else {
 				require.Len(t, page.Rows, 1)
-				assert.Equal(t, common.GetPointer(int64(0)), page.Rows[0].Charge.Final)
+				assert.Equal(t, testQuota(0), page.Rows[0].Charge.FinalQuota)
 				assert.False(t, page.Calendar[0].Gap)
 			}
 		}

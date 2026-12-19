@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -20,21 +21,30 @@ var (
 type ConsumptionFilter struct {
 	View string
 
-	Start     int64  `form:"start"`
-	End       int64  `form:"end"`
-	UserID    int    `form:"user_id"`
-	AppID     int    `form:"app_id"`
-	TokenID   int    `form:"token_id"`
-	TokenName string `form:"token_name"`
-	Model     string `form:"model"`
-	ChannelID int    `form:"channel_id"`
-	AddressID int64  `form:"address_id"`
-	Provider  string `form:"provider"`
-	Protocol  string `form:"protocol"`
-	Group     string `form:"group"`
+	Start       int64  `form:"start"`
+	End         int64  `form:"end"`
+	UserID      int    `form:"user_id"`
+	AppID       int    `form:"app_id"`
+	TokenID     int    `form:"token_id"`
+	UnnamedKey  bool   `form:"unnamed_key" json:",omitempty"`
+	TokenName   string `form:"token_name"`
+	Model       string `form:"model"`
+	ChannelID   int    `form:"channel_id"`
+	AddressID   int64  `form:"address_id"`
+	Provider    string `form:"provider"`
+	Protocol    string `form:"protocol"`
+	Group       string `form:"group"`
+	Order       string `form:"order" json:",omitempty"`
+	Metric      string `form:"metric" json:",omitempty"`
+	Asc         bool   `form:"asc" json:",omitempty"`
+	CompareFrom int64  `form:"compare_from" json:",omitempty"`
+	Host        string `form:"host" json:",omitempty"`
+	Dispatch    string `form:"dispatch" json:",omitempty"`
+	PendingOnly bool   `form:"pending_only" json:",omitempty"`
 }
 
 type ConsumptionDate struct {
+	ConsumptionRebuildStatus
 	Day        int64  `json:"day"`
 	Status     string `json:"status"`
 	Unassigned int64  `json:"unassigned,omitempty"`
@@ -55,10 +65,13 @@ type consumptionPin struct {
 // Internal job data only. A requester cannot submit a date list, revision
 // or continuation state. The API serializes ConsumptionPage instead.
 type ConsumptionSelection struct {
-	Actor    int
-	Filter   ConsumptionFilter
-	Calendar []ConsumptionDate
-	Pins     []consumptionPin
+	Actor     int
+	Filter    ConsumptionFilter
+	Calendar  []ConsumptionDate
+	Pins      []consumptionPin
+	Hosts     map[int]string `json:",omitempty"`
+	Deleted   []int          `json:",omitempty"`
+	Addresses []int64        `json:",omitempty"`
 }
 
 type ConsumptionReader struct {
@@ -104,6 +117,9 @@ func (user User) authorizeConsumption(actor int, f ConsumptionFilter) error {
 		f.Start <= 0 || f.End <= f.Start || consumptionDate(f.Start) != f.Start || consumptionDate(f.End) != f.End || f.End-f.Start > 366*billingReportDaySeconds {
 		return ErrConsumptionScope
 	}
+	if !f.validPresentation() {
+		return ErrConsumptionScope
+	}
 	switch f.View {
 	case "self":
 		if f.UserID != actor {
@@ -116,10 +132,21 @@ func (user User) authorizeConsumption(actor int, f ConsumptionFilter) error {
 	if f.View != "upstream" && (f.ChannelID != 0 || f.AddressID != 0 || f.Provider != "" || f.Protocol != "" || f.Group == "channel" || f.Group == "provider") {
 		return ErrConsumptionScope
 	}
+	if f.UnnamedKey && (f.TokenID == 0 || f.TokenName != "") {
+		return ErrConsumptionScope
+	}
 	if f.UserID == 0 && (f.AppID != 0 || f.TokenID != 0 || f.TokenName != "") {
 		return ErrConsumptionScope
 	}
 	switch f.Group {
+	case "dispatch":
+		if f.Dispatch != "" {
+			return ErrConsumptionScope
+		}
+	case "host_model":
+		if f.Host == "" {
+			return ErrConsumptionScope
+		}
 	case "total", "day", "model", "key", "customer", "rank", "channel", "provider", "detail":
 	default:
 		return ErrConsumptionScope
@@ -262,7 +289,7 @@ func (r ConsumptionReader) Select(ctx context.Context, actor int, f ConsumptionF
 			if f.View == "admin" {
 				d.Ranges = p.Ranges
 			}
-			if !p.Restricted && f.TokenID == 0 && f.TokenName == "" && f.Model == "" && f.ChannelID == 0 && f.AddressID == 0 && f.Provider == "" && f.Protocol == "" {
+			if !p.Restricted && f.TokenID == 0 && f.TokenName == "" && f.Model == "" && f.ChannelID == 0 && f.AddressID == 0 && f.Provider == "" && f.Protocol == "" && f.Host == "" && !f.PendingOnly {
 				d.Unassigned = p.Unassigned
 			} else if p.Unassigned > 0 {
 				d.Gap = true
@@ -278,6 +305,11 @@ func (r ConsumptionReader) Select(ctx context.Context, actor int, f ConsumptionF
 			d.SourceGap = "partial"
 		}
 		s.Calendar = append(s.Calendar, d)
+	}
+	if f.View == "upstream" && len(s.Pins) > 0 {
+		if err := s.selectUpstreamHosts(r.db.WithContext(ctx)); err != nil {
+			return ConsumptionSelection{}, err
+		}
 	}
 	return s, nil
 }
@@ -331,6 +363,32 @@ func (r ConsumptionReader) Validate(ctx context.Context, actor int, s Consumptio
 func (s ConsumptionSelection) factScope(db *gorm.DB, table string) *gorm.DB {
 	f := s.Filter
 	q := db.Table(table).Where("day IN ?", s.days())
+	if table == "consumption_details" && (f.Group == "detail" || f.Group == "dispatch" || f.Dispatch != "") {
+		q = q.Joins("LEFT JOIN (SELECT id,business_key FROM consumption_identities) ci ON ci.id=consumption_details.identity_id")
+		if f.Dispatch != "" {
+			q = q.Where("("+dispatchSQL+")=?", f.Dispatch)
+		}
+	}
+	if f.Host != "" {
+		ids := slices.Sorted(maps.Keys(s.Hosts))
+		if len(s.Deleted) > 0 {
+			q = q.Where("(channel_id IN ? OR (channel_id IN ? AND address_id IN ?))", ids, s.Deleted, s.Addresses)
+		} else if len(ids) > 0 {
+			q = q.Where("channel_id IN ?", ids)
+		} else {
+			q = q.Where("1=0")
+		}
+	}
+	if f.UnnamedKey {
+		q = q.Where("token_name_id=0")
+	}
+	if f.PendingOnly {
+		if table == "consumption_details" {
+			q = q.Where("(waiting & ?)<>0", int64(waitReceipt))
+		} else {
+			q = q.Where("upstream_pending>0")
+		}
+	}
 	user := "user_id"
 	if f.UserID == 0 {
 		q = q.Where("NOT EXISTS (SELECT 1 FROM consumption_exceptions risk WHERE risk.day=" + table + ".day AND risk.user_id=" + table + "." + user + " AND risk.level='range' AND risk.reason='ownership')")

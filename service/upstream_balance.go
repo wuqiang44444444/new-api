@@ -28,6 +28,7 @@ type UpstreamBalanceConnection struct {
 	KeyIndex  int                      `json:"key_index"`
 	KeyLabel  string                   `json:"key_label"`
 	Origin    string                   `json:"origin"`
+	Host      string                   `json:"host"`
 	URLKey    string                   `json:"url_key"`
 	GroupName string                   `json:"group_name"`
 	Channels  []UpstreamBalanceChannel `json:"channels"`

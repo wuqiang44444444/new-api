@@ -23,10 +23,8 @@ import { ConsumptionPage } from '@/features/billing-reconciliation/consumption-p
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-// section 兼容旧地址中的 upstream_url：路由层仍解析它，页面组件将其并入
-// 统一的上游对账视图。
 const adminBillingSearchSchema = z.object({
-  period: z.enum(['day', 'week', 'month']).optional(),
+  period: z.enum(['day', 'week', 'month', 'last7', 'last30']).optional(),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -44,11 +42,23 @@ const adminBillingSearchSchema = z.object({
 })
 
 export const Route = createFileRoute('/_authenticated/admin/billing/')({
-  beforeLoad: () => {
+  beforeLoad: ({ search }) => {
     const { auth } = useAuthStore.getState()
 
     if (!auth.user || auth.user.role < ROLE.ADMIN) {
       throw redirect({ to: '/403' })
+    }
+    if (search.section === 'upstream' || search.section === 'upstream_url') {
+      throw redirect({
+        to: '/admin/upstream-balances',
+        replace: true,
+        search: {
+          period: search.period ?? 'month',
+          date:
+            search.date ?? (search.month ? `${search.month}-01` : undefined),
+          userId: search.userId,
+        },
+      })
     }
   },
   validateSearch: adminBillingSearchSchema,
@@ -61,21 +71,16 @@ function AdminBillingRoute() {
 
   return (
     <ConsumptionPage
-      view={
-        search.section === 'upstream' || search.section === 'upstream_url'
-          ? 'upstream'
-          : 'admin'
-      }
+      view='admin'
       period={search.period ?? 'month'}
       date={search.date ?? (search.month ? `${search.month}-01` : undefined)}
       customer={search.userId}
-      onChange={(period, date, view) =>
+      onChange={(period, date) =>
         navigate({
           search: (current) => ({
             ...current,
             period,
             date,
-            section: view === 'upstream' ? 'upstream' : 'customer',
           }),
         })
       }

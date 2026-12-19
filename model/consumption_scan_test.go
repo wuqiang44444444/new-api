@@ -39,7 +39,8 @@ func TestConsumptionSupplement(t *testing.T) {
 	require.NoError(t, w.buildDay(ctx, h, now, time.Now(), readConsumptionPage))
 	var d consumptionDaily
 	require.NoError(t, db.Take(&d).Error)
-	assert.Equal(t, common.GetPointer(int64(80)), d.FinalQuota)
+	assert.Zero(t, d.MissingAmount)
+	assert.Equal(t, testQuota(80), d.FinalQuota)
 	assert.EqualValues(t, 2, d.Customer.Calls)
 	h, err = w.next(ctx, day+2*86400, now)
 	require.NoError(t, err)
@@ -113,6 +114,8 @@ func TestConsumptionBatchAndCachePages(t *testing.T) {
 	assert.Equal(t, common.GetPointer(0.0), batch.Rows[0].Line.GroupRatio)
 	assert.Nil(t, batch.Rows[0].Line.Customer.Read)
 	require.NoError(t, w.build(ctx, s.day, s.day+100000, readConsumptionPage))
+	late := ArkPrefixCacheHour{CacheID: cache.ID, Evidence: "late", HourStart: s.day + 3600, Tokens: 7, Quota: 4, SettledAt: s.day + 100001}
+	require.NoError(t, db.Create(&late).Error)
 	line.Id, line.CustomId, line.FinalQuota = 2, "later", 15
 	require.NoError(t, db.Create(&line).Error)
 	require.NoError(t, w.build(ctx, s.day+2*86400, s.day+consumptionSupplementDelay, readConsumptionPage))
@@ -120,14 +123,19 @@ func TestConsumptionBatchAndCachePages(t *testing.T) {
 	require.NoError(t, db.Order("user_id").Find(&rows).Error)
 	require.Len(t, rows, 2)
 	assert.EqualValues(t, 2, rows[0].Customer.Calls)
-	assert.Equal(t, common.GetPointer(int64(45)), rows[0].FinalQuota)
+	assert.Zero(t, rows[0].MissingAmount)
+	assert.Equal(t, testQuota(45), rows[0].FinalQuota)
 	assert.Positive(t, rows[1].CustomerNameID)
 	assert.Positive(t, rows[1].TokenNameID)
 	assert.EqualValues(t, 1, rows[1].Customer.Calls)
-	assert.Equal(t, "100", rows[1].Customer.Input.String())
-	assert.Equal(t, "5", rows[1].Customer.Read.String())
-	assert.Equal(t, common.GetPointer(int64(20)), rows[1].Customer.TokenHours)
-	assert.Equal(t, common.GetPointer(int64(47)), rows[1].FinalQuota)
+	assert.Nil(t, rows[1].Customer.Input)
+	assert.Nil(t, rows[1].Usage.PromptTokens)
+	assert.Nil(t, rows[1].Customer.Read)
+	assert.NotNil(t, rows[1].Customer.TokenHours)
+	assert.Equal(t, common.GetPointer(int64(27)), rows[1].Customer.TokenHours)
+	assert.Zero(t, rows[1].MissingAmount)
+	assert.Equal(t, testQuota(51), rows[1].FinalQuota)
+	assert.Equal(t, testQuota(18), rows[1].StorageQuota)
 }
 
 func TestConsumptionTaskOptionalInput(t *testing.T) {
@@ -145,14 +153,15 @@ func TestConsumptionTaskOptionalInput(t *testing.T) {
 	assert.Equal(t, common.GetPointer(int64(123)), daily[0].Upstream.TaskTokens)
 	for i, d := range daily {
 		assert.Equal(t, 7+i, d.UserID)
-		assert.Equal(t, common.GetPointer(int64(80+i)), d.FinalQuota)
+		assert.Zero(t, d.MissingAmount)
+		assert.Equal(t, testQuota(int64(80+i)), d.FinalQuota)
 	}
 }
 
 func TestConsumptionBatchReportedMeters(t *testing.T) {
 	var p consumptionPage
-	p.batch(consumptionDay{}, BatchJob{Id: "job", SettleState: BatchSettleSettled}, []BatchJobLine{
-		{Id: 1, CustomId: "a", Status: "completed", InputTokens: 1000, CachedTokens: 800, OutputTokens: 500, FinalQuota: 40},
+	p.batch(consumptionDay{}, BatchJob{Id: "job", SettleState: BatchSettleSettled, FrozenSnapshot: `{"adapter_version":"azure_batch_v1"}`}, []consumptionBatchRow{
+		{BatchJobLine: BatchJobLine{Id: 1, CustomId: "a", Status: "completed", InputTokens: 1000, CachedTokens: 800, OutputTokens: 500, FinalQuota: 40}},
 	})
 	require.Len(t, p.Rows, 1)
 	l := p.Rows[0].Line
@@ -160,6 +169,9 @@ func TestConsumptionBatchReportedMeters(t *testing.T) {
 	assert.Equal(t, common.GetPointer(int64(800)), l.Upstream.Read)
 	assert.Nil(t, l.Customer.Input)
 	assert.Nil(t, l.Customer.Read)
+	assert.Equal(t, common.GetPointer(int64(1000)), l.Usage.PromptTokens)
+	assert.Equal(t, common.GetPointer(int64(800)), l.Usage.CacheReadTokens)
+	require.NotNil(t, l.Customer.Output)
 	assert.Equal(t, "500", l.Customer.Output.String())
-	assert.Equal(t, common.GetPointer(int64(40)), l.FinalQuota)
+	assert.Equal(t, testQuota(40), l.FinalQuota)
 }

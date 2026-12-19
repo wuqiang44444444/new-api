@@ -1,30 +1,132 @@
 import {
   useQueries,
   useQuery,
+  useMutation,
+  useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
+import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
-import {
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
-} from '@/components/ui/accordion'
-import { Badge } from '@/components/ui/badge'
+import { ReportCard } from '@/components/report-card'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { toIntlLocale } from '@/i18n/languages'
+import { hasPermission } from '@/lib/admin-permissions'
+import { api } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { BillingPagination } from '../billing-reconciliation/components/billing-pagination'
+import {
+  CoverageNote,
+  ReportState,
+} from '../billing-reconciliation/components/report-controls'
+import {
+  ReportGrid,
+  type ReportColumn,
+} from '../billing-reconciliation/components/report-grid'
+import {
+  OverviewMetrics,
+  OverviewPanel,
+} from '../billing-reconciliation/components/report-overview'
+import { UpstreamDiscountDialog } from '../billing-reconciliation/components/upstream-discount-dialog'
+import type { ReportPage } from '../billing-reconciliation/consumption'
+import type { PanelProps } from '../billing-reconciliation/consumption-page'
+import { meterLabels, arrow } from '../billing-reconciliation/measures'
+import { reportPeriod } from '../billing-reconciliation/report-scope'
+import { formatShanghaiTimestamp } from '../billing-reconciliation/upstream-reconciliation-utils'
+import { useReport } from '../billing-reconciliation/use-report'
 import { getBalance, getBalanceConnections, type BalanceResult } from './api'
+import { channelSummaries, domains, type Domain } from './domain'
 import {
   BalanceKeyTable,
   type BalanceQueryState,
   type BalanceRow,
 } from './key-table'
+import { UpstreamBreakdown } from './upstream-breakdown'
+
+export function UpstreamReport(props: PanelProps & { date: string }) {
+  const { t } = useTranslation()
+  const user = useAuthStore((s) => s.auth.user)
+  const result = useReport(
+    props.actor,
+    'upstream',
+    { ...props.scope, group: 'channel', page: 1, page_size: 1000 },
+    channelSummaries
+  )
+  const [discount, setDiscount] = useState(false)
+  const names = useQuery({
+    queryKey: ['billing-hosts', props.actor],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{
+        success: boolean
+        data: Record<string, string>
+      }>('/api/billing/admin/host-names', { signal, disableDuplicate: true })
+      if (!data.success) throw new Error()
+      return data.data
+    },
+  })
+  const operate =
+    hasPermission(user, 'channel', 'read') &&
+    hasPermission(user, 'channel', 'operate')
+  return (
+    <>
+      <ReportState result={result} />
+      <UpstreamBalances
+        panel={props}
+        data={result.data}
+        names={names.data}
+        permitted={operate}
+        canName={
+          hasPermission(user, 'channel', 'write') &&
+          !names.isError &&
+          !!names.data
+        }
+      />
+      <div>
+        <Button variant='ghost' size='sm' onClick={() => setDiscount(true)}>
+          {t('Set discount')}
+        </Button>
+      </div>
+      {discount && (
+        <UpstreamDiscountDialog
+          channelId={0}
+          month={props.date.slice(0, 7)}
+          periodStart={reportPeriod('month', props.date).start}
+          onClose={() => setDiscount(false)}
+          onSaved={async () => {}}
+        />
+      )}
+    </>
+  )
+}
+
+function BalanceStatus({ link }: { link: BalanceRow }) {
+  const { t } = useTranslation()
+  const result = link.query?.data
+  if (link.query?.fetching) return t('Querying balance...')
+  if (link.query?.error || result?.status === 'error') {
+    return t('Balance query failed')
+  }
+  if (result?.status === 'unlimited') return t('Unlimited key quota')
+  if (link.reason === 'missing_key') return t('No channel key is configured')
+  if (link.reason === 'invalid_connection') {
+    return t('Invalid connection settings')
+  }
+  if (!link.queryable || result?.status === 'unsupported') {
+    return t('Balance queries unsupported')
+  }
+  if (!result) return t('Balance not queried')
+  return t('Balance not returned')
+}
 
 function combineBalances(
   queries: UseQueryResult<BalanceResult>[]
@@ -36,168 +138,668 @@ function combineBalances(
   }))
 }
 
-export function UpstreamBalances() {
-  const { t } = useTranslation()
+export function UpstreamBalances(props: {
+  panel?: PanelProps
+  data?: ReportPage
+  names?: Record<string, string>
+  permitted?: boolean
+  canName?: boolean
+}) {
+  const { panel, data, permitted = true } = props
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.language)
   const [filter, setFilter] = useState('')
   const [expanded, setExpanded] = useState<string[]>([])
+  const [rename, setRename] = useState<Domain>()
+  const [name, setName] = useState('')
+  const [columns, setVisible] = useState<string[]>()
+  const [sort, setSort] = useState({ key: 'calls', desc: true })
+  const client = useQueryClient()
+  const save = useMutation({
+    mutationFn: async (value: string) => {
+      const result = await api.put('/api/billing/admin/host-names', {
+        host: rename?.host,
+        name: value.trim(),
+      })
+      if (!result.data.success) throw new Error()
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['billing-hosts'] })
+      setRename(undefined)
+    },
+    onError: () => toast.error(t('Unable to save name')),
+  })
   const inventory = useQuery({
-    queryKey: ['upstream-balance-connections'],
+    queryKey: ['upstream-balance-connections', panel?.actor],
+    enabled: permitted,
+    gcTime: 0,
     queryFn: ({ signal }) => getBalanceConnections(signal),
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnMount: 'always',
   })
-  const connections = inventory.data
+  const connections =
+    permitted && !inventory.isError ? inventory.data : undefined
+  const [paging, setPaging] = useState({ number: 1, size: 25 })
+  const scope = panel?.scope
+  const overview = panel?.overview
+  const grouped = useMemo(() => {
+    try {
+      return domains(
+        data?.rows ?? [],
+        connections ?? [],
+        props.names ?? {},
+        scope
+      )
+    } catch (error) {
+      if (error instanceof RangeError) return undefined
+      throw error
+    }
+  }, [data, connections, props.names, scope])
+  const groups = grouped ?? []
+  const q = filter.trim().toLowerCase()
+  const list = groups.filter(
+    (g) =>
+      !q ||
+      panel?.scope.host ||
+      [
+        g.key,
+        g.name,
+        ...g.sources.map((r) => r.upstream?.address ?? ''),
+        ...g.links.map((l) => l.url_key),
+        ...g.links.flatMap((l) => [
+          l.key_label,
+          ...l.channels.map((c) => c.name),
+        ]),
+      ].some((s) => s.toLowerCase().includes(q))
+  )
+  const labels = meterLabels(t)
+  const choices = Object.keys(labels).filter(
+    (k) => k !== 'calls' && groups.some((g) => g.metrics[k] != null)
+  )
+  const durations = choices.filter((key) => key.startsWith('write_'))
+  const standard = choices.filter((key) => !durations.includes(key))
+  const preferred = [
+    'input',
+    'output',
+    'image_output',
+    'task_tokens',
+    'audio_input',
+    'audio_output',
+    'seconds_micros',
+  ]
+  const defaults = overview
+    ? ['input', 'output']
+    : [...new Set([...preferred, ...standard])]
+  const visible =
+    columns ?? defaults.filter((k) => standard.includes(k)).slice(0, 4)
+  const keys = ['calls', ...visible.filter((k) => choices.includes(k))]
+  const columnOption = (k: string) => (
+    <label className='flex gap-2 py-2' key={k}>
+      <Checkbox
+        checked={visible.includes(k)}
+        onCheckedChange={(v) =>
+          setVisible(v ? [...visible, k] : visible.filter((c) => c !== k))
+        }
+      />
+      {labels[k]}
+    </label>
+  )
+  const order = keys.includes(sort.key) ? sort.key : 'calls'
+  list.sort((a, b) => {
+    const x = a.metrics[order],
+      y = b.metrics[order]
+    if (x == null || y == null) return Number(x == null) - Number(y == null)
+    return sort.desc ? y - x : x - y
+  })
+  const page = Math.min(
+    paging.number,
+    Math.max(1, Math.ceil(list.length / paging.size))
+  )
+  const pageGroups = list.slice((page - 1) * paging.size, page * paging.size)
+  const visibleConnections = pageGroups.flatMap((g) =>
+    panel && (!data || (g.links.length > 1 && !expanded.includes(g.key)))
+      ? []
+      : g.links
+  )
   const balanceQueries = useQueries({
-    queries: (connections ?? []).map((connection) => ({
-      queryKey: ['upstream-balance', connection.id, inventory.dataUpdatedAt],
+    queries: visibleConnections.map((connection) => ({
+      queryKey: [
+        'upstream-balance',
+        connection.id,
+        panel?.actor,
+        inventory.dataUpdatedAt,
+      ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         getBalance(connection, signal),
       enabled:
         connection.queryable && !inventory.isFetching && !inventory.isError,
       staleTime: Infinity,
-      gcTime: 0,
+      gcTime: 60_000,
       retry: false,
       refetchOnWindowFocus: false,
-      refetchOnMount: 'always' as const,
+      refetchOnMount: false,
     })),
     combine: combineBalances,
   })
   const busy =
     inventory.isFetching || balanceQueries.some((query) => query.fetching)
-  const rows = useMemo(
-    () =>
-      (connections ?? []).map((connection, index) => ({
-        ...connection,
-        query: balanceQueries[index],
-      })),
-    [connections, balanceQueries]
-  )
 
-  const groups = useMemo(() => {
-    const byURL = new Map<
-      string,
-      { key: string; name: string; url: string; rows: BalanceRow[] }
-    >()
-    for (const row of rows) {
-      let group = byURL.get(row.url_key)
-      if (!group) {
-        group = {
-          key: row.url_key,
-          name: row.group_name,
-          url: row.url_key.startsWith('channel:') ? '' : row.url_key,
-          rows: [],
-        }
-        byURL.set(row.url_key, group)
-      }
-      group.rows.push(row)
-    }
-    const search = filter.trim().toLocaleLowerCase()
-    return [...byURL.values()].filter(
-      (group) =>
-        !search ||
-        [
-          group.name,
-          group.url,
-          ...group.rows.flatMap((row) => [
-            row.key_label,
-            ...row.channels.map((channel) => `${channel.id} ${channel.name}`),
-          ]),
-        ].some((value) => value.toLocaleLowerCase().includes(search))
+  if (!grouped) {
+    return (
+      <ErrorState
+        title={t('This bill exceeds the precise amount display range.')}
+        description={t('Try a shorter time range.')}
+      />
     )
-  }, [rows, filter])
+  }
 
-  return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4'>
-      <div className='flex flex-wrap items-start justify-between gap-3'>
-        <div className='space-y-1'>
-          <h1 className='text-xl font-semibold'>{t('Upstream balances')}</h1>
-          <p className='text-muted-foreground max-w-3xl text-sm'>
-            {t(
-              'Grouped by upstream URL. Expand a group to view each key balance in its original unit. Keys may share an account; amounts are not added together.'
+  const states = new Map(
+    visibleConnections.map((c, i) => [c.id, balanceQueries[i]])
+  )
+  const displayed = pageGroups.map((g) => ({
+    ...g,
+    links: g.links.map((l) => ({ ...l, query: states.get(l.id) })),
+  }))
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 6 })
+  const reported = groups.reduce((sum, g) => sum + (g.metrics.calls ?? 0), 0)
+  const activeHosts = groups.filter((g) => g.host && g.sources.length > 0)
+  const ipCount = activeHosts.filter(
+    (g) => g.host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(g.host)
+  ).length
+  const noHost = groups.reduce(
+    (sum, g) => (g.host ? sum : sum + (g.metrics.calls ?? 0)),
+    0
+  )
+  const pending = groups.reduce((a, g) => a + g.pending, 0)
+  const refreshLabel =
+    panel || list.length > paging.size || q
+      ? t('Refresh visible balances')
+      : t('Refresh all balances')
+  const cols: ReportColumn<Domain>[] = [
+    {
+      id: 'host',
+      header: t('Upstream'),
+      cell: (g) => (
+        <div>
+          <strong>
+            {g.name ||
+              (g.key.startsWith('channel:')
+                ? `${t('Channel')} #${g.key.slice(8)}`
+                : g.key)}
+          </strong>
+          {g.name && (
+            <div className='text-muted-foreground text-xs'>{g.key}</div>
+          )}
+          {!!g.pending &&
+            panel &&
+            (overview
+              ? panel.scope.pending_only
+              : !panel.scope.pending_only) && (
+              <Button
+                size='sm'
+                variant='link'
+                disabled={!g.host}
+                onClick={() =>
+                  panel.change({
+                    ...panel.scope,
+                    host: g.host,
+                    pending_only: true,
+                  })
+                }
+              >
+                {t('Pending usage: {{count}}', { count: g.pending })}
+              </Button>
             )}
-          </p>
         </div>
+      ),
+    },
+  ]
+  if (data && !panel?.scope.pending_only) {
+    for (const k of keys) {
+      cols.push({
+        id: k,
+        header: (
+          <Button
+            variant='ghost'
+            size='sm'
+            onClick={() => {
+              setPaging({ ...paging, number: 1 })
+              setSort({ key: k, desc: k !== order || !sort.desc })
+            }}
+          >
+            {labels[k]} {arrow(k === order, sort.desc)}
+          </Button>
+        ),
+        cell: (g) =>
+          g.metrics[k] == null
+            ? '—'
+            : number.format(g.metrics[k] / (k === 'seconds_micros' ? 1e6 : 1)),
+      })
+    }
+  }
+  if (!overview && panel?.scope.pending_only) {
+    cols.push({
+      id: 'pending',
+      header: t('Usage pending confirmation'),
+      cell: (g) => g.pending,
+    })
+  }
+  if (permitted) {
+    cols.push({
+      id: 'balance',
+      header: t('Current balance'),
+      cell: (g) => {
+        const one = g.links.length === 1 ? g.links[0] : undefined
+        if (!g.links.length) {
+          if (inventory.isPending) return t('Loading...')
+          if (inventory.isError) return t('Unable to load upstream connections')
+          return t('No linked key')
+        }
+        const balance = one?.query?.data
+        const hasAmount =
+          balance?.status === 'ok' &&
+          !!balance.amounts?.length &&
+          !one?.query?.error &&
+          !one?.query?.fetching
+        const checkedAt = hasAmount
+          ? formatShanghaiTimestamp(balance.checked_at)
+          : ''
+        const count = t('{{count}} keys', { count: g.links.length })
+        const label = one ? count : `${t('View by key')} · ${count}`
+        return (
+          <div>
+            {one && !hasAmount && (
+              <span className='text-muted-foreground text-xs'>
+                <BalanceStatus link={one} />
+              </span>
+            )}
+            {hasAmount && (
+              <>
+                {balance.amounts?.map((a) => (
+                  <div key={`${a.unit}:${a.category}`}>
+                    {a.amount}{' '}
+                    {a.unit === 'credits'
+                      ? t('Credits')
+                      : a.unit || t('Unit unconfirmed')}
+                    {a.category ? ` · ${a.category}` : ''}
+                  </div>
+                ))}
+                {balance.scope === 'unconfirmed' &&
+                  !expanded.includes(g.key) && (
+                    <small className='block'>
+                      {t('Account or key scope unconfirmed')}
+                    </small>
+                  )}
+                <time
+                  className='text-muted-foreground text-xs tabular-nums'
+                  dateTime={new Date(balance.checked_at * 1000).toISOString()}
+                  title={checkedAt}
+                  aria-label={checkedAt}
+                >
+                  {checkedAt.slice(5, 16)}
+                </time>
+              </>
+            )}
+            <Button
+              variant='link'
+              size='sm'
+              aria-label={`${g.name || g.key} ${label}`}
+              aria-expanded={expanded.includes(g.key)}
+              onClick={() =>
+                setExpanded(
+                  expanded.includes(g.key)
+                    ? expanded.filter((k) => k !== g.key)
+                    : [...expanded, g.key]
+                )
+              }
+            >
+              {label}
+            </Button>
+          </div>
+        )
+      },
+    })
+  }
+  if (panel) {
+    cols.push({
+      id: 'action',
+      header: t('Actions'),
+      cell: (g) => (
+        <div className='flex flex-wrap justify-end'>
+          {g.host && !panel.scope.host && g.sources.length > 0 && (
+            <Button
+              size='sm'
+              variant='link'
+              onClick={() => {
+                setFilter('')
+                setPaging({ ...paging, number: 1 })
+                panel.change({ ...panel.scope, host: g.host })
+              }}
+            >
+              {t('View usage')}
+            </Button>
+          )}
+          {!g.host &&
+            g.sources.map((r) =>
+              r.upstream?.address_id && r.upstream.channel_id ? (
+                <Button
+                  key={`${r.upstream.channel_id}/${r.upstream.address_id}`}
+                  size='sm'
+                  variant='link'
+                  onClick={() =>
+                    panel.details({
+                      ...panel.scope,
+                      address_id: r.upstream?.address_id,
+                      channel_id: r.upstream?.channel_id,
+                    })
+                  }
+                >
+                  {t('Channel')} #{r.upstream.channel_id}
+                </Button>
+              ) : null
+            )}
+          {props.canName && g.host && (
+            <Button
+              size='sm'
+              variant='ghost'
+              onClick={() => {
+                setRename(g)
+                setName(g.name)
+              }}
+            >
+              {t('Rename')}
+            </Button>
+          )}
+        </div>
+      ),
+    })
+  }
+  const controls = (
+    <div className='flex flex-wrap items-center gap-2'>
+      {!panel?.scope.host && (
+        <Input
+          className={overview ? 'sm:w-72' : 'max-w-xs'}
+          value={filter}
+          onChange={(e) => {
+            setPaging({ ...paging, number: 1 })
+            setFilter(e.target.value)
+          }}
+          aria-label={t('Search upstream connections')}
+          placeholder={t('Search by upstream name, URL, channel or key...')}
+        />
+      )}
+      {permitted && (
         <Button
           variant='outline'
           disabled={busy}
           onClick={() => void inventory.refetch()}
         >
-          {busy ? t('Querying balance...') : t('Refresh all balances')}
+          {busy ? t('Querying balance...') : refreshLabel}
         </Button>
-      </div>
-      <p className='text-muted-foreground text-xs'>
-        {t(
-          'With SMTP and report recipients configured, balances are checked every 10 minutes. Below USD 100, email reminders are sent once every 24 hours or after a new drop following recovery. CNY uses the system USD exchange rate; credits and unknown units are excluded.'
-        )}
-      </p>
-      {inventory.isError ? (
+      )}
+      {!overview && !!pending && panel && !panel.scope.pending_only && (
+        <Button
+          variant='secondary'
+          onClick={() => panel.change({ ...panel.scope, pending_only: true })}
+        >
+          {t('Pending usage: {{count}}', { count: pending })}
+        </Button>
+      )}
+      {(!overview || !scope?.pending_only) && !!choices.length && (
+        <Dialog
+          title={t('Visible columns')}
+          trigger={<Button variant='outline'>{t('Visible columns')}</Button>}
+        >
+          {standard.map(columnOption)}
+          {!!durations.length && (
+            <fieldset className='border-t pt-2'>
+              <legend className='pe-2 text-sm font-medium'>
+                {t('Cache writes by duration')}
+              </legend>
+              <p className='text-muted-foreground text-xs'>
+                {t('Cache writes by duration may be included in total writes.')}
+              </p>
+              {durations.map(columnOption)}
+            </fieldset>
+          )}
+        </Dialog>
+      )}
+    </div>
+  )
+  const table = (
+    <>
+      {permitted && inventory.isError && (
         <ErrorState
           title={t('Unable to load upstream connections')}
           description={t(
             'Channel read and operate permissions are required. Check your connection and try again.'
           )}
-          onRetry={() => void inventory.refetch()}
+          onRetry={() => inventory.refetch()}
         />
-      ) : (
+      )}
+      {permitted && inventory.isPending && <LoadingState />}
+      {list.length ? (
         <>
-          <Input
-            className='max-w-sm'
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            aria-label={t('Search upstream connections')}
-            placeholder={t('Search by upstream name, URL, channel or key...')}
-          />
-          {inventory.isPending && <LoadingState />}
-          {!inventory.isPending && groups.length === 0 && (
-            <EmptyState
-              title={
-                filter
-                  ? t('No matching upstream connections')
-                  : t('No upstream connections')
-              }
-              description={
-                filter
-                  ? t('Try a different upstream name, URL, channel or key.')
-                  : t('Add channels to see their upstream balances here.')
-              }
+          <ReportGrid overview={overview} rows={displayed} columns={cols} />
+          {list.length > 10 && (
+            <BillingPagination
+              label={t('Upstream billing')}
+              page={page}
+              pageSize={paging.size}
+              pageSizes={[10, 25, 50]}
+              total={list.length}
+              onChange={(number, size) => setPaging({ number, size })}
             />
           )}
-          <Accordion
-            multiple
-            value={expanded}
-            onValueChange={setExpanded}
-            className='gap-3'
-          >
-            {groups.map((group) => (
-              <AccordionItem
-                key={group.key}
-                value={group.key}
-                className='rounded-lg border px-4'
+        </>
+      ) : (
+        (!panel || !!data) &&
+        !busy &&
+        !inventory.isError && (
+          <EmptyState
+            title={
+              filter
+                ? t('No matching upstream connections')
+                : t('No upstream connections')
+            }
+            description={t(
+              'Try a different upstream name, URL, channel or key.'
+            )}
+          />
+        )
+      )}
+    </>
+  )
+  const hasUsage = groups.some((g) => g.metrics.calls != null)
+  return (
+    <>
+      {overview && panel ? (
+        <>
+          {data && (
+            <CoverageNote
+              overview
+              rebuildActor={panel.rebuildActor}
+              data={data}
+            />
+          )}
+          {data && !!data.published && !panel.scope.pending_only && (
+            <>
+              <ReportCard
+                role='region'
+                aria-label={t('Reported usage')}
+                className='rounded-[11px] p-0'
               >
-                <AccordionTrigger className='min-h-14 items-center gap-3 py-4 hover:no-underline'>
-                  <span className='min-w-0 flex-1 space-y-1'>
-                    <span className='block font-semibold break-all'>
-                      {group.name}
+                <OverviewMetrics
+                  items={[
+                    {
+                      label: t('Upstream domains'),
+                      value: formatNumber(activeHosts.length - ipCount, locale),
+                      caption:
+                        ipCount > 0 &&
+                        t('IP addresses: {{count}}', { count: ipCount }),
+                    },
+                    {
+                      label: t('Reported calls'),
+                      value:
+                        hasUsage && Number.isSafeInteger(reported)
+                          ? formatNumber(reported, locale)
+                          : '—',
+                    },
+                    {
+                      label: t('Pending receipts'),
+                      value: formatNumber(pending, locale),
+                      select: pending
+                        ? () =>
+                            panel.change({ ...panel.scope, pending_only: true })
+                        : undefined,
+                    },
+                    {
+                      label: t('Upstream bill amount'),
+                      value: t('No supplier bill connected'),
+                      unavailable: true,
+                    },
+                  ]}
+                />
+              </ReportCard>
+              {!!noHost && (
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    '{{calls}} calls could not be grouped and are shown by channel.',
+                    { calls: formatNumber(noHost, locale) }
+                  )}
+                </p>
+              )}
+            </>
+          )}
+          <OverviewPanel
+            title={t('Upstream summary')}
+            controls={controls}
+            footer={t(
+              'Grouped by current channel settings. Historical addresses are shown in details when available.'
+            )}
+          >
+            {table}
+          </OverviewPanel>
+        </>
+      ) : (
+        <>
+          {panel && data && (
+            <CoverageNote data={data}>
+              {!panel.scope.pending_only &&
+                reported > 0 &&
+                Number.isSafeInteger(reported) && (
+                  <span className='text-foreground font-medium tabular-nums'>
+                    {t('Reported calls: {{calls}}', {
+                      calls: formatNumber(reported, locale),
+                    })}
+                    {' · '}
+                    <span
+                      title={t(
+                        'Grouped by current channel settings. Historical addresses are shown in details when available.'
+                      )}
+                    >
+                      {t('Domains: {{count}}', {
+                        count: activeHosts.length - ipCount,
+                      })}
                     </span>
-                    {group.url && group.name !== group.url && (
-                      <span className='text-muted-foreground block text-xs font-normal break-all'>
-                        {group.url}
+                    {ipCount > 0 && (
+                      <>
+                        {' '}
+                        {' · '}
+                        {t('IP addresses: {{count}}', { count: ipCount })}
+                      </>
+                    )}
+                    {!!noHost && (
+                      <span className='text-muted-foreground'>
+                        {' '}
+                        ·{' '}
+                        {t(
+                          '{{calls}} calls could not be grouped and are shown by channel.',
+                          { calls: formatNumber(noHost, locale) }
+                        )}
                       </span>
                     )}
                   </span>
-                  <Badge variant='secondary'>
-                    {t('{{count}} keys', { count: group.rows.length })}
-                  </Badge>
-                </AccordionTrigger>
-                <AccordionContent>
-                  <BalanceKeyTable rows={group.rows} />
-                </AccordionContent>
-              </AccordionItem>
-            ))}
-          </Accordion>
+                )}
+            </CoverageNote>
+          )}
+          {controls}
+          {table}
         </>
       )}
-    </div>
+      {displayed
+        .filter((g) => expanded.includes(g.key))
+        .map((g) =>
+          panel ? (
+            <Dialog
+              key={g.key}
+              title={g.name || g.key}
+              description={t(
+                'Connections may share an account. Balances are not added together.'
+              )}
+              open
+              onOpenChange={(open) => {
+                if (!open) setExpanded([])
+              }}
+              contentClassName='sm:max-w-6xl'
+            >
+              <BalanceKeyTable rows={g.links} />
+            </Dialog>
+          ) : (
+            <section key={g.key}>
+              <h2>
+                {g.name} · {g.key}
+              </h2>
+              <p>
+                {t(
+                  'Connections may share an account. Balances are not added together.'
+                )}
+              </p>
+              <BalanceKeyTable rows={g.links} />
+            </section>
+          )
+        )}
+      {panel && panel.scope.host && data && (
+        <UpstreamBreakdown
+          key={JSON.stringify(panel.scope)}
+          {...panel}
+          metrics={keys}
+          data={data}
+        />
+      )}
+      {rename && (
+        <Dialog
+          title={t('Rename')}
+          description={rename.host}
+          open
+          onOpenChange={(o) => {
+            if (!o) setRename(undefined)
+          }}
+        >
+          <Input
+            aria-label={t('Upstream name')}
+            value={name}
+            maxLength={255}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <div className='mt-3 flex justify-end gap-2'>
+            <Button
+              variant='outline'
+              disabled={save.isPending}
+              onClick={() => save.mutate('')}
+            >
+              {t('Clear name')}
+            </Button>
+            <Button
+              disabled={!name.trim() || save.isPending}
+              onClick={() => save.mutate(name)}
+            >
+              {t('Save')}
+            </Button>
+          </div>
+        </Dialog>
+      )}
+    </>
   )
 }

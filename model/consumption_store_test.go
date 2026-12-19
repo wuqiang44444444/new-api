@@ -62,7 +62,7 @@ func TestConsumptionStorage(t *testing.T) {
  "group_ratio":1,"contract_discount":"0.800000","contract_id":18,"contract_version":2,
  "contract_name":"ignored"}}}`}
 	r := &UpstreamUsageReceipt{LogID: 1, RequestID: "r1", ChannelID: 2, Identity: "receipt", Usage: UpstreamUsageTokens{InputTokens: 10000, OutputTokens: 2000, CacheReadTokens: 3000, CacheWriteTokens: 1000}, Cache5m: common.GetPointer(int64(600)), Cache1h: common.GetPointer(int64(400)), Cache30m: common.GetPointer(int64(0))}
-	f, err := consumptionFromLog(log, 4, r)
+	f, err := (consumptionLogRow{Log: log}).fact(4, r)
 	require.NoError(t, err)
 	require.NotNil(t, f)
 	insert := func(f consumptionFact, want bool) {
@@ -76,7 +76,7 @@ func TestConsumptionStorage(t *testing.T) {
 	insert(*f, true)
 	insert(*f, false)
 	f.Line.FinishedAt++
-	f.Line.FinalQuota = common.GetPointer(int64(8))
+	f.Line.FinalQuota = testQuota(8)
 	insert(*f, false)
 	f.Key = []any{"sync", 7, 4, "r2"}
 	f.Line.SourceID++
@@ -84,8 +84,8 @@ func TestConsumptionStorage(t *testing.T) {
 	var rows []consumptionDetail
 	require.NoError(t, tx.Order("day").Find(&rows).Error)
 	require.Len(t, rows, 2)
-	assert.Equal(t, common.GetPointer(int64(22160)), rows[0].FinalQuota)
-	assert.Equal(t, common.GetPointer(int64(8)), rows[1].FinalQuota)
+	assert.Equal(t, testQuota(22160), rows[0].FinalQuota)
+	assert.Equal(t, testQuota(8), rows[1].FinalQuota)
 	assert.Equal(t, "6000", rows[0].Customer.Input.String())
 	assert.Equal(t, common.GetPointer(int64(0)), rows[0].Upstream.Write30m)
 	assert.Equal(t, common.GetPointer(0.8), rows[0].ContractRatio)

@@ -4,6 +4,7 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 )
 
@@ -32,10 +33,13 @@ func registerConsumptionRoutes(api *gin.RouterGroup) {
 		jobs.GET("/:job_id/download", controller.DownloadSelfCustomerExport)
 	}
 	registerArkPrefixCacheBillingRoute(admin)
+	admin.GET("/host-names", controller.ConsumptionHostNames)
+	admin.PUT("/host-names", middleware.RequirePermission(authz.ChannelWrite), controller.SaveConsumptionHostName)
 	admin.GET("/channel-config", controller.GetAdminChannelBillingConfig)
 	admin.PUT("/channel-name", controller.PutAdminChannelBillingName)
 	// Channel discounts stay managed here; consumption reports never apply them.
 	admin.PUT("/upstream-discounts", controller.PutAdminProviderBillingDiscount)
+	admin.POST("/reports/rebuild", middleware.RootAuth(), controller.RebuildConsumptionDay)
 	admin.GET("/reports/diagnostics", middleware.RootAuth(), controller.ConsumptionDiagnostics)
 	admin.POST("/upstream-cancellations/sync", controller.ConsumptionReceipts(false))
 	admin.POST("/upstream-cancellations/bindings", middleware.RootAuth(), controller.ConsumptionReceipts(true))

@@ -83,12 +83,24 @@ func RunConsumptionPass(ctx context.Context, task, runner string, now int64, win
 	if err != nil {
 		return err
 	}
-	head, err := w.next(ctx, p.NextDay, now)
+	head, err := w.nextDue(ctx, p.NextDay, now)
 	if err != nil {
 		return err
 	}
 	if head.Day != consumptionDate(now)-billingReportDaySeconds {
 		if err = w.resumeOpen(ctx, p); err != nil {
+			return err
+		}
+	}
+	// Yesterday, due supplements and pending completions retain priority.
+	if head.Day == 0 {
+		due := consumptionDate(now-dailyReportCloseDelay) + billingReportDaySeconds + dailyReportCloseDelay
+		deadline := started.Add(min(window, time.Duration(due-now)*time.Second))
+		if handled, e := w.runRebuild(ctx, deadline); handled || e != nil {
+			return e
+		}
+		head, err = w.nextHistory(ctx, p.NextDay, now, 0)
+		if err != nil {
 			return err
 		}
 	}
@@ -214,24 +226,12 @@ func (w consumptionWorker) refreshOpen(ctx context.Context, h consumptionDay, id
 		switch h.Source {
 		case consumptionTasks:
 			var tasks []consumptionTaskRow
-			if err := db.Model(&Task{}).Where("id IN ?", ids).Find(&tasks).Error; err != nil {
+			if err := db.Model(&Task{}).Select(consumptionTaskColumns).Where("id IN ?", ids).Find(&tasks).Error; err != nil {
 				return err
 			}
 			return readConsumptionTasks(ctx, h, tasks, &page)
 		case consumptionHours:
-			var hours []ArkPrefixCacheHour
-			var refs []string
-			if err := db.Where("id IN ?", ids).Find(&hours).Error; err != nil {
-				return err
-			}
-			for _, hour := range hours {
-				refs = append(refs, hour.CacheID)
-			}
-			var caches []ArkPrefixCache
-			if err := db.Where("id IN ?", refs).Find(&caches).Error; err != nil {
-				return err
-			}
-			return readConsumptionCaches(ctx, h, caches, hours, &page)
+			return readConsumptionHours(db, h, ids, &page)
 		}
 		return errConsumptionEvidence
 	})
