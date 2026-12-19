@@ -150,7 +150,10 @@ export function ChannelsTable() {
           const stored = localStorage.getItem(
             CHANNELS_STATUS_FILTER_STORAGE_KEY
           )
-          return stored === 'enabled' || stored === 'disabled' ? [stored] : []
+          return stored &&
+            ['enabled', 'disabled', 'pending'].includes(stored)
+            ? [stored]
+            : []
         },
       },
       { columnId: 'type', searchKey: 'type', type: 'array' },
@@ -575,7 +578,10 @@ export function ChannelsTable() {
               {
                 columnId: 'status',
                 title: t('Status'),
-                options: [...CHANNEL_STATUS_OPTIONS],
+                options: [
+                  ...CHANNEL_STATUS_OPTIONS,
+                  { value: 'pending', label: t('Pending review') },
+                ],
                 singleSelect: true,
               },
               {

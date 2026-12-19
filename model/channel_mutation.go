@@ -47,6 +47,10 @@ func updateChannelWithCredentialActor(
 			return err
 		}
 		original := *current
+		if original.ReviewBlocksActivation() && (channel.Status != 0 && channel.Status != common.ChannelStatusManuallyDisabled ||
+			channel.Type != 0 && channel.Type != original.Type || channel.ChannelInfo.IsMultiKey) {
+			return ErrChannelReviewRequired
+		}
 		beforeStatus = original.Status
 		if err := tx.Model(current).Updates(channel).Error; err != nil {
 			return err
@@ -196,7 +200,8 @@ func batchDeleteChannelRows(ids []int) (int64, error) {
 
 func deleteChannelsByStatus(statuses []int) (int64, error) {
 	var ids []int
-	if err := DB.Model(&Channel{}).Where("status IN ?", statuses).Pluck("id", &ids).Error; err != nil {
+	if err := DB.Model(&Channel{}).Where("status IN ?", statuses).
+		Where("review_status IS NULL OR review_status <> ?", ChannelReviewPending).Pluck("id", &ids).Error; err != nil {
 		return 0, err
 	}
 	return batchDeleteChannelRows(ids)

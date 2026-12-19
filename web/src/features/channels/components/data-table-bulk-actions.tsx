@@ -17,9 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { type Table } from '@tanstack/react-table'
-import { Power, PowerOff, Tag, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import type { Table } from '@tanstack/react-table'
+import {
+  Network,
+  Power,
+  PowerOff,
+  SlidersHorizontal,
+  Tag,
+  Trash2,
+} from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
@@ -41,12 +48,25 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  CHANNEL_TYPE_TASK_PLUGIN,
+  CHANNEL_TYPE_SEEDANCE_LINK,
+  CHANNEL_TYPE_MINIMAX_LINK,
+} from '../constants'
+import {
   handleBatchDelete,
   handleBatchDisable,
   handleBatchEnable,
   handleBatchSetTag,
 } from '../lib'
 import type { Channel } from '../types'
+import type { BatchSelection } from './channel-batch-dialog'
+import { ChannelReviewAction } from './channel-review-action'
+
+const ChannelBatchDialog = lazy(() =>
+  import('./channel-batch-dialog').then((m) => ({
+    default: m.ChannelBatchDialog,
+  }))
+)
 
 interface DataTableBulkActionsProps<TData> {
   table: Table<TData>
@@ -60,6 +80,7 @@ export function DataTableBulkActions<TData>({
   const [showTagDialog, setShowTagDialog] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [tagValue, setTagValue] = useState('')
+  const [batch, setBatch] = useState<BatchSelection>()
   const currentUser = useAuthStore((s) => s.auth.user)
   const canEditSensitive = hasPermission(
     currentUser,
@@ -67,7 +88,27 @@ export function DataTableBulkActions<TData>({
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
 
-  const selectedRows = table.getFilteredSelectedRowModel().rows
+  const selectedRows = table
+    .getFilteredSelectedRowModel()
+    .flatRows.filter((row) => row.getCanSelect())
+  const channels = selectedRows.map((row) => row.original as Channel)
+  const canBind = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.TASK_PLUGIN,
+    ADMIN_PERMISSION_ACTIONS.BIND
+  )
+  const canBatchEdit =
+    canEditSensitive &&
+    [ADMIN_PERMISSION_ACTIONS.READ, ADMIN_PERMISSION_ACTIONS.WRITE].every(
+      (action) =>
+        hasPermission(currentUser, ADMIN_PERMISSION_RESOURCES.CHANNEL, action)
+    ) &&
+    (canBind || channels.every((ch) => ch.type !== CHANNEL_TYPE_TASK_PLUGIN))
+  const canEditRequest = channels.every(
+    (ch) =>
+      ch.type !== CHANNEL_TYPE_SEEDANCE_LINK &&
+      ch.type !== CHANNEL_TYPE_MINIMAX_LINK
+  )
   const selectedIds = selectedRows.reduce<number[]>((ids, row) => {
     const id = (row.original as Channel).id
 
@@ -108,7 +149,40 @@ export function DataTableBulkActions<TData>({
 
   return (
     <>
-      <BulkActionsToolbar table={table} entityName='channel'>
+      <BulkActionsToolbar
+        table={table}
+        entityName='channel'
+        selectedCount={selectedRows.length}
+      >
+        <ChannelReviewAction
+          bulk
+          channels={channels}
+          onSuccess={handleClearSelection}
+        />
+        {canBatchEdit && (
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              title={t('Proxy settings')}
+              onClick={() => setBatch({ kind: 'proxy', channels })}
+            >
+              <Network aria-hidden />
+              {t('Proxy settings')}
+            </Button>
+            {canEditRequest && (
+              <Button
+                variant='outline'
+                size='sm'
+                title={t('Batch edit request and response')}
+                onClick={() => setBatch({ kind: 'request', channels })}
+              >
+                <SlidersHorizontal aria-hidden />
+                {t('Request & Response')}
+              </Button>
+            )}
+          </>
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -116,6 +190,7 @@ export function DataTableBulkActions<TData>({
                 variant='outline'
                 size='icon'
                 onClick={handleEnableAll}
+                disabled={channels.some((ch) => ch.review_status === 'pending')}
                 className='size-8'
                 aria-label={t('Enable selected channels')}
                 title={t('Enable selected channels')}
@@ -210,6 +285,19 @@ export function DataTableBulkActions<TData>({
           </TooltipContent>
         </Tooltip>
       </BulkActionsToolbar>
+      {batch && canBatchEdit && (
+        <Suspense fallback={null}>
+          <ChannelBatchDialog
+            {...batch}
+            canBind={canBind}
+            onClose={() => setBatch(undefined)}
+            onSuccess={() => {
+              setBatch(undefined)
+              handleClearSelection()
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Set Tag Dialog */}
       <Dialog

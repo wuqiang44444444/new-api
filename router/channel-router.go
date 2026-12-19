@@ -40,6 +40,7 @@ func joinPaths(absolutePath, relativePath string) string {
 func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
 	channelRoute.Use(middleware.AdminAuth())
+	channelRoute.POST("/bulk/review", middleware.RequirePermission(authz.ChannelRead), middleware.RequirePermission(authz.ChannelSensitiveWrite), middleware.RequirePermission(authz.ChannelOperate), controller.ReviewChannels)
 
 	channelRoute.POST("/:id/key",
 		middleware.RootAuth(),
@@ -107,6 +108,9 @@ var channelPermissionRoutes = []permissionRoute{
 	{method: http.MethodDelete, path: "/ollama/delete", permission: authz.ChannelSensitiveWrite, handler: controller.OllamaDeleteModel},
 	{method: http.MethodGet, path: "/ollama/version/:id", permission: authz.ChannelSensitiveWrite, handler: controller.OllamaVersion},
 	{method: http.MethodPost, path: "/batch/tag", permission: authz.ChannelWrite, handler: controller.BatchSetChannelTag},
+	{method: http.MethodPost, path: "/batch/proxy", permission: authz.ChannelSensitiveWrite, handler: controller.BatchSetChannelProxy},
+	{method: http.MethodPost, path: "/batch/request-settings", permission: authz.ChannelSensitiveWrite, handler: controller.BatchSetChannelRequestSettings},
+	{method: http.MethodPost, path: "/bulk", permission: authz.ChannelSensitiveWrite, handler: controller.ApplyChannelBulk},
 	{method: http.MethodGet, path: "/tag/models", permission: authz.ChannelRead, handler: controller.GetTagModels},
 	{method: http.MethodPost, path: "/copy/:id", permission: authz.ChannelSensitiveWrite, handler: controller.CopyChannel},
 	{method: http.MethodPost, path: "/multi_key/manage", permission: authz.ChannelOperate, handler: controller.ManageMultiKeys},

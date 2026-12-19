@@ -25,6 +25,7 @@ import (
 )
 
 type Channel struct {
+	ChannelReview `gorm:"embedded"`
 	Id                 int     `json:"id"`
 	Type               int     `json:"type" gorm:"default:0"`
 	Key                string  `json:"key" gorm:"not null"`
@@ -905,7 +906,7 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 
 	if common.MemoryCacheEnabled {
 		channelCache, _ := CacheGetChannel(channelId)
-		if channelCache == nil {
+		if channelCache == nil || channelCache.ReviewBlocksActivation() {
 			return false
 		}
 		// A request failure must not replace an admin's manual disable;
@@ -947,6 +948,9 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 		shouldUpdateAbilities = false
 		beforeStatus = channel.Status
 		// Check the stored row too, since this node's cache may be stale.
+		if channel.ReviewBlocksActivation() {
+			return nil, nil
+		}
 		if status == common.ChannelStatusAutoDisabled && channel.Status == common.ChannelStatusManuallyDisabled {
 			return nil, nil
 		}

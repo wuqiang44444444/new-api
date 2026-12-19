@@ -83,5 +83,9 @@ func respondChannelTypeTagSearch(c *gin.Context, channels []*model.Channel, type
 			items = append(items, channel)
 		}
 	}
+	if err := model.AttachChannelReviewVersions(items); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	common.ApiSuccess(c, gin.H{"items": items, "total": len(tags), "type_counts": typeCounts})
 }

@@ -425,6 +425,9 @@ func updateAbilityStatusTx(tx *gorm.DB, channel *Channel, status bool, actorID i
 		return errors.New("channel ability status transaction requires a channel")
 	}
 	if status {
+		if channel.ReviewBlocksActivation() {
+			return ErrChannelReviewRequired
+		}
 		if err := ValidateSeedanceChannelModelUniqueness(tx, channel); err != nil {
 			return err
 		}
