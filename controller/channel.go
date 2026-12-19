@@ -65,6 +65,8 @@ func parseStatusFilter(statusParam string) int {
 		return common.ChannelStatusEnabled
 	case "disabled", "0":
 		return 0
+	case "pending":
+		return filterPendingReview
 	default:
 		return -1
 	}
@@ -169,6 +171,9 @@ func saveManagedKeyStatus(channelID int, change func(stored *model.Channel) erro
 }
 
 func applyChannelStatusFilter(query *gorm.DB, statusFilter int) *gorm.DB {
+	if statusFilter == filterPendingReview {
+		return query.Where("review_status = ?", model.ChannelReviewPending)
+	}
 	if statusFilter == common.ChannelStatusEnabled {
 		return query.Where("status = ?", common.ChannelStatusEnabled)
 	}
@@ -296,6 +301,10 @@ func GetAllChannels(c *gin.Context) {
 		}
 	}
 
+	if err := model.AttachChannelReviewVersions(channelData); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	for _, datum := range channelData {
 		clearChannelInfo(datum)
 	}
@@ -442,9 +451,12 @@ func SearchChannels(c *gin.Context) {
 		channelData = channels
 	}
 
-	if statusFilter == common.ChannelStatusEnabled || statusFilter == 0 {
+	if statusFilter != -1 {
 		filtered := make([]*model.Channel, 0, len(channelData))
 		for _, ch := range channelData {
+			if statusFilter == filterPendingReview && ch.ReviewStatus != model.ChannelReviewPending {
+				continue
+			}
 			if statusFilter == common.ChannelStatusEnabled && ch.Status != common.ChannelStatusEnabled {
 				continue
 			}
@@ -505,6 +517,10 @@ func SearchChannels(c *gin.Context) {
 
 	pagedData := channelData[startIdx:endIdx]
 
+	if err := model.AttachChannelReviewVersions(pagedData); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	for _, datum := range pagedData {
 		clearChannelInfo(datum)
 	}
@@ -1339,6 +1355,11 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// A plugin conversion can write the credential before the main update.
+	if originChannel.ReviewBlocksActivation() && channel.Type != 0 && channel.Type != originChannel.Type {
+		common.ApiError(c, model.ErrChannelReviewRequired)
+		return
+	}
 	originProxy := originChannel.GetSetting().Proxy
 	proxyChanged := false
 	_, settingProvided := requestData["setting"]
@@ -2008,6 +2029,10 @@ func CopyChannel(c *gin.Context) {
 	}
 
 	// clone channel
+	if origin.ReviewBlocksActivation() {
+		common.ApiError(c, model.ErrChannelReviewRequired)
+		return
+	}
 	clone := *origin // shallow copy is sufficient as we will overwrite primitives
 	clone.Id = 0     // let DB auto-generate
 	clone.CreatedTime = common.GetTimestamp()

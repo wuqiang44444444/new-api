@@ -70,7 +70,7 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
   'socks5h:',
 ])
 
-function parseResponseFilterLines(value?: string): string[] {
+export function parseResponseFilterLines(value?: string): string[] {
   return (value ?? '')
     .split('\n')
     .map((rule) => rule.trim())

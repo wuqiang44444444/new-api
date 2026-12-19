@@ -111,6 +111,7 @@ func TestChannelHasSensitiveChanges(t *testing.T) {
 
 func TestClearChannelReadOnlyFields(t *testing.T) {
 	channel := PatchChannel{Channel: model.Channel{
+		ChannelReview:      model.ChannelReview{ReviewStatus: model.ChannelReviewApproved, ReviewVersion: "stale", ReviewedBy: 7, ReviewedAt: 123},
 		CreatedTime:        11,
 		TestTime:           22,
 		ResponseTime:       33,
@@ -122,6 +123,10 @@ func TestClearChannelReadOnlyFields(t *testing.T) {
 	}}
 
 	clearChannelReadOnlyFields(&channel, map[string]any{
+		"review_status":        channel.ReviewStatus,
+		"review_version":       channel.ReviewVersion,
+		"reviewed_by":          channel.ReviewedBy,
+		"reviewed_at":          channel.ReviewedAt,
 		"created_time":         channel.CreatedTime,
 		"test_time":            channel.TestTime,
 		"response_time":        channel.ResponseTime,
@@ -132,6 +137,7 @@ func TestClearChannelReadOnlyFields(t *testing.T) {
 		"group":                channel.Group,
 	})
 
+	assert.Zero(t, channel.ChannelReview)
 	assert.Zero(t, channel.CreatedTime)
 	assert.Zero(t, channel.TestTime)
 	assert.Zero(t, channel.ResponseTime)

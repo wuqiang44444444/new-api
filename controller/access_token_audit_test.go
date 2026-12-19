@@ -836,6 +836,11 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		path := t.TempDir() + "/audit.db"
 		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 		require.NoError(t, err)
+		// Some callers reopen the DSN. Release this initial handle before the
+		// temporary directory is removed on Windows.
+		conn, err := db.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, conn.Close()) })
 		return db, path
 	}
 	require.NotEmpty(t, dsn)

@@ -33,6 +33,8 @@ import { cn } from '@/lib/utils'
 
 type DataTableBulkActionsProps<TData> = {
   table: Table<TData>
+  /** Grouped tables can count actionable children instead of top-level rows. */
+  selectedCount?: number
   placement?: 'floating' | 'inline'
   entityName: string
   children: React.ReactNode
@@ -50,13 +52,12 @@ type DataTableBulkActionsProps<TData> = {
  */
 export function DataTableBulkActions<TData>({
   table,
+  selectedCount = table.getFilteredSelectedRowModel().rows.length,
   entityName,
   placement = 'floating',
   children,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
   const { t } = useTranslation()
-  const selectedRows = table.getFilteredSelectedRowModel().rows
-  const selectedCount = selectedRows.length
   const toolbarRef = useRef<HTMLDivElement>(null)
   const buttonsRef = useRef<HTMLButtonElement[]>([])
   const [announcement, setAnnouncement] = useState('')

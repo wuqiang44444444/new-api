@@ -211,7 +211,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/request_plugin/dry_run":  accessTokenScopeRule("plugin:write"),
 
 	// router/channel-router.go: the key route is RootAuth, not Casbin-guarded.
-	"POST /api/channel/:id/key": accessTokenScopeRule(service.AccessTokenScopeOf(authz.ChannelSecretView)),
+	"POST /api/channel/:id/key":     accessTokenScopeRule(service.AccessTokenScopeOf(authz.ChannelSecretView)),
+	"POST /api/channel/bulk/review": accessTokenSessionRule,
 
 	// router/authz-router.go
 	"GET /api/authz/catalog": accessTokenScopeRule("user:read"),
