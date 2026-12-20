@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-20
 ---
 
 # 视频模型 API 调用指南
@@ -21,7 +21,7 @@ Seedance Link 不接管、不包装也不收紧该入口。
 
 ## 2. 创建标准视频任务
 
-先查询 `GET /v1/models/{customer_model}`，确认 `available=true` 并读取
+先用同一 API Key 查询模型目录，确认 `available=true` 并读取
 `api.video.creation.parameters` 与 `content_types`。下面的客户模型名与参数仅为示例，需替换为当前
 模型允许的值；每个媒体项必须携带该模型支持的 `role`。
 
@@ -61,7 +61,7 @@ Content-Type: application/json
 
 ### 2.1 按模型读取调用合同
 
-调用前查询 `GET /v1/models/{customer_model}`：
+单段 ID 可调用 `GET /v1/models/{customer_model}`。含斜杠的 ID 从 `GET /v1/models` 列表按完整值查找。
 
 - `api.video.creation` 给出创建方法、路径、内容类型、必填字段和应填写的客户模型名；
 - `api.video.operations` 给出全部统一视频入口；
@@ -72,6 +72,9 @@ Content-Type: application/json
 `omni_reference_task_type` 选择自动判断、参考生成、编辑或延长。模型目录公布该客户模型已确认的取值。
 `bitrate_mode` 是本站条件扩展。模型目录列出该字段时原样传递所提供的 JSON 值（含 `null`），其余模型忽略。
 使用 `draft_task` 请求成片时须省略这两个字段，否则在预扣前返回 `400 invalid_request`。
+只有 `parameters` 发布 `draft` 的模型可以请求样片，只有 `content_types` 发布 `draft_task` 的模型
+可以引用本站样片生成成片。成片必须显式提供 `resolution`，且样片引用是唯一内容项。不引用样片时，
+省略 `draft` 或显式传 `false` 均走普通生成。参见[公开样片示例](../../web/public/docs-content/zh/api-reference/videos/modelark.md#样片模式)。
 
 ### 2.2 请求级参考音频
 
@@ -119,11 +122,12 @@ DELETE /api/v3/contents/generations/tasks/{task_id}
 结果待核实；客户端应有界轮询并保留原 ID，不能据此重新创建或认定退款。视频任务不随同账号 API Key
 共享，查询任务和访问内容入口应使用创建时的 Key；下载本站结果预签名地址无需附带 Key。
 
-成功交付与最终结算可以分开完成。标准视频单查与列表的每个任务都带固定的 `usage` 对象。
-它包含视频总秒数 `total_seconds`、输入和输出视频秒数 `input_seconds` / `output_seconds`、
+成功交付与最终结算可以分开完成。标准视频单查与列表的每个任务都带 `usage` 对象。
+常用字段包括视频总秒数 `total_seconds`、输入和输出视频秒数 `input_seconds` / `output_seconds`、
 输入音频秒数 `input_audio_seconds`、输入图片数 `input_image_count`、三个 Token 计数
-`prompt_tokens` / `completion_tokens` / `total_tokens`，以及 `tool_usage.web_search`。
-所有字段都是数字，秒数允许小数。显示为 `0` 可能是确认为零，也可能是未确认，最终费用以账单为准。
+`prompt_tokens` / `completion_tokens` / `total_tokens`。搜索次数读取 `usage.tool_usage.web_search`，
+京东云任务缺少可信计数时省略整个 `tool_usage`。顶层 `tools` 是独立的可选字段，可能为数组或
+`null`。秒数允许小数，最终费用以账单为准。
 字段定义见 [ModelArk 视频任务用量设计](../10-product/ModelArk视频任务用量设计.md)。
 
 ### 4.1 视频结果交付与下载
@@ -159,6 +163,9 @@ curl --fail "$VIDEO_URL" --output result.mp4
 `409 video_delivery_preparing`，交付不可用返回 `410 video_delivery_unavailable`，当前签名存储
 不可用返回 `503 video_delivery_unavailable`。这些交付故障不覆盖已确认的生成成功与计费事实，
 不自动退款或重发生成请求。
+
+同一内容入口支持 HEAD。本站托管部件就绪时返回 `302` 及专用 HEAD 签名地址。官方直传部件的
+成功响应为 `200`，地址不可用或读取失败可返回 `410` 或 `502`。HEAD 响应无正文。
 
 范围外原生视频线路保留原内容代理与过期语义，不套用上述托管合同。完整公共示例见
 [ModelArk 视频下载文档](../../web/public/docs-content/zh/api-reference/videos/modelark.md#下载视频或末帧)，

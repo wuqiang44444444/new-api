@@ -46,6 +46,7 @@ type ConsumptionUsage struct {
 type ConsumptionUpstream struct {
 	ReceiptStatus string           `json:"receipt_status,omitempty"`
 	ChannelID     int              `json:"channel_id,omitempty"`
+	ChannelName   string           `json:"channel_name,omitempty"`
 	AddressID     int64            `json:"address_id,omitempty"`
 	Host          string           `json:"host,omitempty"`
 	Address       string           `json:"address,omitempty"`
@@ -180,9 +181,9 @@ func emptyConsumptionDay(day int64) consumptionDaily {
 func (s ConsumptionSelection) summaries(db *gorm.DB, offset, limit int) ([]consumptionSummary, *int64, error) {
 	f := s.Filter
 	upstream := f.View == "upstream"
-	// A published customer day without a range issue and without rows is zero.
+	// Empty dates need positive coverage evidence before displaying a zero.
 	knownEmpty := func(d ConsumptionDate) bool {
-		return !upstream && d.Status == "published" && !d.Gap && !d.Restricted && d.Unassigned == 0
+		return !upstream && d.Status == "published" && d.SourceComplete && !d.Gap && !d.Restricted && d.Unassigned == 0
 	}
 	q := s.factScope(db, "consumption_daily")
 	if f.Dispatch != "" {
@@ -230,10 +231,19 @@ func (s ConsumptionSelection) summaries(db *gorm.DB, offset, limit int) ([]consu
 			return nil, nil, err
 		}
 		if total.ConsumptionDaily.CustomerRows == 0 && total.ConsumptionDaily.UpstreamRows == 0 && total.ConsumptionDaily.UpstreamPending == 0 {
+			// A partial period reports the subtotal of its published days.
+			known := false
 			for _, d := range s.Calendar {
+				if d.Status != "published" {
+					continue
+				}
 				if !knownEmpty(d) {
 					return nil, nil, nil
 				}
+				known = true
+			}
+			if !known {
+				return nil, nil, nil
 			}
 			total.ConsumptionDaily = emptyConsumptionDay(0)
 		}
@@ -296,7 +306,7 @@ func (s ConsumptionSelection) details(db *gorm.DB, cur ConsumptionCursor, limit 
 	fields := dispatchSQL + " AS dispatch,day,identity_id,user_id,waiting,"
 	q := s.factScope(db, "consumption_details")
 	if upstream {
-		fields += "customer_calls,customer_token_hours,channel_id,address_id,provider_id,protocol_id,upstream_finished_at,test,receipt_included," + consumptionUpstreamColumns(false)
+		fields += "customer_calls,customer_token_hours,model_id,channel_id,address_id,provider_id,protocol_id,upstream_finished_at,test,receipt_included," + consumptionUpstreamColumns(false)
 		q = q.Where(upstreamDetailCondition, int64(waitReceipt))
 	} else {
 		fields += "app_id,token_id,customer_name_id,token_name_id,model_id,mode_id,unit_id,finished_at,pricing_snapshot_id,contract_id,contract_version,group_ratio,contract_ratio,final_quota,original_quota," + s.Filter.consumptionColumns(false, false)
@@ -375,7 +385,7 @@ func consumptionReference(user int, day, identity int64) string {
 	return consumptionDigest(fmt.Sprintf("%d/%d/%d", user, day, identity))[:20]
 }
 
-func (s ConsumptionSelection) rows(db *gorm.DB, cur ConsumptionCursor, limit int, names *ConsumptionNames, page *ConsumptionPage) (ConsumptionCursor, error) {
+func (s ConsumptionSelection) rows(db *gorm.DB, cur ConsumptionCursor, limit int, names *ConsumptionNames, page *ConsumptionPage, omitPriceExpression bool) (ConsumptionCursor, error) {
 	var summaries []consumptionSummary
 	var lines []consumptionDetailResult
 	if s.Filter.Group == "dispatch" {
@@ -418,7 +428,7 @@ func (s ConsumptionSelection) rows(db *gorm.DB, cur ConsumptionCursor, limit int
 		}
 	}
 	prices := map[int64]string{}
-	if len(lines) > 0 && s.Filter.View != "upstream" {
+	if !omitPriceExpression && len(lines) > 0 && s.Filter.View != "upstream" {
 		var ids []int64
 		for _, result := range lines[:len(groups)] {
 			l := result.Detail
@@ -465,7 +475,7 @@ func (s ConsumptionSelection) rows(db *gorm.DB, cur ConsumptionCursor, limit int
 			} else if !exists {
 				host = ConsumptionHost(addresses[g.AddressID])
 			}
-			row.Upstream = &ConsumptionUpstream{Host: host, Present: g.UpstreamRows > 0, ChannelID: g.ChannelID, AddressID: g.AddressID, Address: addresses[g.AddressID], Provider: labels[g.ProviderID], Protocol: labels[g.ProtocolID], Test: g.Test, Paired: g.PairedRows, Usage: consumptionUsage(g.Upstream, g.UpstreamRows, g.UpstreamPending, g.UpstreamMissingUsage)}
+			row.Upstream = &ConsumptionUpstream{Host: host, Present: g.UpstreamRows > 0, ChannelID: g.ChannelID, ChannelName: s.channelNames[g.ChannelID], AddressID: g.AddressID, Address: addresses[g.AddressID], Provider: labels[g.ProviderID], Protocol: labels[g.ProtocolID], Test: g.Test, Paired: g.PairedRows, Usage: consumptionUsage(g.Upstream, g.UpstreamRows, g.UpstreamPending, g.UpstreamMissingUsage)}
 		}
 		if len(lines) > 0 {
 			l := lines[i].Detail
@@ -480,7 +490,7 @@ func (s ConsumptionSelection) rows(db *gorm.DB, cur ConsumptionCursor, limit int
 				row.Charge.MissingAmount = countChange(false, l.FinalQuota == nil)
 				row.Charge.MissingOriginal = countChange(false, row.Charge.OriginalQuota == nil)
 				row.Charge.ContractID, row.Charge.ContractVersion = l.ContractID, l.ContractVersion
-				if l.PricingSnapshotID != nil {
+				if !omitPriceExpression && l.PricingSnapshotID != nil {
 					expr, ok := prices[*l.PricingSnapshotID]
 					if !ok {
 						return cur, errConsumptionEvidence

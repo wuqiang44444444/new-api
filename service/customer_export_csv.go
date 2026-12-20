@@ -56,8 +56,8 @@ type customerExportCsvWriter struct {
 	maxShardBytes int64
 	statementPart bool
 	files         []model.CustomerExportArtifactFile
-	writer        *csv.Writer
 	buffered      *bufio.Writer
+	gzipPart      bool
 	file          *os.File
 	path          string
 	bytesInShard  int64
@@ -101,14 +101,13 @@ func (w *customerExportCsvWriter) ensureShard() error {
 	if _, err := w.buffered.WriteString(customerExportCsvBOM); err != nil {
 		return err
 	}
-	w.writer = csv.NewWriter(w.buffered)
-	if err := w.writer.Write(w.header); err != nil {
-		return err
-	}
 	var header bytes.Buffer
 	hw := csv.NewWriter(&header)
 	_ = hw.Write(w.header)
 	hw.Flush()
+	if _, err := w.buffered.Write(header.Bytes()); err != nil {
+		return err
+	}
 	w.bytesInShard = int64(len(customerExportCsvBOM) + header.Len())
 	w.shardLines = 0
 	return nil
@@ -126,11 +125,6 @@ func (w *customerExportCsvWriter) closeShard() error {
 	if w.file == nil {
 		return nil
 	}
-	w.writer.Flush()
-	if err := w.writer.Error(); err != nil {
-		_ = w.file.Close()
-		return err
-	}
 	if err := w.buffered.Flush(); err != nil {
 		_ = w.file.Close()
 		return err
@@ -142,9 +136,12 @@ func (w *customerExportCsvWriter) closeShard() error {
 	if err != nil {
 		return err
 	}
-	digest, err := streamFileSha256(w.path)
-	if err != nil {
-		return err
+	var digest string
+	if !w.gzipPart {
+		digest, err = streamFileSha256(w.path)
+		if err != nil {
+			return err
+		}
 	}
 	w.files = append(w.files, model.CustomerExportArtifactFile{
 		ObjectKey: "", FileName: w.currentShardName(), SizeBytes: info.Size(),
@@ -154,7 +151,6 @@ func (w *customerExportCsvWriter) closeShard() error {
 	w.totalBytes += info.Size()
 	w.file = nil
 	w.buffered = nil
-	w.writer = nil
 	w.path = ""
 	w.bytesInShard = 0
 	w.shardLines = 0
@@ -200,7 +196,7 @@ func (w *customerExportCsvWriter) AppendRecord(record []string) error {
 	if !w.statementPart && w.totalBytes+w.bytesInShard+rowBytes > customerExportTotalBytes {
 		return errCustomerExportBudgetExceeded
 	}
-	if err := w.writer.Write(record); err != nil {
+	if _, err := w.buffered.Write(encoded.Bytes()); err != nil {
 		return err
 	}
 	w.shardLines++

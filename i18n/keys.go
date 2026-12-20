@@ -20,6 +20,8 @@ const (
 	MsgAuthChannelSelectForbidden = "auth.channel_select_forbidden"
 	MsgAPIKeyContractRequired     = "auth.api_key_contract_required"
 
+	MsgAPIKeyUserQuotaQueryDisabled = "auth.api_key_user_quota_query_disabled"
+
 	MsgRateLimitReached      = "rate_limit.reached"
 	MsgRateLimitTotalReached = "rate_limit.total_reached"
 

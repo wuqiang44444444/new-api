@@ -22,7 +22,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -49,22 +49,27 @@ import { formatTimestampToDate } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { BillingPagination } from './components/billing-pagination'
+import { StatementDownloads } from './components/statement-downloads'
 import {
   cancelExport,
   getExport,
   isExportJobActive,
   listSelfExports,
   requestExportDownload,
+  startExportDownload,
+  type CustomerExportArtifactFileDto,
   resubmitExport,
   type CustomerExportJobView,
 } from './export-api'
 import { billingModeLabel, formatInteger } from './lib'
+import { reportDay } from './report-scope'
 
 type ExportJobsDrawerProps = {
   adminExports?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   focusedJobId?: string
+  onReviewStatement?: (job: CustomerExportJobView) => void
 }
 
 /**
@@ -145,6 +150,10 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
   }
 
   const handleResubmit = async (job: CustomerExportJobView) => {
+    if (job.filters.statement || job.filters.detail_columns) {
+      props.onReviewStatement?.(job)
+      return
+    }
     setBusyJobId(job.job_id)
     try {
       const submitted = await resubmitExport(job, props.adminExports)
@@ -206,6 +215,7 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
                 busy={!!busyJobId}
                 onCancel={() => handleCancel(focusedQuery.data)}
                 onResubmit={() => handleResubmit(focusedQuery.data)}
+                reviewStatement={!!props.onReviewStatement}
               />
             </section>
           )}
@@ -235,6 +245,7 @@ export function ExportJobsDrawer(props: ExportJobsDrawerProps) {
                   busy={!!busyJobId}
                   onCancel={() => handleCancel(job)}
                   onResubmit={() => handleResubmit(job)}
+                  reviewStatement={!!props.onReviewStatement}
                 />
               ))}
         </div>
@@ -300,15 +311,24 @@ function ExportJobCard(props: {
   onCancel: () => void
   onResubmit: () => void
   busy: boolean
+  reviewStatement: boolean
 }) {
   const { t, i18n } = useTranslation()
   const { job } = props
   const { status } = job
   const usageRecords = job.job_type === 'usage_logs'
+  const statement = job.filters.statement
+  const hasExportColumns =
+    statement != null || job.filters.detail_columns != null
   const report = job.report
   const upstream = report?.view === 'upstream'
   let title = usageRecords ? t('Usage records') : t('Consumption details')
   if (upstream) title = t('Upstream usage')
+  if (statement) {
+    title = statement.summary_only
+      ? t('Download statement summary')
+      : t('Export customer statement')
+  }
   let audience = job.target_user_id
     ? t('Customer #{{id}}', { id: job.target_user_id })
     : t('All customers')
@@ -351,7 +371,7 @@ function ExportJobCard(props: {
                 (report.dispatch === 'batch'
                   ? t('Batch requests')
                   : t('Regular requests')),
-              report.pending_only && t('Usage pending confirmation'),
+              report.pending_only && t('Upstream receipts not returned'),
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -367,6 +387,43 @@ function ExportJobCard(props: {
             time: formatTimestampToDate(job.created_at),
           })}
         </p>
+        {report?.statement_scope && (
+          <details>
+            <summary className='cursor-pointer'>
+              {t('Included dates: {{count}}', {
+                count: report.statement_scope.calendar.filter(
+                  (day) => day.status === 'published'
+                ).length,
+              })}
+            </summary>
+            <ul>
+              {report.statement_scope.calendar.map((day) => {
+                let label = t('Not started')
+                if (day.status === 'published') {
+                  label = day.gap
+                    ? t(
+                        'Published coverage has gaps. Only available records are included.'
+                      )
+                    : t('Published')
+                } else if (day.failed) {
+                  label = t('Failed')
+                } else if (day.status === 'building') {
+                  label = t('Calculating')
+                }
+                return (
+                  <li key={day.day}>
+                    {reportDay(day.day)} · {label}
+                    {day.status === 'published' &&
+                      !day.gap &&
+                      !day.source_complete && (
+                        <> · {t('Source coverage is unconfirmed')}</>
+                      )}
+                  </li>
+                )
+              })}
+            </ul>
+          </details>
+        )}
         <ExportScope job={job} />{' '}
         {!usageRecords && isExportJobActive(job) && job.progress.files > 0 ? (
           <p>
@@ -420,24 +477,35 @@ function ExportJobCard(props: {
             {cancelling ? t('Cancelling') : t('Cancel')}
           </Button>
         )}
-        {usageRecords && (status === 'failed' || status === 'expired') && (
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={props.busy}
-            onClick={props.onResubmit}
-          >
-            {t('Regenerate with original filters')}
-          </Button>
-        )}
+        {(usageRecords || (hasExportColumns && props.reviewStatement)) &&
+          (status === 'failed' || status === 'expired') && (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={props.busy}
+              onClick={props.onResubmit}
+            >
+              {hasExportColumns
+                ? t('Review and export again')
+                : t('Regenerate with original filters')}
+            </Button>
+          )}
       </div>
-      {status === 'succeeded' && !!files?.length && (
-        <ExportFiles
-          adminExports={props.adminExports}
-          jobId={job.job_id}
-          fileCount={files.length}
-        />
-      )}
+      {status === 'succeeded' &&
+        !!files?.length &&
+        (statement ? (
+          <StatementDownloads
+            adminExports={props.adminExports}
+            job={job}
+            onReview={props.reviewStatement ? props.onResubmit : undefined}
+          />
+        ) : (
+          <ExportFiles
+            adminExports={props.adminExports}
+            jobId={job.job_id}
+            files={files}
+          />
+        ))}
     </ReportCard>
   )
 }
@@ -446,6 +514,8 @@ function exportFailureMessage(code?: string): string {
   switch (code) {
     case 'format_changed':
       return 'Export format changed. Generate a new file using the current format.'
+    case 'report_changed':
+      return 'The report changed while exporting. Review the scope and export again.'
     case 'budget_exceeded':
       return 'Export exceeded the processing limit. Try a smaller scope.'
     case 'queue_timeout':
@@ -512,94 +582,52 @@ function ExportScope({ job }: { job: CustomerExportJobView }) {
 function ExportFiles(props: {
   adminExports?: boolean
   jobId: string
-  fileCount: number
+  files: CustomerExportArtifactFileDto[]
 }) {
   const { t } = useTranslation()
-  const [expiredThrough, setExpiredThrough] = useState(0)
   const download = useMutation({
-    mutationFn: () => requestExportDownload(props.jobId, props.adminExports),
-    onSuccess: () => setExpiredThrough(Date.now()),
+    meta: { errorToast: false },
+    mutationFn: async (part: number) => {
+      const { files } = await requestExportDownload(
+        props.jobId,
+        props.adminExports,
+        part
+      )
+      startExportDownload(files[0])
+    },
   })
-  const files = download.data?.files
-  const expiresAt = files?.length
-    ? Math.min(...files.map((file) => file.expires_at * 1000))
-    : undefined
-  const expired = expiresAt != null && expiresAt <= expiredThrough
-  useEffect(() => {
-    if (expiresAt == null || expired) return
-    const timer = window.setTimeout(
-      () => setExpiredThrough(expiresAt),
-      Math.max(0, expiresAt - Date.now())
-    )
-    return () => window.clearTimeout(timer)
-  }, [expiresAt, expired])
-
-  let downloadLabel = download.data
-    ? t('Refresh download links')
-    : t('Download')
-  if (download.isPending) downloadLabel = t('Loading...')
-
   return (
     <div className='mt-2 space-y-2' aria-live='polite'>
-      <div className='flex flex-wrap items-start gap-2'>
-        <Button
-          size='sm'
-          variant={props.fileCount > 1 ? 'outline' : 'default'}
-          disabled={download.isPending}
-          onClick={() => download.mutate()}
-        >
-          {downloadLabel}
-        </Button>
-      </div>
+      {props.files.map((file, index) => {
+        const label =
+          props.files.length === 1
+            ? t('Download')
+            : t('Download {{file}}', { file: file.file_name })
+        return (
+          <div key={file.file_name}>
+            <Button
+              variant={props.files.length === 1 ? 'default' : 'outline'}
+              size='sm'
+              disabled={download.isPending}
+              onClick={() => download.mutate(index)}
+            >
+              {download.isPending && download.variables === index
+                ? t('Loading...')
+                : label}
+            </Button>
+            <p className='text-muted-foreground text-xs'>
+              {t('{{count}} records · {{bytes}} bytes', {
+                count: formatInteger(file.line_count),
+                bytes: formatInteger(file.size_bytes),
+              })}
+            </p>
+          </div>
+        )
+      })}
       {download.isError && (
-        <p className='text-destructive text-sm'>
+        <p className='text-destructive text-sm' role='alert'>
           {t('Unable to download export.')}
         </p>
-      )}
-      {expired && (
-        <p className='text-muted-foreground text-sm'>
-          {t('Download links expired. Refresh them to continue.')}
-        </p>
-      )}
-      {download.data && !files?.length && (
-        <p className='text-muted-foreground text-sm'>
-          {t('No records matched this export scope.')}
-        </p>
-      )}
-      {!expired && files && (
-        <ul className='space-y-2'>
-          {files.map((file) => (
-            <li key={file.file_name} className='space-y-1'>
-              <Button
-                role='link'
-                variant='outline'
-                size='sm'
-                className='h-auto max-w-full break-all whitespace-normal'
-                render={
-                  <a
-                    href={file.url}
-                    target='_blank'
-                    rel='noopener noreferrer'
-                  />
-                }
-                onClick={(event) => {
-                  if (file.expires_at * 1000 <= Date.now()) {
-                    event.preventDefault()
-                    setExpiredThrough(Date.now())
-                  }
-                }}
-              >
-                {t('Download {{file}}', { file: file.file_name })}
-              </Button>
-              <p className='text-muted-foreground text-xs'>
-                {t('{{count}} records · {{bytes}} bytes', {
-                  count: formatInteger(file.line_count),
-                  bytes: formatInteger(file.size_bytes),
-                })}
-              </p>
-            </li>
-          ))}
-        </ul>
       )}
     </div>
   )

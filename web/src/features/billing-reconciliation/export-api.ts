@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
+import type { Coverage } from './consumption'
+import type { StatementColumns } from './statement-columns'
 import type { ApiResponse, BillingMode } from './types'
 
 export type ExportJobType = 'consumption_v2' | 'usage_logs'
@@ -31,6 +33,8 @@ export type ExportJobStatus =
   | 'cancelling'
 
 export type CustomerExportFiltersDto = {
+  statement?: StatementColumns
+  detail_columns?: string[]
   currency?: string
   field_version: number
   start_timestamp: number
@@ -78,6 +82,12 @@ export type CustomerExportJobView = {
     channel_id?: number
     address_id?: number
     provider?: string
+    protocol?: string
+    statement_scope?: {
+      app_id?: number
+      unnamed_key?: boolean
+      calendar: Coverage[]
+    }
   }
   job_id: string
   user_id: number
@@ -201,15 +211,35 @@ export async function cancelExport(jobId: string, admin = false) {
   return assertOk(response.data)
 }
 
-export async function requestExportDownload(jobId: string, admin = false) {
+export async function requestExportDownload(
+  jobId: string,
+  admin = false,
+  part?: number
+) {
   const url = `${exportPath(admin)}/${encodeURIComponent(jobId)}/download`
-  const response = await api.get<ExportEnvelope>(url)
+  const response =
+    part === undefined
+      ? await api.get<ExportEnvelope>(url)
+      : await api.get<ExportEnvelope>(url, { params: { part } })
   const data = assertOk(response.data)
   return {
     files: data.files ?? [],
     emptyResult: data.empty_result === true,
     generatedAt: data.generated_at ?? 0,
   }
+}
+
+export function startExportDownload(
+  file: CustomerExportDownloadFile | undefined
+) {
+  if (!file || file.expires_at * 1000 <= Date.now()) throw new Error()
+  const link = document.createElement('a')
+  link.href = file.url
+  link.download = file.file_name
+  link.rel = 'noreferrer'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
 }
 
 export function isExportJobActive(job: CustomerExportJobView) {

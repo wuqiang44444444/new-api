@@ -45,13 +45,14 @@ type ConsumptionFilter struct {
 
 type ConsumptionDate struct {
 	ConsumptionRebuildStatus
-	Day        int64  `json:"day"`
-	Status     string `json:"status"`
-	Unassigned int64  `json:"unassigned,omitempty"`
-	SourceGap  string `json:"source_gap,omitempty"`
-	Gap        bool   `json:"gap,omitempty"`
-	Failed     bool   `json:"failed,omitempty"`
-	Restricted bool   `json:"restricted,omitempty"`
+	Day            int64  `json:"day"`
+	Status         string `json:"status"`
+	Unassigned     int64  `json:"unassigned,omitempty"`
+	SourceGap      string `json:"source_gap,omitempty"`
+	SourceComplete bool   `json:"source_complete,omitempty"`
+	Gap            bool   `json:"gap,omitempty"`
+	Failed         bool   `json:"failed,omitempty"`
+	Restricted     bool   `json:"restricted,omitempty"`
 
 	Ranges int64 `json:"ranges,omitempty"`
 }
@@ -60,6 +61,7 @@ type consumptionPin struct {
 	Day, PublishedAt, Revision     int64
 	Ranges, Unassigned, Partial    int64
 	Gap, Restricted, OwnershipRisk bool
+	Complete                       bool `json:",omitempty"`
 }
 
 // Internal job data only. A requester cannot submit a date list, revision
@@ -72,12 +74,27 @@ type ConsumptionSelection struct {
 	Hosts     map[int]string `json:",omitempty"`
 	Deleted   []int          `json:",omitempty"`
 	Addresses []int64        `json:",omitempty"`
+	// Current display labels are not part of the frozen selection or its version.
+	channelNames map[int]string
 }
 
 type ConsumptionReader struct {
-	db        *gorm.DB
-	first     int64
-	scheduled bool
+	db                   *gorm.DB
+	first                int64
+	scheduled            bool
+	omitPriceExpression  bool
+	currentCustomerNames bool
+}
+
+func (r ConsumptionReader) WithoutPriceExpression() ConsumptionReader {
+	r.omitPriceExpression = true
+	return r
+}
+
+// WithCurrentCustomerNames enables account labels for the admin `rank` view.
+func (r ConsumptionReader) WithCurrentCustomerNames() ConsumptionReader {
+	r.currentCustomerNames = true
+	return r
 }
 
 func ScheduledConsumptionReader() ConsumptionReader {
@@ -200,11 +217,12 @@ func (r ConsumptionReader) pins(ctx context.Context, f ConsumptionFilter, days [
 		gap := gaps[naturalMonthStartAt(p.Day)]
 		p.Partial = gap.Count
 		p.Gap = p.Gap || p.Partial > 0
+		p.Complete = gap.Complete > 0 && !p.Gap
 	}
 	return pins, err
 }
 
-type consumptionSourceGap struct{ PeriodStart, Count int64 }
+type consumptionSourceGap struct{ PeriodStart, Count, Complete int64 }
 
 func (r ConsumptionReader) sourceGaps(ctx context.Context, f ConsumptionFilter) (map[int64]consumptionSourceGap, error) {
 	months := []int64{0}
@@ -212,19 +230,19 @@ func (r ConsumptionReader) sourceGaps(ctx context.Context, f ConsumptionFilter) 
 		months = append(months, m.Unix())
 	}
 	byMonth := make(map[int64]consumptionSourceGap, len(months))
-	q := r.db.WithContext(ctx).Model(&BillingStatementRetention{}).Where("status=? AND period_start IN ?", BillingStatementRetentionPartial, months).Where("detail IS NULL OR detail <> ?", billingStatementSourceLogWriteFailed)
+	q := r.db.WithContext(ctx).Model(&BillingStatementRetention{}).Where("period_start IN ?", months).
+		Where("((status=? AND (detail IS NULL OR detail <> ?)) OR (status=? AND user_id=0 AND period_start>0))",
+			BillingStatementRetentionPartial, billingStatementSourceLogWriteFailed, BillingStatementRetentionComplete)
 	if f.UserID > 0 {
 		q = q.Where("user_id IN ?", []int{0, f.UserID})
 	}
 	var partial []consumptionSourceGap
-	if err := q.Select("period_start,COUNT(*) AS count").Group("period_start").Scan(&partial).Error; err != nil {
+	if err := q.Select("period_start,SUM(CASE WHEN status=? THEN 1 ELSE 0 END) AS count,SUM(CASE WHEN status=? THEN 1 ELSE 0 END) AS complete",
+		BillingStatementRetentionPartial, BillingStatementRetentionComplete).Group("period_start").Scan(&partial).Error; err != nil {
 		return nil, err
 	}
 	for _, gap := range partial {
-		g := byMonth[gap.PeriodStart]
-		g.Count += gap.Count
-
-		byMonth[gap.PeriodStart] = g
+		byMonth[gap.PeriodStart] = gap
 	}
 	global := byMonth[0]
 	for _, month := range months[1:] {
@@ -286,6 +304,7 @@ func (r ConsumptionReader) Select(ctx context.Context, actor int, f ConsumptionF
 			s.Pins = append(s.Pins, p)
 			d.Status = "published"
 			d.Gap, d.Restricted = p.Gap, p.Restricted
+			d.SourceComplete = p.Complete
 			if f.View == "admin" {
 				d.Ranges = p.Ranges
 			}
@@ -293,6 +312,7 @@ func (r ConsumptionReader) Select(ctx context.Context, actor int, f ConsumptionF
 				d.Unassigned = p.Unassigned
 			} else if p.Unassigned > 0 {
 				d.Gap = true
+				d.SourceComplete = false
 			}
 		} else if h, ok := building[day]; ok {
 			d.Status, d.Failed = "building", h.RetryAt > 0
@@ -430,9 +450,14 @@ func (r ConsumptionReader) Read(ctx context.Context, actor int, s ConsumptionSel
 		}
 		var err error
 		db := r.db.WithContext(ctx)
-		next, err = s.rows(db, cur, limit, names, &page)
+		next, err = s.rows(db, cur, limit, names, &page, r.omitPriceExpression)
 		if err != nil {
 			return err
+		}
+		if r.currentCustomerNames && s.Filter.View == "admin" && s.Filter.Group == "rank" {
+			if err := fillConsumptionCustomerNames(db, page.Rows); err != nil {
+				return err
+			}
 		}
 		return r.Validate(ctx, actor, s, false)
 	})

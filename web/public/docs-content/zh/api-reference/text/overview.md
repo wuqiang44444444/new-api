@@ -1,7 +1,7 @@
 ---
 page-id: text-api
 kind: api-reference
-last-verified: 2026-09-09
+last-verified: 2026-12-20
 operations:
   - listModels
   - retrieveModel
@@ -23,17 +23,21 @@ curl "{{OPENAI_BASE_URL}}/models" \
   -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}"
 ```
 
-默认返回 OpenAI 格式。带 Anthropic 或 Gemini 协议头时响应格式可能相应变化；本页后续示例均使用默认 OpenAI 视图。
+列表默认返回 OpenAI 格式，模型位于 `data`。同时发送 `x-api-key` 和 `anthropic-version` 时返回
+Anthropic 格式，包含 `data`、`first_id`、`last_id` 和 `has_more`。通过 `x-goog-api-key`
+或 `key` 选择 Gemini 格式时读取 `models`，上述 Anthropic 头组合优先。各视图使用网关发放的 API Key。
 
 图片和视频模型还会返回机器可读合同：
 
-- `supported_endpoint_types` 指明可调用的接口；
+- `supported_endpoint_types` 提示接口类型，使用 OpenAI 格式读取该字段；
 - `api.image.creation` 或 `api.video.creation` 指明方法、路径、内容类型和必填字段；
-- `parameters` 是该客户模型允许的完整字段列表，包含类型、固定值、默认值、枚举和上下限；
-- `additional_properties=false` 表示列表外字段不受支持；视频的 `content_types` 另列媒体类型、角色与数量。
+- `parameters` 描述当前客户模型已发布的字段，包含类型、固定值、默认值、枚举和上下限；
+- `additional_properties=false` 表示请求须遵守相应接口的字段范围与组合条件。ModelArk 条件字段见
+  [创建参数](api-reference/videos/modelark#顶层请求参数)，视频的 `content_types` 另列内容类型、角色与数量。
 
-`GET /v1/models/{model}` 与列表中的同名条目使用同一合同。不要从模型后缀猜测参数，也不要发送目录
-没有登记的字段。完整的模型可用性、参数默认值和互选输入说明见[模型与参数](concepts/model-parameters)。
+`GET /v1/models/{model}` 默认返回 OpenAI 格式，也支持上述 Anthropic 头组合。Gemini 格式在列表中读取。
+含斜杠的 ID 直接在列表按完整值查找。若详情返回 HTTP 200，仍须检查正文是否有 `error`。合同限制下
+不可见的模型返回 404。模型可用性、参数默认值和互选输入见[模型与参数](concepts/model-parameters)。
 
 ## Chat Completions
 

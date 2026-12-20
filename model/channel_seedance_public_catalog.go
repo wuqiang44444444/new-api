@@ -49,7 +49,7 @@ func GetConfiguredSeedancePublicModels() ([]SeedancePublicModel, error) {
 		return nil, err
 	}
 
-	var pluginConfiguration *jsplugin.SeedanceChannelConfiguration
+	var pluginConfiguration *SeedancePluginConfiguration
 	pluginUnavailable := false
 	for _, channel := range channels {
 		migrated := false
@@ -66,7 +66,7 @@ func GetConfiguredSeedancePublicModels() ([]SeedancePublicModel, error) {
 				common.SysError("Seedance plugin declaration is unavailable for model projection")
 				break
 			}
-			pluginConfiguration = published.Configuration
+			pluginConfiguration = published
 			break
 		}
 	}

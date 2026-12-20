@@ -63,3 +63,42 @@ func TestCustomerDownloadLabelKeepsReadableFilenameCharacters(t *testing.T) {
 	assert.Empty(t, safeCustomerFilenameLabel("../"))
 	assert.LessOrEqual(t, len(safeCustomerFilenameLabel(strings.Repeat("客", 60))), 84)
 }
+
+func TestCustomerExportDownloadNamesUseDownloadTime(t *testing.T) {
+	zone := UsageAnalyticsZone()
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, zone)
+	clicked := time.Date(2026, 12, 20, 14, 15, 21, 0, zone)
+	for _, tc := range []struct {
+		name, view, kind string
+		target           int
+		statement        *CustomerStatementOptions
+		files, expected  []string
+	}{
+		{"summary and detail", "self", CustomerExportJobTypeConsumption, 7, &CustomerStatementOptions{CustomerName: "示例/客户"}, []string{"summary.csv", "details-part-001.csv.gz"},
+			[]string{"customer-statement-示例-客户-2026-11-summary-20261220-141521.csv", "customer-statement-示例-客户-2026-11-details-part-001-20261220-141521.csv.gz"}},
+		{"all customers", "admin", CustomerExportJobTypeConsumption, 0, nil, []string{"consumption-v2.csv"},
+			[]string{"all-customers-consumption-2026-11-20261220-141521.csv"}},
+		{"upstream fragments", "upstream", CustomerExportJobTypeConsumption, 7, nil, []string{"part1.csv", "part2.csv"},
+			[]string{"upstream-usage-2026-11-20261220-141521-part01.csv", "upstream-usage-2026-11-20261220-141521-part02.csv"}},
+		{"usage logs", "", CustomerExportJobTypeUsageLogs, 7, nil, []string{"logs.csv"},
+			[]string{"usage-logs-Private Name-2026-11-20261220-141521.csv"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filters, err := common.Marshal(CustomerExportFilters{
+				StartTimestamp: start.Unix(), EndTimestamp: start.AddDate(0, 1, 0).Unix(),
+				Consumption: &ConsumptionSelection{Filter: ConsumptionFilter{View: tc.view}}, Statement: tc.statement,
+			})
+			require.NoError(t, err)
+			job := CustomerExportJob{JobType: tc.kind, TargetUserId: tc.target, Filters: string(filters), CreatedAt: start.Unix()}
+			artifact := CustomerExportArtifact{GeneratedAt: start.Add(time.Hour).Unix()}
+			for _, name := range tc.files {
+				artifact.Files = append(artifact.Files, CustomerExportArtifactFile{FileName: name})
+			}
+			assert.Equal(t, tc.expected, job.DownloadNamesAt(&artifact, "Private Name", clicked))
+			for i, name := range job.DownloadNamesAt(&artifact, "Private Name", clicked.Add(time.Second)) {
+				assert.Equal(t, strings.Replace(tc.expected[i], "141521", "141522", 1), name)
+				assert.Equal(t, tc.files[i], artifact.Files[i].FileName)
+			}
+		})
+	}
+}

@@ -82,7 +82,7 @@
       "get": {
         "operationId": "getUserBalance",
         "summary": "查询账户钱包余额",
-        "description": "使用 Bearer API Key 查询该 Key 所属账户的钱包余额。请求无需查询参数或请求体。余额以 USD 计，最低返回 0。",
+        "description": "使用已开启账户额度查询的 Bearer API Key 查询所属账户的钱包余额。额度已耗尽或已过期的 Key 仍可按权限查询。请求无需查询参数或请求体。余额以 USD 计，最低返回 0。",
         "tags": [
           "账户余额"
         ],
@@ -159,7 +159,7 @@
             }
           },
           "403": {
-            "description": "API Key 所属账户不可用。",
+            "description": "账户不可用、IP 不在 Key 的白名单内或 Key 未开启账户额度查询。未开启时返回 code: API_KEY_USER_QUOTA_QUERY_DISABLED。",
             "content": {
               "application/json": {
                 "schema": {
@@ -241,7 +241,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelsResponse"
+                  "oneOf": [
+                    {"$ref": "#/components/schemas/ModelsResponse"},
+                    {"$ref": "#/components/schemas/AnthropicModelsResponse"},
+                    {"$ref": "#/components/schemas/GeminiModelsResponse"},
+                    {"$ref": "#/components/schemas/ModelDiscoveryError"}
+                  ]
+                },
+                "examples": {
+                  "openai": {"value": {"success": true, "object": "list", "data": []}},
+                  "anthropic": {"value": {"data": [], "first_id": "", "last_id": "", "has_more": false}},
+                  "gemini": {"value": {"models": [{"name": "customer-model", "displayName": "customer-model", "version": null, "supportedGenerationMethods": null}], "nextPageToken": null}},
+                  "groupReadFailure": {"value": {"success": false, "message": "get user group failed"}}
                 }
               }
             },
@@ -294,7 +305,7 @@
       "get": {
         "summary": "获取单个模型元数据",
         "deprecated": false,
-        "description": "按客户模型 ID 查询可用状态、调用入口、参数和限制。使用发起请求的同一 API Key 查询。",
+        "description": "使用发起请求的同一 API Key 按客户模型 ID 查询。默认返回 OpenAI 格式；同时提供 x-api-key 和 anthropic-version 时返回 Anthropic 格式。含斜杠的模型 ID 请从列表按完整 ID 查找。",
         "operationId": "retrieveModel",
         "tags": [
           "获取模型列表"
@@ -304,10 +315,21 @@
             "name": "model",
             "in": "path",
             "required": true,
-            "description": "部署方定义的客户模型名。",
+            "description": "部署方定义的客户模型名。含斜杠的 ID 请在模型列表中查找。",
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "description": "网关 API Key，与 anthropic-version 一起用于 Anthropic 格式。",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "anthropic-version",
+            "in": "header",
+            "schema": {"type": "string", "example": "2023-06-01"}
           }
         ],
         "responses": {
@@ -321,9 +343,26 @@
                       "$ref": "#/components/schemas/Model"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorResponse"
+                      "$ref": "#/components/schemas/AnthropicDiscoveryModel"
+                    },
+                    {
+                      "allOf": [
+                        {"$ref": "#/components/schemas/ErrorResponse"},
+                        {"required": ["error"]}
+                      ]
                     }
                   ]
+                },
+                "examples": {
+                  "openai": {
+                    "value": {"id": "customer-model", "object": "model", "created": 1626777600, "owned_by": "custom", "supported_endpoint_types": null}
+                  },
+                  "anthropic": {
+                    "value": {"id": "customer-model", "type": "model", "display_name": "customer-model", "created_at": "2021-07-20T12:00:00Z"}
+                  },
+                  "nativeNotFound": {
+                    "value": {"error": {"type": "invalid_request_error", "code": "model_not_found", "message": "Model does not exist", "param": "model"}}
+                  }
                 }
               }
             }
@@ -363,7 +402,7 @@
             }
           },
           "404": {
-            "description": "启用合同的 Key 无法访问该模型；非合同路径保留既有 200 错误信封。",
+            "description": "Key 受合同要求限制，或目标模型不在其有效合同范围内；非合同路径保留既有 200 错误信封。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1279,7 +1318,7 @@
       "get": {
         "summary": "获取视频内容",
         "deprecated": false,
-        "description": "下载已成功任务的内容。Link 结果就绪后返回 302。本站托管地址自签发起有效 86400 秒，Seedance 已核验的官方成片原始地址沿用上游有效期。跟随跳转时请勿转发 API Key。原生视频返回媒体字节。同一路径支持 HEAD，本站托管结果跳转至专用 HEAD 签名地址，官方成片直传结果返回元数据。",
+        "description": "下载已成功任务的内容。Link 结果就绪后返回 302。本站托管地址自签发起有效 86400 秒，Seedance 已核验的官方成片原始地址沿用上游有效期。跟随跳转时请勿转发 API Key。原生视频返回媒体字节。",
         "operationId": "getVideoContent",
         "tags": [
           "视频生成/ModelArk格式"
@@ -1388,6 +1427,50 @@
             "BearerAuth": []
           }
         ]
+      },
+      "head": {
+        "summary": "读取视频内容元数据",
+        "description": "使用原任务的 API Key。已就绪的本站副本返回专用 HEAD 签名地址；官方直传部件由网关读取元数据，可能占用一次上游下载次数。HEAD 响应没有正文。",
+        "operationId": "headVideoContent",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "description": "省略时读取主视频；last_frame 读取末帧。",
+            "schema": {"type": "string", "enum": ["last_frame"]}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回部件元数据；可用的响应头取决于存储和原始地址。",
+            "headers": {
+              "Content-Type": {"schema": {"type": "string"}},
+              "Content-Length": {"schema": {"type": "integer", "format": "int64"}}
+            }
+          },
+          "302": {
+            "description": "本站托管部件已就绪，Location 为专用 HEAD 签名地址。",
+            "headers": {
+              "Location": {"schema": {"type": "string", "format": "uri"}}
+            }
+          },
+          "400": {"description": "任务尚未成功，或请求了不合法的部件。"},
+          "401": {"description": "鉴权失败。"},
+          "403": {"description": "内容地址不符合下载条件。"},
+          "404": {"description": "任务或部件不存在。"},
+          "409": {"description": "结果准备中。"},
+          "410": {"description": "结果交付不可用或官方直传地址已失效。"},
+          "500": {"description": "读取任务或交付记录失败。"},
+          "502": {"description": "无法读取上游部件元数据。"},
+          "503": {"description": "本站交付存储不可用。"}
+        },
+        "security": [{"BearerAuth": []}]
       }
     },
     "/kling/v1/videos/text2video": {
@@ -4158,6 +4241,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "账户额度查询关闭时为 API_KEY_USER_QUOTA_QUERY_DISABLED。"
           }
         }
       },
@@ -4670,6 +4757,7 @@
       },
       "Model": {
         "type": "object",
+        "required": ["id", "object", "created", "owned_by"],
         "properties": {
           "id": {
             "type": "string",
@@ -4692,6 +4780,7 @@
           },
           "supported_endpoint_types": {
             "type": "array",
+            "nullable": true,
             "description": "客户可调用的入口类型；Seedance/H3 Link 固定为 modelark-video。",
             "items": {
               "type": "string"
@@ -5022,11 +5111,13 @@
         "properties": {
           "type": {
             "type": "string",
+            "description": "draft_task 仅在支持样片转成片的模型中发布，使用时必须是唯一内容项；普通媒体的数量与必填条件不适用于该请求。",
             "enum": [
               "text",
               "image_url",
               "video_url",
-              "audio_url"
+              "audio_url",
+              "draft_task"
             ]
           },
           "roles": {
@@ -5399,7 +5490,9 @@
       },
       "ModelsResponse": {
         "type": "object",
+        "required": ["object", "data"],
         "properties": {
+          "success": {"type": "boolean", "enum": [true]},
           "object": {
             "type": "string",
             "example": "list"
@@ -5412,9 +5505,34 @@
           }
         }
       },
+      "AnthropicDiscoveryModel": {
+        "type": "object",
+        "required": ["id", "type", "display_name", "created_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "type": {"type": "string", "enum": ["model"]},
+          "display_name": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "available": {"$ref": "#/components/schemas/Model/properties/available"},
+          "availability": {"$ref": "#/components/schemas/Model/properties/availability"},
+          "api": {"$ref": "#/components/schemas/PublicModelAPI"}
+        }
+      },
+      "AnthropicModelsResponse": {
+        "type": "object",
+        "required": ["data", "first_id", "last_id", "has_more"],
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/AnthropicDiscoveryModel"}},
+          "first_id": {"type": "string"},
+          "last_id": {"type": "string"},
+          "has_more": {"type": "boolean"}
+        }
+      },
       "GeminiModelsResponse": {
         "type": "object",
+        "required": ["models"],
         "properties": {
+          "nextPageToken": {"type": "string", "nullable": true},
           "models": {
             "type": "array",
             "items": {
@@ -5422,25 +5540,30 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "example": "models/gemini-pro"
+                  "example": "customer-model"
                 },
                 "version": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "displayName": {
                   "type": "string"
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "inputTokenLimit": {
-                  "type": "integer"
+                  "type": "integer",
+                  "nullable": true
                 },
                 "outputTokenLimit": {
-                  "type": "integer"
+                  "type": "integer",
+                  "nullable": true
                 },
                 "supportedGenerationMethods": {
                   "type": "array",
+                  "nullable": true,
                   "items": {
                     "type": "string"
                   }
@@ -8077,7 +8200,7 @@
           "content": {
             "type": "array",
             "minItems": 1,
-            "description": "文本和媒体条目，或单项样片引用。引用样片时只提交同一客户模型、单个 draft_task 与明确的 resolution，draft 可省略或传 false。按目标模型的生成参数选择媒体类型、角色、数量和组合。托管引用须属于当前账号且可用，可按模型规则与直接 URL 混用。",
+            "description": "文本和媒体条目，或单项样片引用。仅在 api.video.creation.content_types 发布 draft_task 时可引用样片。请求只提交同一客户模型、单个 draft_task 与明确的 resolution，draft 可省略或传 false。按目标模型的生成参数选择媒体类型、角色、数量和组合。托管引用须属于当前账号且可用，可按模型规则与直接 URL 混用。",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -8380,7 +8503,7 @@
           "draft": {
             "type": "boolean",
             "default": false,
-            "description": "样片模式。true 请求生成样片，未指定分辨率时使用 480p。false 或省略沿用普通生成。样片与成片按独立任务和各自 Token 用量计费。"
+            "description": "仅当 api.video.creation.parameters 发布 draft 时可传 true 请求样片，省略分辨率时使用 480p。没有 draft_task 时，false 与省略均为普通生成。样片与成片按独立任务和各自 Token 用量计费。"
           },
           "tools": {
             "type": "array",
@@ -8477,7 +8600,7 @@
               },
               "video_url": {
                 "type": "string",
-                "description": "本站托管地址自签发起有效 86400 秒，已核验的 Seedance 官方成片地址沿用上游有效期。 Download direct results promptly. The gateway keeps no hosted copy and cannot renew an official URL."
+                "description": "本站托管地址自签发起有效 86400 秒。符合资格的部件在任务完成后 24 小时内可返回官方原地址，并同时后台转存。官方地址自身不能续签；窗口结束后重新查询原任务，可取得已就绪的本站托管地址。 Eligible parts can use the original official URL during the first 24 hours after completion while the gateway copies the result in the background. Query the original task after that window for a gateway-signed URL if the hosted copy is ready."
               },
               "last_frame_url": {
                 "type": "string",
@@ -9594,7 +9717,7 @@
             "type": "string"
           }
         },
-        "description": "合同模型目录加载失败；不能将其解释为空目录或无权限。"
+        "description": "模型目录加载失败；响应不代表目录为空或调用者无权限。"
       }
     },
     "parameters": {

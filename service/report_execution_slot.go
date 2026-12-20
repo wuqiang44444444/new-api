@@ -102,7 +102,7 @@ func (b *dailyReportBudget) execute(ctx context.Context, run func(context.Contex
 				// Yield in proportion to database occupancy. Reads and wide
 				// writes both slow down when the foreground budget shrinks.
 				elapsed := time.Since(started)
-				rate := max(reportInitialWriteRate, b.speed.rate)
+				rate := b.writeRate()
 				b.nextBatchAt = time.Now().Add(min(250*time.Millisecond, elapsed*time.Duration(2*reportInitialWriteRate)/time.Duration(rate)))
 			}
 			return err

@@ -366,7 +366,9 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 	}
 	ctx, stop := monitorCustomerExport(ctx, job, executor)
 	filters, err := job.DecodeFilters()
-	if err == nil && filters.FieldVersion != customerExportFormatVersion(job.JobType) {
+	confirmed := job.JobType == model.CustomerExportJobTypeConsumption && (filters.Statement != nil || filters.DetailColumns != nil)
+	if err == nil && filters.FieldVersion != customerExportFormatVersion(job.JobType) &&
+		!(job.JobType == model.CustomerExportJobTypeConsumption && filters.Statement != nil && filters.FieldVersion == model.CustomerStatementFieldVersion) {
 		err = errCustomerExportFormatChanged
 	}
 	var artifact *model.CustomerExportArtifact
@@ -383,7 +385,7 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 				break
 			}
 			artifact, err = executeConsumptionExport(ctx, job, filters, workDir, pressure.statementPolicy)
-			if errors.Is(err, model.ErrConsumptionChanged) {
+			if !confirmed && errors.Is(err, model.ErrConsumptionChanged) {
 				err = restartConsumptionExport(ctx, job, filters)
 				if err == nil {
 					stop()
@@ -431,6 +433,8 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 			code = "budget_exceeded"
 		} else if errors.Is(err, errCustomerExportFormatChanged) {
 			code = "format_changed"
+		} else if confirmed && errors.Is(err, model.ErrConsumptionChanged) {
+			code = "report_changed"
 		} else if errors.Is(err, ErrCustomerExportStorageUnavailable) {
 			code = "storage_unavailable"
 		} else if errors.Is(err, model.ErrCustomerExportNotFound) || errors.Is(err, model.ErrCustomerExportStateConflict) {
@@ -438,7 +442,16 @@ func runCustomerExportJob(ctx context.Context, job *model.CustomerExportJob, exe
 		}
 		logger.LogWarn(context.Background(), fmt.Sprintf("customer export failed: job=%s type=%s code=%s", job.JobID, job.JobType, code))
 	}
-	if finishErr := model.FinishCustomerExportJob(job.JobID, executor, status, code, "", artifact); finishErr != nil {
+	var finishErr error
+	if confirmed && status == model.CustomerExportJobStatusSucceeded {
+		finishErr = model.FinishCustomerStatementExport(job, executor, artifact, filters.Consumption)
+		if errors.Is(finishErr, model.ErrConsumptionChanged) || errors.Is(finishErr, model.ErrConsumptionScope) {
+			finishErr = model.FinishCustomerExportJob(job.JobID, executor, model.CustomerExportJobStatusFailed, "report_changed", "", nil)
+		}
+	} else {
+		finishErr = model.FinishCustomerExportJob(job.JobID, executor, status, code, "", artifact)
+	}
+	if finishErr != nil {
 		// A cancellation may race the final gate. Never publish after it.
 		if cancelled, readErr := model.IsCustomerExportCancelRequested(job.JobID); readErr == nil && cancelled {
 			_ = model.FinishCustomerExportJob(job.JobID, executor, model.CustomerExportJobStatusCancelled, "cancelled", "", nil)

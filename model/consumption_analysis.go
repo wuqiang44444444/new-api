@@ -58,10 +58,12 @@ func (f ConsumptionFilter) validPresentation() bool {
 func (f ConsumptionFilter) ranking(q *gorm.DB, dimensions string) (*gorm.DB, string, string) {
 	col := f.metricColumn()
 	value := "SUM(" + col + ")"
+	calls := "SUM(customer_calls)"
 	previous := ""
 	if f.CompareFrom > 0 {
 		split := strconv.FormatInt(f.CompareFrom, 10)
 		value = "SUM(CASE WHEN day >= " + split + " THEN " + col + " END)"
+		calls = "SUM(CASE WHEN day >= " + split + " THEN customer_calls END)"
 		previous = "SUM(CASE WHEN day < " + split + " THEN " + col + " END)"
 	}
 	fields := value + " AS " + col
@@ -78,7 +80,9 @@ func (f ConsumptionFilter) ranking(q *gorm.DB, dimensions string) (*gorm.DB, str
 			q = q.Where("customer_calls>0")
 		}
 	} else {
-		q = q.Where(col + " IS NOT NULL").Having(value + " IS NOT NULL")
+		// Calls include all current rows in the group, even if the metric is missing.
+		q = q.Having(value + " IS NOT NULL")
+		fields += "," + calls + " AS customer_calls"
 	}
 	if previous != "" {
 		fields += "," + previous + " AS previous"
@@ -158,14 +162,16 @@ func (s ConsumptionSelection) discountGroups(db *gorm.DB, groups []consumptionDa
 // A display-only export scope. Never return the persisted selection, revision
 // counters, pricing references or the address dictionary to the jobs drawer.
 type ConsumptionExportLabel struct {
-	View        string `json:"view"`
-	Model       string `json:"model,omitempty"`
-	TokenID     int    `json:"token_id,omitempty"`
-	TokenName   string `json:"token_name,omitempty"`
-	Dispatch    string `json:"dispatch,omitempty"`
-	Host        string `json:"host,omitempty"`
-	PendingOnly bool   `json:"pending_only,omitempty"`
-	Provider    string `json:"provider,omitempty"`
-	ChannelID   int    `json:"channel_id,omitempty"`
-	AddressID   int64  `json:"address_id,omitempty"`
+	StatementScope *CustomerStatementScope `json:"statement_scope,omitempty"`
+	View           string                  `json:"view"`
+	Model          string                  `json:"model,omitempty"`
+	TokenID        int                     `json:"token_id,omitempty"`
+	TokenName      string                  `json:"token_name,omitempty"`
+	Dispatch       string                  `json:"dispatch,omitempty"`
+	Host           string                  `json:"host,omitempty"`
+	PendingOnly    bool                    `json:"pending_only,omitempty"`
+	Provider       string                  `json:"provider,omitempty"`
+	Protocol       string                  `json:"protocol,omitempty"`
+	ChannelID      int                     `json:"channel_id,omitempty"`
+	AddressID      int64                   `json:"address_id,omitempty"`
 }

@@ -50,6 +50,12 @@ func consumptionHandler(reader model.ConsumptionReader, view, method string) gin
 					c.AbortWithStatus(http.StatusBadRequest)
 					return
 				}
+			case "format":
+				if method != http.MethodPost || len(values) != 1 ||
+					!(values[0] == "statement" && view != "upstream" || values[0] == "detail" && view != "self") {
+					c.AbortWithStatus(http.StatusBadRequest)
+					return
+				}
 			case "unnamed_key", "dispatch", "start", "end", "user_id", "app_id", "token_id", "token_name", "model", "group", "version", "channel_id", "address_id", "provider", "protocol", "page", "page_size":
 			default:
 				c.AbortWithStatus(http.StatusBadRequest)
@@ -83,7 +89,38 @@ func consumptionHandler(reader model.ConsumptionReader, view, method string) gin
 			if len(c.GetHeader("Accept-Language")) >= 2 && c.GetHeader("Accept-Language")[:2] == "zh" {
 				lang = "zh"
 			}
-			job, err := service.SubmitConsumptionExport(c.Request.Context(), c.GetInt("id"), params.ConsumptionFilter, lang, query.Get("snapshot"))
+			var job *model.CustomerExportJob
+			if query.Get("format") == "statement" {
+				var input struct {
+					SummaryColumns []string `json:"summary_columns"`
+					DetailColumns  []string `json:"detail_columns"`
+					SummaryOnly    bool     `json:"summary_only"`
+					Coverage       string   `json:"coverage"`
+				}
+				err = common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10), &input)
+				if err != nil {
+					c.AbortWithStatus(http.StatusBadRequest)
+					return
+				}
+				job, err = service.SubmitCustomerStatement(c.Request.Context(), c.GetInt("id"), params.ConsumptionFilter, lang, query.Get("snapshot"), model.CustomerStatementOptions{
+					SummaryColumns: input.SummaryColumns, DetailColumns: input.DetailColumns, SummaryOnly: input.SummaryOnly, Coverage: input.Coverage,
+				})
+			} else if query.Get("format") == "detail" {
+				var input struct {
+					DetailColumns []string `json:"detail_columns"`
+				}
+				if common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10), &input) != nil {
+					c.AbortWithStatus(http.StatusBadRequest)
+					return
+				}
+				job, err = service.SubmitConsumptionDetailExport(c.Request.Context(), c.GetInt("id"), params.ConsumptionFilter, lang, query.Get("snapshot"), input.DetailColumns)
+			} else {
+				job, err = service.SubmitConsumptionExport(c.Request.Context(), c.GetInt("id"), params.ConsumptionFilter, lang, query.Get("snapshot"))
+			}
+			if errors.Is(err, service.ErrCustomerExportInvalidRequest) {
+				c.AbortWithStatus(http.StatusBadRequest)
+				return
+			}
 			if errors.Is(err, model.ErrConsumptionChanged) {
 				c.AbortWithStatus(http.StatusConflict)
 				return

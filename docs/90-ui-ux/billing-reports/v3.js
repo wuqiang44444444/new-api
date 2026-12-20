@@ -1003,7 +1003,7 @@ function lines(page = 0) {
         "API Key",
         "折前金额",
         "合同折扣",
-        "实付金额",
+        "应付金额",
         "调用方式",
         "计费方式",
         "用量",
@@ -1085,7 +1085,7 @@ function download(job) {
         ...units,
         `折前金额 (${job.currency})`,
         "合同折扣",
-        `实付金额 (${job.currency})`,
+        `应付金额 (${job.currency})`,
         "结算状态",
       ];
   const csvField = (v) => {

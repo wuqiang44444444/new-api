@@ -74,7 +74,7 @@ func PrepareConsumptionMail(ctx context.Context, r model.ConsumptionReader, acto
 		}
 		display := currentConsumptionDisplay()
 		if !display.valid() {
-			return "", renderedUsageReportMail{}, model.ErrConsumptionScope
+			return "", renderedUsageReportMail{}, ErrConsumptionDisplayUnavailable
 		}
 		for _, row := range page.Rows {
 			display.project(row.Charge)

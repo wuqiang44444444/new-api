@@ -40,19 +40,22 @@ func ReadConsumptionReport(ctx context.Context, r model.ConsumptionReader, actor
 	if page > 1 && current != version {
 		return model.ConsumptionPage{}, model.ErrConsumptionChanged
 	}
-	out, _, err := r.Read(ctx, actor, selection, model.ConsumptionCursor{Offset: (page - 1) * size}, size, &model.ConsumptionNames{})
+	out, _, err := r.WithCurrentCustomerNames().Read(ctx, actor, selection, model.ConsumptionCursor{Offset: (page - 1) * size}, size, &model.ConsumptionNames{})
 	if err == nil {
 		out.Snapshot, err = consumptionSnapshot(selection)
 	}
 	if f.View != "upstream" && err == nil {
 		display := currentConsumptionDisplay()
+		if !display.valid() {
+			return model.ConsumptionPage{}, ErrConsumptionDisplayUnavailable
+		}
 		for _, row := range out.Rows {
 			display.project(row.Charge)
 		}
 	}
 	if f.View == "upstream" {
 		for i, row := range out.Rows {
-			out.Rows[i] = model.ConsumptionRow{Day: row.Day, Reference: row.Reference, Dispatch: row.Dispatch, Upstream: row.Upstream}
+			out.Rows[i] = model.ConsumptionRow{Day: row.Day, Reference: row.Reference, Dispatch: row.Dispatch, Model: row.Model, Upstream: row.Upstream}
 		}
 		out.Active = nil
 	}

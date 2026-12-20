@@ -83,11 +83,19 @@ func TestConsumptionAnalysis(t *testing.T) {
 	raw, err := common.Marshal(p)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "job-A")
+	f = ConsumptionFilter{View: "self", Start: s.day, End: s.day + 86400, Group: "model", Metric: "prompt_tokens"}
+	p = read(7, 1)
+	require.Len(t, p.Rows, 1)
+	assert.Equal(t, "model", p.Rows[0].Model)
+	assert.EqualValues(t, 3, p.Rows[0].Usage.Calls)
+	assert.Equal(t, "90", string(p.Rows[0].Usage.Values["prompt_tokens"]))
+
 	f = ConsumptionFilter{View: "admin", Start: first, End: s.day + 86400, CompareFrom: s.day, Group: "model", Metric: "prompt_tokens", Order: "delta"}
 	p = read(9, 1)
 	require.Len(t, p.Rows, 1)
 	assert.True(t, p.More)
 	assert.Equal(t, "second", p.Rows[0].Model)
+	assert.EqualValues(t, 1, p.Rows[0].Usage.Calls)
 	assert.Equal(t, common.GetPointer(float64(1)), p.Rows[0].Previous)
 	assert.Equal(t, "60", string(p.Rows[0].Usage.Values["prompt_tokens"]))
 	f.Order = ""
@@ -128,10 +136,84 @@ func TestConsumptionAnalysis(t *testing.T) {
 	assert.Empty(t, names)
 }
 
+func TestConsumptionSpecializedRankingCalls(t *testing.T) {
+	ctx, _, reader, worker, day := consumptionReaderFixture(t, "parallel")
+	previous := day.day
+	_, old := consumptionTestLog(t, previous, 1, 1)
+	old.Line.Usage.PromptTokens = common.GetPointer[int64](20)
+	_, oldOnly := consumptionTestLog(t, previous, 2, 1)
+	oldOnly.Model = "missing"
+	publishConsumptionDay(t, ctx, worker, day, old, oldOnly)
+
+	day.day += 86400
+	_, known := consumptionTestLog(t, day.day, 3, 1)
+	known.Line.Usage.PromptTokens = common.GetPointer[int64](10)
+	_, sameKey := consumptionTestLog(t, day.day, 4, 1)
+	sameKey.Line.Usage.PromptTokens = nil
+	_, otherKey := consumptionTestLog(t, day.day, 5, 1)
+	otherKey.Line.Group.TokenID++
+	otherKey.Line.Usage.PromptTokens = nil
+	_, zero := consumptionTestLog(t, day.day, 6, 1)
+	zero.Model = "zero"
+	zero.Line.Usage.PromptTokens = common.GetPointer[int64](0)
+	_, missing := consumptionTestLog(t, day.day, 7, 1)
+	missing.Model = oldOnly.Model
+	missing.Line.Usage.PromptTokens = nil
+	otherLog, _ := consumptionTestLog(t, day.day, 8, 1)
+	otherLog.UserId = 8
+	otherUser, err := (consumptionLogRow{Log: otherLog}).fact(3, nil)
+	require.NoError(t, err)
+	require.NotNil(t, otherUser)
+	publishConsumptionDay(t, ctx, worker, day, known, sameKey, otherKey, zero, missing, *otherUser)
+
+	filter := ConsumptionFilter{
+		View: "self", Start: day.day, End: day.day + 86400, Group: "model", Metric: "prompt_tokens",
+	}
+	read := func(actor int, f ConsumptionFilter) []ConsumptionRow {
+		t.Helper()
+		set, err := reader.Select(ctx, actor, f, filter.End+dailyReportCloseDelay)
+		require.NoError(t, err)
+		page, _, err := reader.Read(ctx, actor, set, ConsumptionCursor{}, 5, &ConsumptionNames{})
+		require.NoError(t, err)
+		return page.Rows
+	}
+
+	rows := read(7, filter)
+	require.Len(t, rows, 2)
+	assert.Equal(t, known.Model, rows[0].Model)
+	assert.EqualValues(t, 3, rows[0].Usage.Calls)
+	assert.Equal(t, "10", string(rows[0].Usage.Values["prompt_tokens"]))
+	assert.Equal(t, zero.Model, rows[1].Model)
+	assert.Equal(t, "0", string(rows[1].Usage.Values["prompt_tokens"]))
+
+	regular := filter
+	regular.Model, regular.Dispatch = known.Model, "regular"
+	rows = read(7, regular)
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 3, rows[0].Usage.Calls)
+	assert.Equal(t, "10", string(rows[0].Usage.Values["prompt_tokens"]))
+	regular.TokenID = known.Line.Group.TokenID
+	rows = read(7, regular)
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 2, rows[0].Usage.Calls)
+
+	comparison := filter
+	comparison.View, comparison.UserID = "admin", 7
+	comparison.Start, comparison.CompareFrom = previous, day.day
+	rows = read(9, comparison)
+	require.Len(t, rows, 2)
+	assert.Equal(t, known.Model, rows[0].Model)
+	assert.EqualValues(t, 3, rows[0].Usage.Calls)
+	assert.Equal(t, "10", string(rows[0].Usage.Values["prompt_tokens"]))
+	assert.Equal(t, common.GetPointer(float64(20)), rows[0].Previous)
+	assert.Equal(t, zero.Model, rows[1].Model)
+	assert.Nil(t, rows[1].Previous)
+}
+
 func TestConsumptionChannelHosts(t *testing.T) {
 	ctx, db, r, w, s := consumptionReaderFixture(t, "parallel")
 	channels := []Channel{
-		{Id: 2, BaseURL: common.GetPointer("https://One.example:443/v1")},
+		{Id: 2, Name: "Named channel", BaseURL: common.GetPointer("https://One.example:443/v1")},
 		{Id: 3, BaseURL: common.GetPointer("http://one.example.:8080/router")},
 		{Id: 5, Type: constant.ChannelTypeAli},
 		{Id: 6, BaseURL: common.GetPointer("https://192.0.2.7:8443/v1")},
@@ -176,8 +258,11 @@ func TestConsumptionChannelHosts(t *testing.T) {
 		u := row.Upstream
 		switch u.ChannelID {
 		case 2:
+			assert.Equal(t, "Named channel", u.ChannelName)
 			assert.Equal(t, "https://old.example/v1", u.Address)
 			assert.Equal(t, "one.example", u.Host)
+		case 4:
+			assert.Empty(t, u.ChannelName)
 		case 8:
 			assert.Empty(t, u.Host)
 		}
@@ -190,6 +275,12 @@ func TestConsumptionChannelHosts(t *testing.T) {
 		}
 		assert.ElementsMatch(t, ids, actual, host)
 	}
+	channelSummary := selectHost("one.example")
+	channelSummary.Filter.Group = "channel"
+	channelsInReport := read(channelSummary)
+	require.Len(t, channelsInReport, 3)
+	assert.Equal(t, 2, channelsInReport[0].Upstream.ChannelID)
+	assert.Equal(t, "Named channel", channelsInReport[0].Upstream.ChannelName)
 	dispatch := selectHost("one.example")
 	dispatch.Filter.Group = "dispatch"
 	page, _, err := r.Read(ctx, 9, dispatch, ConsumptionCursor{}, 1, &ConsumptionNames{})
@@ -197,6 +288,7 @@ func TestConsumptionChannelHosts(t *testing.T) {
 	assert.Equal(t, &ConsumptionDispatches{Regular: 3}, page.Dispatches)
 	raw, err := common.Marshal(selectHost("one.example"))
 	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "Named channel")
 	require.NoError(t, db.Model(&Channel{}).Where("id=2").Update("base_url", "https://new.example").Error)
 	var frozen ConsumptionSelection
 	require.NoError(t, common.Unmarshal(raw, &frozen))
@@ -206,11 +298,12 @@ func TestConsumptionChannelHosts(t *testing.T) {
 }
 
 func TestConsumptionDailyAmountPages(t *testing.T) {
-	ctx, _, r, w, s := consumptionReaderFixture(t, "parallel")
+	ctx, db, r, w, s := consumptionReaderFixture(t, "parallel")
 	first := s.day
 	for i, amount := range []int{10, 80, 0, 80, 0} {
 		s.day = first + int64(i)*86400
 		if i == 2 {
+			require.NoError(t, db.Create(&BillingStatementRetention{PeriodStart: naturalMonthStartAt(s.day), Status: BillingStatementRetentionComplete}).Error)
 			publishConsumptionDay(t, ctx, w, s)
 			continue
 		}

@@ -82,10 +82,14 @@ func (f *consumptionFact) readStatement(other map[string]json.RawMessage) bool {
 	return f.Mode == BillingReconciliationModeToken || f.Unit == "token"
 }
 
-func (l *consumptionDetail) readLogUsage(log Log, other map[string]json.RawMessage) {
+func (l *consumptionDetail) readLogUsage(row consumptionLogRow, other map[string]json.RawMessage) {
 	m := &l.Usage
-	m.PromptTokens = common.GetPointer(int64(log.PromptTokens))
-	m.CompletionTokens = common.GetPointer(int64(log.CompletionTokens))
+	if !row.PromptMissing {
+		m.PromptTokens = common.GetPointer(int64(row.PromptTokens))
+	}
+	if !row.CompletionMissing {
+		m.CompletionTokens = common.GetPointer(int64(row.CompletionTokens))
+	}
 	if string(other["ws"]) == "true" || string(other["audio"]) == "true" {
 		m.AudioInputTokens = consumptionValue[int64](other["audio_input"])
 		m.AudioOutputTokens = consumptionValue[int64](other["audio_output"])
@@ -104,8 +108,16 @@ func (l *consumptionDetail) readLogUsage(log Log, other map[string]json.RawMessa
 	m.ImageOutputTokens = consumptionValue[int64](split["image_output"])
 }
 
-func consumptionLogMeters(log Log, other map[string]json.RawMessage, channelTest bool) consumptionMeters {
-	m := consumptionMeters{Calls: 1, Input: consumptionValue[int64](other["input_tokens_total"]), Output: common.GetPointer(int64(log.CompletionTokens))}
+func consumptionLogMeters(row consumptionLogRow, other map[string]json.RawMessage, channelTest bool) consumptionMeters {
+	m := consumptionMeters{Calls: 1}
+	if !row.CompletionMissing {
+		m.Output = common.GetPointer(int64(row.CompletionTokens))
+	}
+	if !channelTest {
+		m.Input = consumptionValue[int64](other["input_tokens_total"])
+	} else if !row.PromptMissing {
+		m.Input = common.GetPointer(int64(row.PromptTokens))
+	}
 	m.AudioInput = consumptionValue[int64](other["audio_input"])
 	m.AudioOutput = consumptionValue[int64](other["audio_output"])
 	m.Images = consumptionValue[int64](other["completed_image_count"])
@@ -151,10 +163,10 @@ func (row consumptionLogRow) fact(appID int, receipt *UpstreamUsageReceipt) (*co
 	}
 	if test {
 		f.Key = []any{"test", log.ChannelId, log.RequestId}
+		f.Provider = billingBreakdownString(other["upstream_model_name"])
 		l.Upstream.Calls = 1
 		if reported {
-			l.Upstream = consumptionLogMeters(log, other, test)
-			l.Upstream.Input = common.GetPointer(int64(log.PromptTokens))
+			l.Upstream = consumptionLogMeters(row, other, test)
 		}
 		l.UpstreamFinishedAt = log.CreatedAt
 		l.Group.UserID, l.Group.AppID = 0, 0
@@ -167,9 +179,14 @@ func (row consumptionLogRow) fact(appID int, receipt *UpstreamUsageReceipt) (*co
 		if !row.QuotaMissing {
 			l.FinalQuota = common.GetPointer(int64(log.Quota))
 		}
+		if billingBreakdownString(other["billing_source"]) == "subscription" {
+			if consumed := consumptionValue[int64](other["subscription_consumed"]); consumed != nil && *consumed >= 0 {
+				l.FinalQuota = consumed
+			}
+		}
 		l.OriginalQuota = consumptionValue[int64](admin[StatementOriginalQuotaLogKey])
 		if f.readStatement(other) {
-			l.readLogUsage(log, other)
+			l.readLogUsage(row, other)
 		}
 		l.Customer.Calls = 1
 		l.Customer.Images = consumptionValue[int64](other["completed_image_count"])
@@ -178,7 +195,7 @@ func (row consumptionLogRow) fact(appID int, receipt *UpstreamUsageReceipt) (*co
 			l.Upstream.Calls = 1
 		}
 		if reported && (delivered || source.StreamStatus.ResponseStatus == "completed") {
-			l.Upstream = consumptionLogMeters(log, other, test)
+			l.Upstream = consumptionLogMeters(row, other, test)
 		}
 	}
 	if receipt != nil {
@@ -211,7 +228,7 @@ func readConsumptionLogPage(ctx context.Context, db *gorm.DB, start, end int64, 
 	if start <= 0 || end <= start || limit <= 0 {
 		return nil, errConsumptionEvidence
 	}
-	scope := archiveLogScope{filter: LogFilter{Type: LogTypeConsume}, after: after, limit: limit}
+	scope := archiveLogScope{filter: LogFilter{Type: LogTypeConsume}, after: after, limit: limit, preserveLogNulls: true}
 	src, closeRead, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, scope), db, start, end-1, 0)
 	if err != nil {
 		return nil, err

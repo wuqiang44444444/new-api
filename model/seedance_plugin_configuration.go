@@ -22,6 +22,7 @@ type SeedancePluginConfiguration struct {
 	PendingVersion     string                                          `json:"pendingVersion,omitempty"`
 	Version            string                                          `json:"version"`
 	Configuration      *jsplugin.SeedanceChannelConfiguration          `json:"configuration"`
+	draftEnabled       bool
 }
 
 // GetSeedancePluginConfiguration is the administrative declaration projection.
@@ -31,11 +32,7 @@ func GetSeedancePluginConfiguration() (*SeedancePluginConfiguration, error) {
 	if err != nil {
 		return nil, err
 	}
-	configuration, err := seedanceConfigurationForArtifact(active)
-	if err != nil {
-		return nil, err
-	}
-	return &SeedancePluginConfiguration{Version: active.Version, Configuration: configuration}, nil
+	return compileSeedancePluginConfiguration(active)
 }
 
 // Only the channel editor can preview additional settings for an upgrade.
@@ -122,6 +119,14 @@ func lockSeedancePluginConfiguration(tx *gorm.DB, key string) error {
 }
 
 func seedanceConfigurationForArtifact(plugin *TaskPlugin) (*jsplugin.SeedanceChannelConfiguration, error) {
+	snapshot, err := compileSeedancePluginConfiguration(plugin)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.Configuration, nil
+}
+
+func compileSeedancePluginConfiguration(plugin *TaskPlugin) (*SeedancePluginConfiguration, error) {
 	loaded, info, err := jsplugin.CompileSeedanceExtension(string(plugin.Source), jsplugin.Options{}, jsplugin.SeedanceHostContract())
 	if err != nil {
 		return nil, fmt.Errorf("Seedance plugin configuration cannot be compiled: %s", jsplugin.SeedanceCompilationDiagnostic(err))
@@ -129,7 +134,11 @@ func seedanceConfigurationForArtifact(plugin *TaskPlugin) (*jsplugin.SeedanceCha
 	if loaded.Meta.Key != plugin.Key || loaded.Meta.Version != plugin.Version || loaded.Meta.APIVersion != plugin.APIVersion {
 		return nil, errors.New("Seedance plugin identity does not match its stored artifact")
 	}
-	return info.Configuration, nil
+	return &SeedancePluginConfiguration{
+		Version:       plugin.Version,
+		Configuration: info.Configuration,
+		draftEnabled:  plugin.Enabled && loaded.Engine.HasExport(jsplugin.ModelArkDraftExport),
+	}, nil
 }
 
 // Validate promotion before the existing publication transaction changes the

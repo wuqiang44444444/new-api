@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-19
+last-reviewed: 2026-12-20
 ---
 
 # Seedance 专用渠道与 Link 架构
@@ -365,10 +365,10 @@ V3 合同的调用 fail closed，不能把类型 61 当成原生 Doubao 渠道�
 
 ### 6.2 样片模式
 
-共用 ModelArk V3 创建入口。省略 `draft` 或传 `false` 沿用普通生成。`draft: true` 未指定分辨率时，
-宿主在计价和发送前统一取 `480p`。显式空分辨率在占款前拒绝。同形协议按原语义发送。当前同形适配包括 Vidu、FunCloud、墨行、
-Volcengine、BytePlus、Nexhina 和 ArkMedia。协议无法表达请求或当前固定制品缺少样片合同声明时，
-在占款前拒绝。回退只影响新建，已经冻结制品的任务继续使用原版本查询和结算。
+共用 ModelArk V3 创建入口。没有 `draft_task` 时，省略 `draft` 或传 `false` 走普通生成。
+`draft: true` 未指定分辨率时，宿主在计价和发送前统一取 `480p`。显式空分辨率在占款前拒绝。
+同形协议按原语义发送，范围见[样片协议登记](../../pkg/jsplugin/seedance_draft.go)。协议无法表达请求
+或当前固定制品缺少样片合同声明时，在占款前拒绝。回退只影响新建，已经冻结制品的任务继续使用原版本查询和结算。
 
 成片只接受同一客户模型、单项 `draft_task`、显式分辨率及可选的 `draft: false`。显式提供 `omni_reference_task_type`
 或 `bitrate_mode`（含 `null`）时，入口在预扣前返回 `400 invalid_request`。`draft_task.id` 必须是同一 `user_id + app_id` 内

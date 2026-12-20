@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"math"
 
 	"github.com/QuantumNous/new-api/common"
@@ -8,6 +9,8 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 )
+
+var ErrConsumptionDisplayUnavailable = errors.New("consumption amount display is unavailable")
 
 type consumptionDisplay struct {
 	currency    string

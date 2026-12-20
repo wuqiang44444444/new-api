@@ -133,6 +133,7 @@ func (s *Store) SyncSnapshot(ctx context.Context, rows []model.TaskPlugin) error
 		active, activeID = entry, row.Id
 	}
 	s.mu.Lock()
+	activeChanged := s.active != active
 	s.active, s.activeID = active, activeID
 	if len(syncErrors) > 0 {
 		s.syncErrors = syncErrors
@@ -140,6 +141,9 @@ func (s *Store) SyncSnapshot(ctx context.Context, rows []model.TaskPlugin) error
 		s.syncErrors = nil
 	}
 	s.mu.Unlock()
+	if activeChanged {
+		model.InvalidatePricingCache()
+	}
 	return nil
 }
 

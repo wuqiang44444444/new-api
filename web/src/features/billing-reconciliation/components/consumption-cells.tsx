@@ -87,7 +87,7 @@ export function MeterCell({
         {usage.pending > 0 && (
           <div>
             {upstream
-              ? t('Usage pending confirmation')
+              ? t('Upstream receipts not returned')
               : t('Awaiting billing results')}{' '}
             {usage.pending}
           </div>

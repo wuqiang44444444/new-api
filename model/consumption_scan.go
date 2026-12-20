@@ -211,12 +211,6 @@ func (p *consumptionPage) logFacts(ctx context.Context, h consumptionDay, logs [
 		}
 		f, err := l.fact(l.TokenId, receipt)
 		if f != nil {
-			if l.PromptMissing {
-				f.Line.Usage.PromptTokens = nil
-			}
-			if l.CompletionMissing {
-				f.Line.Usage.CompletionTokens = nil
-			}
 			f.Address = addresses[id]
 			if f.Line.Interrupted && (bound || f.Address != "") && receipt == nil && f.Line.Upstream.Input == nil {
 				f.Line.Waiting |= waitReceipt

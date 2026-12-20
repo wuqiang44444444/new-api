@@ -8,10 +8,23 @@ import (
 
 var ErrDailyReportResourcePressure = errors.New("daily report yielded to database pressure")
 
+const dailyReportReadPageLimit = 128
+
 type dailyReportWriteBudgetKey struct{}
 type dailyReportLowPriorityKey struct{}
 type dailyReportBatchExecutorKey struct{}
 type dailyReportBatchLimitKey struct{}
+
+type dailyReportWriteBudget struct {
+	pace      func(context.Context, int) error
+	rate      func() int
+	pageGrant int
+}
+
+func reportWriteBudget(ctx context.Context) dailyReportWriteBudget {
+	budget, _ := ctx.Value(dailyReportWriteBudgetKey{}).(dailyReportWriteBudget)
+	return budget
+}
 
 // WithDailyReportBatchExecutor applies the same database execution slot to
 // coverage queries and candidate writes. Admission runs before acquiring it.
@@ -45,6 +58,12 @@ func lowPriorityDailyReport(ctx context.Context) bool {
 
 func dailyReportWriteBatchSize(ctx context.Context, current int) int {
 	if lowPriorityDailyReport(ctx) {
+		if FastLocalConsumptionReports {
+			return min(current, 100)
+		}
+		if grant := reportWriteBudget(ctx).pageGrant; grant > 0 {
+			return min(current, grant)
+		}
 		return min(current, 25)
 	}
 	return current
@@ -52,9 +71,22 @@ func dailyReportWriteBatchSize(ctx context.Context, current int) int {
 
 func dailyReportReadBatchSize(ctx context.Context, current int) int {
 	if lowPriorityDailyReport(ctx) {
-		return min(current, 128)
+		return min(current, dailyReportReadPageLimit)
 	}
 	return current
+}
+
+func adaptiveConsumptionPageSize(rate int) int {
+	switch {
+	case rate >= dailyReportReadPageLimit:
+		return dailyReportReadPageLimit
+	case rate >= 100:
+		return 100
+	case rate >= 50:
+		return 50
+	default:
+		return 25
+	}
 }
 
 func dailyReportBatchTimeout(ctx context.Context) time.Duration {
@@ -73,13 +105,13 @@ func withDailyReportReadDeadline(ctx context.Context) (context.Context, context.
 
 // WithDailyReportWorkerBudget installs the same worker budget across all
 // projections and retries within one task. It never runs on request writes.
-func WithDailyReportWorkerBudget(ctx context.Context, gate func(context.Context) error, pace func(context.Context, int) error) context.Context {
+func WithDailyReportWorkerBudget(ctx context.Context, gate func(context.Context) error, pace func(context.Context, int) error, rate func() int) context.Context {
 	ctx = context.WithValue(ctx, usageReportBatchGateKey{}, gate)
-	return context.WithValue(ctx, dailyReportWriteBudgetKey{}, pace)
+	return context.WithValue(ctx, dailyReportWriteBudgetKey{}, dailyReportWriteBudget{pace: pace, rate: rate})
 }
 
 func beforeDailyReportWrite(ctx context.Context, rows int) error {
-	if pace, ok := ctx.Value(dailyReportWriteBudgetKey{}).(func(context.Context, int) error); ok && pace != nil {
+	if pace := reportWriteBudget(ctx).pace; pace != nil {
 		return pace(ctx, rows)
 	}
 	return usageReportBeforeBatch(ctx)

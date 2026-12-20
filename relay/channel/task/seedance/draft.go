@@ -25,16 +25,11 @@ func (a *TaskAdaptor) prepareDraft(c *gin.Context, info *relaycommon.RelayInfo, 
 	if !requested && sourceID == "" {
 		return nil
 	}
-	switch a.protocol {
-	case dto.VideoUpstreamProtocolViduModelArkV3, dto.VideoUpstreamProtocolFunCloudModelArkV3,
-		dto.VideoUpstreamProtocolMoxingModelArkV1, dto.VideoUpstreamProtocolModelArkV3Volcengine,
-		dto.VideoUpstreamProtocolModelArkV3BytePlus, dto.VideoUpstreamProtocolNexhinaModelArkV3,
-		dto.VideoUpstreamProtocolArkMediaV1, dto.VideoUpstreamProtocolJDCloudModelArkV3:
-	default:
+	if !jsplugin.SeedanceModelArkDraftProtocol(a.protocol) {
 		return service.TaskErrorWrapperLocal(errors.New("draft operation is not supported by this video protocol"), "unsupported_parameter", http.StatusBadRequest)
 	}
 	plugin := pinnedSeedanceExtension(c)
-	if plugin == nil || !plugin.Engine.HasExport("modelArkDraftV3") {
+	if plugin == nil || !plugin.Engine.HasExport(jsplugin.ModelArkDraftExport) {
 		return service.TaskErrorWrapperLocal(errors.New("draft operation is unavailable in the active video adapter"), "unsupported_parameter", http.StatusBadRequest)
 	}
 	if sourceID != "" {

@@ -17,6 +17,29 @@ import (
 )
 
 func SubmitConsumptionExport(ctx context.Context, actor int, f model.ConsumptionFilter, lang, snapshot string) (*model.CustomerExportJob, error) {
+	return submitConsumptionExport(ctx, actor, f, lang, snapshot, nil)
+}
+
+func SubmitConsumptionDetailExport(ctx context.Context, actor int, f model.ConsumptionFilter, lang, snapshot string, columns []string) (*model.CustomerExportJob, error) {
+	if snapshot == "" || !(f.View == "upstream" || f.View == "admin" && f.UserID == 0) {
+		return nil, ErrCustomerExportInvalidRequest
+	}
+	f.Group = "detail"
+	allowed := upstreamDetailOptions
+	if f.View == "admin" {
+		allowed = allCustomerDetailOptions
+	}
+	if columns == nil {
+		columns = []string{allowed[len(allowed)-1].key}
+	}
+	normalized, err := normalizeStatementColumns(columns, allowed)
+	if err != nil {
+		return nil, err
+	}
+	return submitConsumptionExport(ctx, actor, f, lang, snapshot, &normalized)
+}
+
+func submitConsumptionExport(ctx context.Context, actor int, f model.ConsumptionFilter, lang, snapshot string, columns *[]string) (*model.CustomerExportJob, error) {
 	state, err := StartConsumptionExport(ctx, model.ScheduledConsumptionReader(), actor, f, common.GetTimestamp(), lang)
 	if err != nil {
 		return nil, err
@@ -34,11 +57,11 @@ func SubmitConsumptionExport(ctx context.Context, actor int, f model.Consumption
 		return nil, err
 	}
 	kind := model.CustomerExportJobTypeConsumption
-	filters := model.CustomerExportFilters{Consumption: &state.Selection, StartTimestamp: f.Start, EndTimestamp: f.End, Timezone: model.UsageAnalyticsTimezone, Language: lang, FieldVersion: customerExportFormatVersion(kind)}
+	filters := model.CustomerExportFilters{Consumption: &state.Selection, DetailColumns: columns, StartTimestamp: f.Start, EndTimestamp: f.End, Timezone: model.UsageAnalyticsTimezone, Language: lang, FieldVersion: customerExportFormatVersion(kind)}
 	if f.View != "upstream" {
 		display := currentConsumptionDisplay()
 		if !display.valid() {
-			return nil, model.ErrConsumptionScope
+			return nil, ErrConsumptionDisplayUnavailable
 		}
 		filters.Currency, filters.QuotaPerUnit, filters.CurrencyRate = display.currency, display.quotaPerUSD, display.rate
 	}
@@ -65,11 +88,18 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 		return nil, err
 	}
 	a := &model.CustomerExportArtifact{StoreIdentity: store.ExportIdentity()}
+	allCustomerDetail := filters.IsAllCustomerDetail()
+	repairFinishedProgress := false
 	if job.Artifact != "" {
 		a = job.DecodeArtifact()
 		state = ConsumptionExport{}
 		if a == nil || a.StoreIdentity != store.ExportIdentity() || common.UnmarshalJsonStr(a.ConsumptionState, &state) != nil || state.Version != 3 || !reflect.DeepEqual(state.Selection, *filters.Consumption) || state.Language != filters.Language || state.Parts < 0 || state.Parts > len(a.Files) || len(a.Files) > state.Parts+1 {
 			return nil, model.ErrConsumptionScope
+		}
+		if allCustomerDetail {
+			rows := model.CountExportFileRows(a.Files[:state.Parts])
+			repairFinishedProgress = state.Done && a.LineCount != rows
+			a.LineCount = rows
 		}
 	}
 	if err := os.MkdirAll(workDir, 0700); err != nil {
@@ -79,7 +109,15 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 	if filters.Consumption.Filter.View != "upstream" && !display.valid() {
 		return nil, model.ErrConsumptionScope
 	}
-	writer := ConsumptionCSV{reader: reader, policy: policy, display: display}
+	if filters.Statement != nil && !slices.Contains(filters.Statement.DetailColumns, "price_expression") ||
+		filters.DetailColumns != nil && !slices.Contains(*filters.DetailColumns, "price_expression") {
+		reader = reader.WithoutPriceExpression()
+	}
+	writer := ConsumptionCSV{reader: reader, policy: policy, display: display, statement: filters.Statement, detailColumns: filters.DetailColumns}
+	totalBudget := int64(customerExportTotalBytes)
+	if filters.Statement != nil {
+		totalBudget = customerStatementTotalBytes
+	}
 	for !state.Done {
 		next, file, path, err := writer.WritePart(ctx, job.UserId, state, workDir)
 		if err != nil {
@@ -88,7 +126,8 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 		file.ObjectKey = CustomerExportObjectNamespace + "/" + job.JobID + "/" + file.Sha256 + "-" + file.FileName
 		resuming := len(a.Files) > state.Parts
 		if !resuming {
-			if file.SizeBytes <= 0 || file.SizeBytes > customerExportTotalBytes-a.SizeBytes {
+			if file.SizeBytes <= 0 || file.SizeBytes > totalBudget-a.SizeBytes ||
+				filters.Statement != nil && file.SizeBytes > customerStatementStoredPartBytes {
 				return nil, errCustomerExportBudgetExceeded
 			}
 			a.Files = append(a.Files, file)
@@ -113,17 +152,29 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 				return nil, ErrCustomerExportStorageUnavailable
 			}
 		}
-		if exists {
+		if exists && filters.Statement == nil {
 			if err := verifyExportFile(ctx, store, file); err != nil {
 				return nil, err
 			}
-		} else {
+		}
+		if !exists {
 			reportArtifactUploads.Add(1)
-			err = store.ExportCreateFile(ctx, file.ObjectKey, "text/csv; charset=utf-8", path, file.SizeBytes)
+			contentType := "text/csv; charset=utf-8"
+			if strings.HasSuffix(file.FileName, ".csv.gz") {
+				contentType = "application/gzip"
+			}
+			err = store.ExportCreateFile(ctx, file.ObjectKey, contentType, path, file.SizeBytes)
 			reportArtifactUploads.Add(-1)
 			if err != nil {
 				return nil, ErrCustomerExportStorageUnavailable
 			}
+		}
+		if filters.Statement != nil {
+			file.StorageVersion, err = verifyStatementUpload(ctx, store, file)
+			if err != nil {
+				return nil, err
+			}
+			a.Files[state.Parts] = file
 		}
 		if err := os.Remove(path); err != nil {
 			return nil, err
@@ -133,8 +184,17 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 			return nil, err
 		}
 		a.ConsumptionState = string(raw)
-		// Coverage rows repeat in each part.
-		a.LineCount += file.LineCount - int64(len(state.Selection.Calendar))
+		switch {
+		case allCustomerDetail:
+			a.LineCount += file.LineCount
+		case filters.Statement == nil:
+			// Coverage rows repeat in legacy parts.
+			a.LineCount += file.LineCount - int64(len(state.Selection.Calendar))
+		case state.Parts > 0:
+			a.LineCount += file.LineCount
+		case filters.Statement.SummaryOnly:
+			a.LineCount = next.StatementRows
+		}
 		if err := model.SaveCustomerExportArtifact(ctx, job.JobID, job.Executor, a, true); err != nil {
 			return nil, err
 		}
@@ -145,6 +205,11 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 	}
 	if state.Parts != len(a.Files) || len(a.Files) == 0 {
 		return nil, model.ErrConsumptionScope
+	}
+	if repairFinishedProgress {
+		if err := model.SaveCustomerExportArtifact(ctx, job.JobID, job.Executor, a, true); err != nil {
+			return nil, err
+		}
 	}
 	a.GeneratedAt = common.GetTimestamp()
 	a.ExpiresAt = a.GeneratedAt + int64(customerExportFileRetention.Seconds())
@@ -203,6 +268,9 @@ func exportFileSeal(job *model.CustomerExportJob, a *model.CustomerExportArtifac
 	fmt.Fprintf(hash, "%s/%s/%d/%d/%s/%s", job.JobType, job.JobID, job.UserId, job.TargetUserId, a.StoreIdentity, job.Filters)
 	for _, f := range a.Files {
 		fmt.Fprintf(hash, "/%d/%s/%s", f.SizeBytes, f.Sha256, f.ObjectKey)
+		if f.StorageVersion != "" {
+			fmt.Fprintf(hash, "/%q", f.StorageVersion)
+		}
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
 }
@@ -210,11 +278,18 @@ func exportFileSeal(job *model.CustomerExportJob, a *model.CustomerExportArtifac
 // Old files without trusted scope metadata cannot establish content
 // ownership from the name of the requester. Leave their objects intact.
 func CheckConsumptionDownload(ctx context.Context, actor int, job *model.CustomerExportJob) error {
+	return CheckConsumptionDownloadPart(ctx, actor, job, nil)
+}
+
+func CheckConsumptionDownloadPart(ctx context.Context, actor int, job *model.CustomerExportJob, part *int) error {
 	if job == nil || job.UserId != actor {
 		return model.ErrConsumptionScope
 	}
 	a := job.DecodeArtifact()
 	if a == nil || a.SourceVersion != exportFileSeal(job, a) {
+		return model.ErrConsumptionScope
+	}
+	if part != nil && (*part < 0 || *part >= len(a.Files)) {
 		return model.ErrConsumptionScope
 	}
 	if len(a.Files) == 0 {
@@ -244,13 +319,15 @@ func CheckConsumptionDownload(ctx context.Context, actor int, job *model.Custome
 		return ErrCustomerExportStorageUnavailable
 	}
 	var total int64
-	for _, file := range a.Files {
+	for i, file := range a.Files {
 		if !exportFileBelongsTo(job.JobID, job.JobType, file) || file.SizeBytes <= 0 || file.SizeBytes > customerExportTotalBytes-total {
 			return model.ErrConsumptionScope
 		}
 		total += file.SizeBytes
-		if err := verifyExportFile(ctx, store, file); err != nil {
-			return err
+		if part == nil || *part == i {
+			if err := verifyExportFile(ctx, store, file); err != nil {
+				return err
+			}
 		}
 	}
 	if total != a.SizeBytes {
@@ -264,7 +341,9 @@ func validExportJobID(id string) bool {
 }
 
 func exportFileBelongsTo(id, kind string, file model.CustomerExportArtifactFile) bool {
-	if !validExportJobID(id) || !strings.HasSuffix(file.FileName, ".csv") || strings.ContainsAny(id+file.FileName, "/\\") || len(file.Sha256) != 64 {
+	csvFile := strings.HasSuffix(file.FileName, ".csv") ||
+		kind == model.CustomerExportJobTypeConsumption && strings.HasSuffix(file.FileName, ".csv.gz")
+	if !validExportJobID(id) || !csvFile || strings.ContainsAny(id+file.FileName, "/\\") || len(file.Sha256) != 64 {
 		return false
 	}
 	name := file.FileName
@@ -284,9 +363,27 @@ func deleteExportFile(ctx context.Context, store exportObjectStore, id, kind str
 	if !exportFileBelongsTo(id, kind, file) {
 		return model.ErrConsumptionScope
 	}
+	if file.StorageVersion != "" {
+		storage, ok := store.(statementVersionedStore)
+		if !ok {
+			return ErrCustomerExportStorageUnavailable
+		}
+		return storage.deleteStatementVersion(ctx, file)
+	}
 	exists, err := store.ExportObjectExists(ctx, file.ObjectKey)
 	if err != nil || !exists {
 		return err
+	}
+	if kind == model.CustomerExportJobTypeConsumption && (file.FileName == "summary.csv" || strings.HasSuffix(file.FileName, ".csv.gz")) {
+		version, err := verifyStatementObject(ctx, store, file)
+		if err != nil {
+			return err
+		}
+		if version != "" {
+			file.StorageVersion = version
+			return store.(statementVersionedStore).deleteStatementVersion(ctx, file)
+		}
+		return store.ExportDeleteObject(ctx, file.ObjectKey)
 	}
 	if err := verifyExportFile(ctx, store, file); err != nil {
 		return err
@@ -305,6 +402,10 @@ func verifyExportFile(ctx context.Context, store exportObjectStore, file model.C
 		return ErrCustomerExportStorageUnavailable
 	}
 	defer body.Close()
+	return verifyExportBody(body, file)
+}
+
+func verifyExportBody(body io.Reader, file model.CustomerExportArtifactFile) error {
 	hash := sha256.New()
 	size, err := io.Copy(hash, io.LimitReader(body, file.SizeBytes+1))
 	if err != nil {

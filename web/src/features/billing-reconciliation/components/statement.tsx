@@ -8,14 +8,16 @@ import { ReportCard } from '@/components/report-card'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { ReportGroup, ReportQuery, ReportRow } from '../consumption'
 import type { PanelProps } from '../consumption-page'
-import { formatCharge, incomplete, pendingSettlements } from '../measures'
+import { formatCharge, formatMoney, incomplete } from '../measures'
 import { narrowScope, reportDay } from '../report-scope'
 import { useReport } from '../use-report'
 import { ContractDiscount } from './consumption-cells'
 import { BillingLabels, PrimaryUsage } from './primary-usage'
+import { TodayUsageLogsLink } from './report-actions'
 import {
   PageBar,
   CoverageNote,
@@ -90,8 +92,15 @@ export function Statement(
     if (group === 'rank') props.remember(params)
     props.change(target, row.customer)
   }
+  const money = (
+    amounts: NonNullable<ReportRow['charge']>['amounts'],
+    field: 'final' | 'original' | 'storage'
+  ) =>
+    overview
+      ? formatMoney(amounts, field, locale)
+      : formatCharge(amounts, field)
   const storage = (row: ReportRow, inline = false) => {
-    const fee = formatCharge(row.charge?.amounts, 'storage')
+    const fee = money(row.charge?.amounts, 'storage')
     const hours = row.usage?.values.token_hours
     if (fee === '—' && hours == null) return null
     return (
@@ -128,20 +137,25 @@ export function Statement(
     return partial && t('Known subtotal')
   }
   const beforeDiscount = {
-    label: all
-      ? t('Customer charges before discount')
-      : t('Amount before discount'),
-    value: formatCharge(total?.charge?.amounts, 'original'),
+    label:
+      all && !overview
+        ? t('Customer charges before discount')
+        : t('Amount before discount'),
+    value: money(total?.charge?.amounts, 'original'),
     caption: amountCaption(missingOriginal),
   }
   const actual = {
-    label: all ? t('Actual customer charges') : t('Amount paid'),
-    value: formatCharge(total?.charge?.amounts, 'final'),
+    label: t('Consumption amount (after discount)'),
+    value: money(total?.charge?.amounts, 'final'),
     caption: amountCaption(missingAmount),
   }
   const calls = {
     label: t('Calls'),
     value: formatNumber(total?.usage?.calls, locale),
+  }
+  const detailCount = {
+    label: t('Statement line items'),
+    value: formatNumber(total?.usage?.rows, locale),
   }
   const customers = {
     label: t('Active customers'),
@@ -169,10 +183,13 @@ export function Statement(
         const link = target ? (
           <Button
             variant='link'
-            className='h-auto max-w-full px-0 text-start wrap-anywhere whitespace-normal'
+            className={cn(
+              'h-auto max-w-full px-0 text-start wrap-anywhere whitespace-normal',
+              overview && 'text-foreground'
+            )}
             onClick={() => drill(r)}
           >
-            {name}
+            {overview ? <strong>{name}</strong> : name}
           </Button>
         ) : (
           name || '—'
@@ -202,7 +219,7 @@ export function Statement(
       id: 'paid',
       header: (
         <>
-          {t('Amount paid')}
+          {actual.label}
           {comparable &&
             overview &&
             (group === 'rank' || (!all && group !== 'day')) &&
@@ -211,7 +228,7 @@ export function Statement(
       ),
       cell: (r) => (
         <strong>
-          {formatCharge(r.charge?.amounts, 'final')}
+          {money(r.charge?.amounts, 'final')}
           {storage(r)}
           {!!r.charge?.missing_amount && (
             <small className='block'>
@@ -223,7 +240,7 @@ export function Statement(
     },
     {
       id: 'share',
-      header: overview ? t('Share of amount paid') : t('Share'),
+      header: overview ? t('Share of consumption amount') : t('Share'),
       cell: (r) => {
         const amount = r.charge?.amounts?.find(
           (entry) => entry.currency === comparable?.currency
@@ -249,7 +266,7 @@ export function Statement(
       header: t('Amount before discount'),
       cell: (r) => (
         <>
-          {formatCharge(r.charge?.amounts, 'original')}
+          {money(r.charge?.amounts, 'original')}
           {!!r.charge?.missing_original && (
             <small className='block'>
               {t('Not recorded')} · {r.charge.missing_original}
@@ -295,16 +312,35 @@ export function Statement(
     header: t('Actions'),
     cell: (r) => {
       const target = next(r)
+      if (overview) {
+        return (
+          <>
+            {group === 'rank' && target && (
+              <Button size='sm' variant='link' onClick={() => drill(r)}>
+                {t('View statement')}
+              </Button>
+            )}
+            {group === 'model' && target && (
+              <Button size='sm' variant='link' onClick={() => drill(r)}>
+                {t('Filter by model')}
+              </Button>
+            )}
+            <Button
+              size='sm'
+              variant='link'
+              disabled={!target}
+              onClick={() => target && props.details(target)}
+            >
+              {t('Line items')}
+            </Button>
+          </>
+        )
+      }
       return (
         <>
           {group === 'rank' && target && (
             <Button size='sm' variant='link' onClick={() => drill(r)}>
               {t('View statement')}
-            </Button>
-          )}
-          {overview && group === 'model' && target && (
-            <Button size='sm' variant='link' onClick={() => drill(r)}>
-              {t('Filter by model')}
             </Button>
           )}
           <Button
@@ -338,13 +374,23 @@ export function Statement(
         )}
       </p>
       {view === 'self' && (
-        <Link
-          className='text-primary'
-          to='/wallet'
-          search={{ show_history: true }}
-        >
-          {t('View wallet history')} ↗
-        </Link>
+        <div className='flex flex-wrap gap-3'>
+          <Link
+            className='text-primary'
+            to='/usage-logs/$section'
+            params={{ section: 'common' }}
+            search={{ scope: 'self' }}
+          >
+            {t('Usage logs')} ↗
+          </Link>
+          <Link
+            className='text-primary'
+            to='/wallet'
+            search={{ show_history: true }}
+          >
+            {t('Order History')} ↗
+          </Link>
+        </div>
       )}
     </Dialog>
   )
@@ -399,10 +445,10 @@ export function Statement(
       {summary.data && (
         <CoverageNote
           data={summary.data}
+          view={view}
           rebuildActor={props.rebuildActor}
           summary
           overview={overview}
-          pendingInMetrics={overview && !all}
         >
           {!overview && !!summary.data.published && (
             <>
@@ -413,7 +459,7 @@ export function Statement(
               )}
               {!all && <SummaryValue {...beforeDiscount} />}
               <SummaryValue {...calls} />
-              {all && <SummaryValue {...customers} />}
+              <SummaryValue {...(all ? customers : detailCount)} />
               {stored}
               {!all && help}
             </>
@@ -429,29 +475,29 @@ export function Statement(
               className='gap-0 rounded-[11px] p-0'
             >
               <OverviewMetrics
-                items={
-                  all
-                    ? [beforeDiscount, actual, calls, customers]
-                    : [
-                        actual,
-                        beforeDiscount,
-                        calls,
-                        {
-                          label: t('Awaiting billing results'),
-                          value: formatNumber(
-                            pendingSettlements(summary.data),
-                            locale
-                          ),
-                        },
-                      ]
-                }
+                items={[
+                  actual,
+                  beforeDiscount,
+                  calls,
+                  all ? customers : detailCount,
+                ]}
               />
-              {stored && (
-                <div className='text-muted-foreground border-t px-5 py-2'>
-                  {stored}
-                </div>
-              )}
+              <div className='text-muted-foreground border-t px-5 py-2'>
+                {stored}
+                <p className='text-xs'>
+                  {t(
+                    'If the before-discount amount was not recorded, the recorded consumption amount is shown in its place.'
+                  )}
+                </p>
+              </div>
             </ReportCard>
+          )}
+          {!overview && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'If the before-discount amount was not recorded, the recorded consumption amount is shown in its place.'
+              )}
+            </p>
           )}
           {!overview && missingOriginal > 0 && (
             <p role='status' className='text-muted-foreground text-xs'>
@@ -460,34 +506,25 @@ export function Statement(
           )}
           {!overview && missingAmount > 0 && (
             <p role='status' className='text-muted-foreground text-xs'>
-              {t('Amount paid')} · {actual.caption}
+              {actual.label} · {actual.caption}
             </p>
           )}
           {overview ? (
             <OverviewPanel
               title={t('Charge breakdown')}
+              caption={
+                data &&
+                !data.more &&
+                `${t('Selected period')} · ${t('{{count}} items', { count: data.rows.length })}`
+              }
               controls={switcher}
               footer={
-                <>
-                  <span>
-                    {t(
-                      'Daily aggregation starts at 03:00 Beijing time the next day.'
-                    )}
-                  </span>
-                  {view === 'self' && (
-                    <div className='flex items-center gap-3'>
-                      <Link
-                        className='text-primary'
-                        to='/usage-logs/$section'
-                        params={{ section: 'common' }}
-                        search={{ scope: 'self' }}
-                      >
-                        {t("Today's usage logs")} ↗
-                      </Link>
-                      {help}
-                    </div>
-                  )}
-                </>
+                view === 'self' && (
+                  <div className='flex items-center gap-3'>
+                    <TodayUsageLogsLink />
+                    {help}
+                  </div>
+                )
               }
             >
               {table}

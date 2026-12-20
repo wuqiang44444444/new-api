@@ -137,6 +137,30 @@ func TestConsumptionChannelTestUsesOnlyReportedMeters(t *testing.T) {
 	}
 }
 
+func TestConsumptionMappedChannelTestShowsBothRecordedModels(t *testing.T) {
+	ctx, db, reader, worker, day := consumptionReaderFixture(t, "parallel")
+	require.NoError(t, db.Create(&Channel{Id: 2, ModelMapping: common.GetPointer(`{"model":"current-upstream"}`)}).Error)
+	log, _ := consumptionTestLog(t, day.day, 1, 300)
+	log.TokenId, log.TokenName, log.Content = 0, nativeChannelTestMarker, nativeChannelTestMarker
+	log.Other = `{"usage_semantic":"anthropic","is_model_mapped":true,"upstream_model_name":"historical-upstream","admin_info":{"usage_billing_path":"upstream"}}`
+	fact, err := (consumptionLogRow{Log: log}).fact(0, nil)
+	require.NoError(t, err)
+	require.NotNil(t, fact)
+	publishConsumptionDay(t, ctx, worker, day, *fact)
+	filter := ConsumptionFilter{View: "upstream", Start: day.day, End: day.day + 86400, Group: "detail", ChannelID: 2}
+	selection, err := reader.Select(ctx, 9, filter, filter.End+dailyReportCloseDelay)
+	require.NoError(t, err)
+	page, _, err := reader.Read(ctx, 9, selection, ConsumptionCursor{}, 25, &ConsumptionNames{})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	row := page.Rows[0]
+	require.NotNil(t, row.Upstream)
+	assert.Equal(t, "model", row.Model)
+	assert.Equal(t, "historical-upstream", row.Upstream.Provider)
+	assert.True(t, row.Upstream.Test)
+	assert.Nil(t, row.Charge)
+}
+
 func TestConsumptionRequestUnitWithLegacyTokenSnapshot(t *testing.T) {
 	ctx, _, r, w, s := consumptionReaderFixture(t, "parallel")
 	image, _ := consumptionTestLog(t, s.day, 1, 6006)

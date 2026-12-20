@@ -56,6 +56,7 @@ func TestConsumptionBatchPendingSettlement(t *testing.T) {
 func TestConsumptionReservationVisible(t *testing.T) {
 	ctx, db, r, _, s := consumptionReaderFixture(t, "parallel")
 	day := s.day
+	require.NoError(t, db.Create(&BillingStatementRetention{PeriodStart: naturalMonthStartAt(day), Status: BillingStatementRetentionComplete}).Error)
 	require.NoError(t, db.Migrator().CreateTable(&Setup{}, &UpstreamUsageReceipt{}, &UpstreamUsageBinding{}))
 	require.NoError(t, db.Create(&Setup{InitializedAt: day + 1}).Error)
 	b := &TaskBillingContext{TieredSnapshot: &billingexpr.BillingSnapshot{ExprString: "tier(\"request\", fixed(0.02))", ExprVersion: 1, GroupRatio: 1, QuotaPerUnit: 500000}}
@@ -147,4 +148,16 @@ func TestCustomerExportArchivedLogs(t *testing.T) {
 	assert.Equal(t, 2, n)
 	assert.Equal(t, n, len(ids))
 	assert.Equal(t, amt, async)
+
+	require.NoError(t, db.Model(&Log{}).Where("id=?", 499).Updates(map[string]any{"quota": nil, "prompt_tokens": nil, "completion_tokens": nil}).Error)
+	mixed, err := readConsumptionLogPage(ctx, db, month, month+86400, logPageCursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, mixed, 2)
+	assert.Equal(t, 499, mixed[0].Id)
+	assert.True(t, mixed[0].QuotaMissing)
+	assert.True(t, mixed[0].PromptMissing)
+	assert.True(t, mixed[0].CompletionMissing)
+	assert.Equal(t, 500, mixed[1].Id)
+	assert.False(t, mixed[1].CompletionMissing)
+	assert.Zero(t, mixed[1].CompletionTokens)
 }

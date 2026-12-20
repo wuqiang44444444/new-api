@@ -174,7 +174,7 @@ func TestConsumptionMeterUpgrade(t *testing.T) {
 func TestConsumptionNullSummary(t *testing.T) {
 	ctx, db, _, s := consumptionDayFixture(t, "parallel")
 	l, _ := consumptionTestLog(t, s.day, 1, 1)
-	l.Other = `{"admin_info":{"statement_snapshot":{"billing_mode":"token"}}}`
+	l.Other = `{"admin_info":{"usage_billing_path":"upstream","statement_snapshot":{"billing_mode":"token"}}}`
 	require.NoError(t, db.Create(&l).Error)
 	require.NoError(t, db.Model(&l).Updates(map[string]any{"prompt_tokens": nil, "completion_tokens": 0}).Error)
 	page, err := readConsumptionPage(ctx, consumptionDay{Day: s.day, Source: consumptionLogs}, 10)
@@ -182,6 +182,21 @@ func TestConsumptionNullSummary(t *testing.T) {
 	require.Len(t, page.Rows, 1)
 	assert.Nil(t, page.Rows[0].Line.Usage.PromptTokens)
 	assert.Equal(t, common.GetPointer(int64(0)), page.Rows[0].Line.Usage.CompletionTokens)
+	assert.Equal(t, common.GetPointer(int64(0)), page.Rows[0].Line.Upstream.Output)
+	require.NoError(t, db.Model(&l).Update("completion_tokens", nil).Error)
+	page, err = readConsumptionPage(ctx, consumptionDay{Day: s.day, Source: consumptionLogs}, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Nil(t, page.Rows[0].Line.Upstream.Output)
+	rows, err := readConsumptionLogPage(ctx, db, s.day, s.day+86400, logPageCursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	receipt := UpstreamUsageReceipt{}
+	receipt.Usage.OutputTokens = 19
+	fact, err := rows[0].fact(l.TokenId, &receipt)
+	require.NoError(t, err)
+	require.NotNil(t, fact)
+	assert.Equal(t, common.GetPointer(int64(19)), fact.Line.Upstream.Output)
 }
 
 func TestConsumptionBatchContract(t *testing.T) {

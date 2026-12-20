@@ -153,8 +153,8 @@ export function UsageTrend(props: {
                   <span
                     aria-hidden
                     className={cn(
-                      'bg-muted-foreground/80 group-hover/button:bg-primary group-focus-visible/button:bg-primary group-aria-pressed/button:bg-primary absolute bottom-[6.45%] w-4/5 max-w-14 rounded-t-[4px]',
-                      p.day === props.peak && p.value > 0 && 'bg-primary',
+                      'bg-chart-2 group-hover/button:bg-chart-1 group-focus-visible/button:bg-chart-1 group-aria-pressed/button:bg-chart-3 absolute bottom-[6.45%] w-4/5 max-w-14 rounded-t-[4px]',
+                      p.day === props.peak && p.value > 0 && 'bg-chart-1',
                       p.value === 0 && 'h-px'
                     )}
                     style={

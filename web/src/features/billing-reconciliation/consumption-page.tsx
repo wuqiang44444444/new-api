@@ -1,6 +1,5 @@
 import { Download01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Link } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,14 +12,26 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { UpstreamReport } from '../upstream-balances'
+import {
+  RefreshBalances,
+  UpstreamFilter,
+} from '../upstream-balances/upstream-actions'
 import { ConsumptionReport } from './components/consumption-report'
-import { ExportConfirmation, ScopeLabel } from './components/report-actions'
+import {
+  ExportConfirmation,
+  ScopeLabel,
+  TodayUsageLogsLink,
+} from './components/report-actions'
 import { ReportFilter } from './components/report-filter'
 import { Statement } from './components/statement'
 import { UsageReport } from './components/usage-report'
 import type { ReportScope, ReportView, ReportQuery } from './consumption'
 import { ExportJobsDrawer } from './export-jobs-drawer'
 import { reportPeriod } from './report-scope'
+import {
+  defaultStatementColumns,
+  type StatementColumns,
+} from './statement-columns'
 import { useReport } from './use-report'
 
 function DispatchPicker({ actor, view, scope, change }: PanelProps) {
@@ -129,6 +140,8 @@ function Workspace(props: PageProps & { actor: number }) {
   const [name, setName] = useState('')
   const [detail, setDetail] = useState<ReportScope>()
   const [download, setDownload] = useState<ReportScope>()
+  const [statementOptions, setStatementOptions] = useState<StatementColumns>()
+  const [statementView, setStatementView] = useState<ReportView>()
   const [jobs, setJobs] = useState(false)
   const [job, setJob] = useState<string>()
   const up = view === 'upstream'
@@ -145,31 +158,30 @@ function Workspace(props: PageProps & { actor: number }) {
     }
     setSelection(next)
   }
+  const overview =
+    !scope.host && !scope.token_id && !scope.model && !(admin && scope.user_id)
   let exportLabel =
-    admin && !scope.user_id
+    admin && !scope.user_id && !overview
       ? t('Export all customer details')
       : t('Export details')
-  if (up) {
+  if (view === 'self' || (admin && scope.user_id)) {
+    exportLabel = t('Export customer statement')
+  }
+  if (up && !overview) {
     exportLabel =
       scope.host || scope.pending_only || scope.user_id
         ? t('Download upstream usage')
         : t('Download all upstream usage')
   }
-  const overview =
-    !scope.host && !scope.token_id && !scope.model && !(admin && scope.user_id)
   let description = t(
-    'Review published charges by completion date and export itemized details for the selected period.'
+    'Review published consumption by billing date and export line items for the selected period.'
   )
   if (usage) {
     description = t(
       'Choose a usage metric to update the daily trend and ranking together.'
     )
   }
-  if (up) {
-    description = t(
-      'Review reported usage by domain. Balances reflect the latest connection queries.'
-    )
-  }
+  if (up) description = ''
   const root = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
   const panel: PanelProps = {
     rebuildActor: root && overview && view !== 'self' ? actor : undefined,
@@ -202,7 +214,7 @@ function Workspace(props: PageProps & { actor: number }) {
               </span>
             )}
           </h1>
-          {overview && (
+          {overview && description && (
             <p className='text-muted-foreground mt-1 text-[13px]'>
               {description}
             </p>
@@ -219,6 +231,22 @@ function Workspace(props: PageProps & { actor: number }) {
             {!overview && (
               <Button onClick={() => setDownload(scope)}>{exportLabel}</Button>
             )}
+            {(view === 'self' || (!!scope.user_id && view === 'admin')) && (
+              <Button
+                variant='outline'
+                onClick={() => {
+                  setStatementOptions({
+                    ...defaultStatementColumns,
+                    detail_columns: [],
+                    summary_only: true,
+                  })
+                  setDownload(scope)
+                }}
+              >
+                {t('Download summary only')}
+              </Button>
+            )}
+            {up && overview && <RefreshBalances actor={actor} />}
             <Button
               variant={overview ? 'outline' : 'ghost'}
               size={overview ? 'lg' : 'default'}
@@ -269,16 +297,7 @@ function Workspace(props: PageProps & { actor: number }) {
             {t('Customer')} #{scope.user_id}
           </span>
         )}
-        {scope.host && (
-          <Button
-            variant='secondary'
-            onClick={() =>
-              change({ ...scope, host: undefined, dispatch: undefined })
-            }
-          >
-            {scope.host} ×
-          </Button>
-        )}
+        {up && <UpstreamFilter {...panel} />}
         {(scope.host || scope.model || !!scope.token_id) && (
           <DispatchPicker {...panel} />
         )}
@@ -287,22 +306,13 @@ function Workspace(props: PageProps & { actor: number }) {
             variant='secondary'
             onClick={() => change({ ...scope, pending_only: undefined })}
           >
-            {t('Usage pending confirmation')} ×
+            {t('Upstream receipts not returned')} ×
           </Button>
         )}
         {!overview && !up && !usage && (view === 'self' || !!single) && (
           <span className='text-muted-foreground inline-flex flex-wrap items-center gap-2 text-xs'>
             {t('Daily aggregation starts at 03:00 Beijing time the next day.')}
-            {view === 'self' && (
-              <Link
-                className='text-primary'
-                to='/usage-logs/$section'
-                params={{ section: 'common' }}
-                search={{ scope: 'self' }}
-              >
-                {t("Today's usage logs")} ↗
-              </Link>
-            )}
+            {view === 'self' && <TodayUsageLogsLink />}
           </span>
         )}
       </div>
@@ -348,11 +358,18 @@ function Workspace(props: PageProps & { actor: number }) {
       {!usage && download && (
         <ExportConfirmation
           actor={actor}
-          view={view}
+          view={statementView ?? view}
           scope={download}
-          close={() => setDownload(undefined)}
+          options={statementOptions}
+          close={() => {
+            setDownload(undefined)
+            setStatementOptions(undefined)
+            setStatementView(undefined)
+          }}
           created={(id) => {
             setDownload(undefined)
+            setStatementOptions(undefined)
+            setStatementView(undefined)
             setJob(id)
             setJobs(true)
           }}
@@ -364,6 +381,39 @@ function Workspace(props: PageProps & { actor: number }) {
           open={jobs}
           onOpenChange={setJobs}
           focusedJobId={job}
+          onReviewStatement={(previous) => {
+            const report = previous.report
+            const { statement, detail_columns } = previous.filters
+            if (!report || (!statement && !detail_columns)) return
+            setJobs(false)
+            setStatementOptions(
+              statement ?? {
+                summary_columns: [],
+                detail_columns: detail_columns ?? [],
+              }
+            )
+            setStatementView(report.view)
+            setDownload({
+              start: previous.filters.start_timestamp,
+              end: previous.filters.end_timestamp,
+              user_id:
+                report.view !== 'self'
+                  ? previous.target_user_id || undefined
+                  : undefined,
+              app_id: report.statement_scope?.app_id,
+              unnamed_key: report.statement_scope?.unnamed_key,
+              model: report.model,
+              dispatch: report.dispatch,
+              token_id: report.token_id,
+              token_name: report.token_name,
+              channel_id: report.channel_id,
+              address_id: report.address_id,
+              provider: report.provider,
+              host: report.host,
+              pending_only: report.pending_only,
+              protocol: report.protocol,
+            })
+          }}
         />
       )}
     </main>

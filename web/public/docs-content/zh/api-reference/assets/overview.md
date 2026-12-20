@@ -1,7 +1,7 @@
 ---
 page-id: assets-lifecycle
 kind: api-reference
-last-verified: 2026-12-12
+last-verified: 2026-12-20
 operations:
   - createAsset
   - getAsset
@@ -39,7 +39,7 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 | 字段                           | 用途                                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------------------- |
 | `management_mode`              | `caller_managed_stateless` 为代理模式，`platform_hosted` 为平台托管模式                     |
-| `supported`                    | `false` 表示该素材合同不可用                                                      |
+| `supported`                    | 该模型的素材合同能力。素材服务关闭或暂不可用时，调用仍可能返回 `503` |
 | `operations[]`                 | 每个创建、查询、更新、删除、素材组和认证操作是否支持，以及对应方法与路径                    |
 | `verification.redirect` | 可选。真人认证完成后的回跳规则，见下文 |
 | `media[]`                      | 支持的 `kind`、`media_type` 组合，对应创建请求的 `asset_kind`、`media_type` 及 `asset_group_requirement`                          |
@@ -47,7 +47,7 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 | `creation.name_max_characters` | `name` 最大字符数，当前公共上限为 `64`                                                      |
 | `creation.source.accepted_content_types` | 按媒体类型列出平台校验的源文件 MIME，字段存在时按该清单提交 |
 | `creation.source`              | URL 协议、端口、最大长度、最短剩余有效期、MIME、编码大小、`max_pixels` 像素上限和重定向限制 |
-| `reuse_scope`                  | 代理素材复用域；两个非空值完全相同时才可尝试跨模型复用                                    |
+| `reuse_scope`                  | 素材复用域。托管模式发布固定域，实际资源按账号隔离。代理模式下两个非空值完全相同时才可尝试跨模型复用，实际兼容性由素材服务判定 |
 
 `asset_group_requirement=optional` 表示可省略组；`required` 表示该素材类型必须提供专用组；
 `unsupported` 表示普通组不参与该模型履约，省略组即可创建，不能把这个值理解成素材创建也不支持。
@@ -100,7 +100,7 @@ curl "{{OPENAI_BASE_URL}}/assets" \
 | `management_mode`   | string  | 否       | 仅托管模式可传 `platform_hosted`。省略时使用当前素材合同 |
 | `media_type`        | string  | 是       | `image`、`video` 或 `audio`，读取所选素材合同的 `media`                                                                                                |
 | `model`             | string  | 是       | 模型目录中的客户模型名，用于访问校验。默认代理模式也用它选择素材服务                                                                                                         |
-| `asset_group_id`    | string  | 条件使用 | AIGC 普通素材可省略；代理模式按模型策略使用默认组，裁剪后非空时原值交给上游；托管模式未填写时不分组，填写时校验当前账号组归属。`real_person` 必须传认证产生的专用组 ID |
+| `asset_group_id`    | string  | 条件使用 | 普通素材可省略。代理合同使用默认组时，裁剪后非空的显式 ID 按原值传递，省略或空白时用默认组。普通组标记为 `unsupported` 时忽略此字段。托管未填写时不分组，填写时校验当前账号组归属。`real_person` 使用认证产生的专用组 ID |
 | `source`            | object  | 是       | 本次创建使用的源对象                                                                                                                                                   |
 | `source.type`       | string  | 是       | 当前固定为 `url`                                                                                                                                                       |
 | `source.url`        | string  | 是       | 当次可访问的公网 HTTPS 绝对 URL。托管模式由平台读取，代理模式按素材服务要求提供                                                                                                                                        |

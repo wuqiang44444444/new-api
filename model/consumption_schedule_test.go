@@ -145,7 +145,7 @@ func TestConsumptionHistoryDefersUnderPressureAndResumes(t *testing.T) {
 			return ErrDailyReportResourcePressure
 		}
 		return nil
-	}, func(context.Context, int) error { return nil })
+	}, func(context.Context, int) error { return nil }, nil)
 	require.ErrorIs(t, run(limited), ErrDailyReportResourcePressure)
 	var dates []int64
 	require.NoError(t, db.Model(&consumptionDay{}).Where("published_at>0").Order("day").Pluck("day", &dates).Error)

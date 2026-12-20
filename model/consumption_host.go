@@ -72,11 +72,12 @@ func (s *ConsumptionSelection) selectUpstreamHosts(db *gorm.DB) error {
 		AddressID   int64
 		CurrentID   *int
 		ChannelType int
+		ChannelName string
 		BaseURL     *string
 		URLKey      string
 	}
 	err := db.Table("(?) AS u", pairs).
-		Select("u.channel_id,u.address_id,c.id AS current_id,c.type AS channel_type,c.base_url,a.url_key").
+		Select("u.channel_id,u.address_id,c.id AS current_id,c.type AS channel_type,c.name AS channel_name,c.base_url,a.url_key").
 		Joins("LEFT JOIN channels AS c ON c.id=u.channel_id").
 		Joins("LEFT JOIN provider_url_group_display_names AS a ON a.id=u.address_id AND c.id IS NULL").
 		Scan(&rows).Error
@@ -84,6 +85,7 @@ func (s *ConsumptionSelection) selectUpstreamHosts(db *gorm.DB) error {
 		return err
 	}
 	s.Hosts = make(map[int]string)
+	s.channelNames = make(map[int]string)
 	deleted := map[int]bool{}
 	addresses := map[int64]bool{}
 	for _, row := range rows {
@@ -98,6 +100,7 @@ func (s *ConsumptionSelection) selectUpstreamHosts(db *gorm.DB) error {
 		host := ConsumptionHost(key)
 		if s.Filter.Host == "" || host == s.Filter.Host {
 			s.Hosts[row.ChannelID] = host
+			s.channelNames[row.ChannelID] = strings.TrimSpace(row.ChannelName)
 		}
 	}
 	s.Deleted = slices.Sorted(maps.Keys(deleted))

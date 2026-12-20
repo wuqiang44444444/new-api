@@ -58,25 +58,27 @@ var (
 // CustomerExportFilters is the normalized, versioned submission scope. It is
 // frozen at acceptance and never re-resolved from current settings.
 type CustomerExportFilters struct {
-	Consumption       *ConsumptionSelection `json:"consumption,omitempty"`
-	QuotaPerUnit      float64               `json:"quota_per_unit,omitempty"`
-	Currency          string                `json:"currency,omitempty"`
-	CurrencyRate      float64               `json:"currency_rate,omitempty"`
-	FieldVersion      int                   `json:"field_version"`
-	StartTimestamp    int64                 `json:"start_timestamp"` // 含起点
-	EndTimestamp      int64                 `json:"end_timestamp"`   // 不含终点（左闭右开）
-	LogTypes          []int                 `json:"log_types,omitempty"`
-	TokenId           *int                  `json:"token_id,omitempty"`
-	ChannelId         *int                  `json:"channel_id,omitempty"`
-	TokenName         string                `json:"token_name,omitempty"`
-	Group             string                `json:"group,omitempty"`
-	RequestId         string                `json:"request_id,omitempty"`
-	UpstreamRequestId string                `json:"upstream_request_id,omitempty"`
-	Username          string                `json:"username,omitempty"`
-	ModelName         string                `json:"model_name,omitempty"`
-	BillingMode       string                `json:"billing_mode,omitempty"`
-	Timezone          string                `json:"timezone"`
-	Language          string                `json:"language,omitempty"`
+	Consumption       *ConsumptionSelection     `json:"consumption,omitempty"`
+	Statement         *CustomerStatementOptions `json:"statement,omitempty"`
+	DetailColumns     *[]string                 `json:"detail_columns,omitempty"`
+	QuotaPerUnit      float64                   `json:"quota_per_unit,omitempty"`
+	Currency          string                    `json:"currency,omitempty"`
+	CurrencyRate      float64                   `json:"currency_rate,omitempty"`
+	FieldVersion      int                       `json:"field_version"`
+	StartTimestamp    int64                     `json:"start_timestamp"` // 含起点
+	EndTimestamp      int64                     `json:"end_timestamp"`   // 不含终点（左闭右开）
+	LogTypes          []int                     `json:"log_types,omitempty"`
+	TokenId           *int                      `json:"token_id,omitempty"`
+	ChannelId         *int                      `json:"channel_id,omitempty"`
+	TokenName         string                    `json:"token_name,omitempty"`
+	Group             string                    `json:"group,omitempty"`
+	RequestId         string                    `json:"request_id,omitempty"`
+	UpstreamRequestId string                    `json:"upstream_request_id,omitempty"`
+	Username          string                    `json:"username,omitempty"`
+	ModelName         string                    `json:"model_name,omitempty"`
+	BillingMode       string                    `json:"billing_mode,omitempty"`
+	Timezone          string                    `json:"timezone"`
+	Language          string                    `json:"language,omitempty"`
 }
 
 // CustomerExportProgress is throttled persisted scan state. Counts are
@@ -107,12 +109,13 @@ type CustomerExportArtifact struct {
 }
 
 type CustomerExportArtifactFile struct {
-	ObjectKey  string `json:"object_key"`
-	FileName   string `json:"file_name"`
-	SizeBytes  int64  `json:"size_bytes"`
-	LineCount  int64  `json:"line_count"`
-	Sha256     string `json:"sha256"`
-	Downloaded int64  `json:"downloaded_count,omitempty"`
+	ObjectKey      string `json:"object_key"`
+	FileName       string `json:"file_name"`
+	SizeBytes      int64  `json:"size_bytes"`
+	LineCount      int64  `json:"line_count"`
+	Sha256         string `json:"sha256"`
+	Downloaded     int64  `json:"downloaded_count,omitempty"`
+	StorageVersion string `json:"storage_version,omitempty"`
 }
 
 type CustomerExportJob struct {
@@ -261,7 +264,8 @@ func (job *CustomerExportJob) ToView() CustomerExportJobView {
 		FinishedAt:      job.FinishedAt,
 		ExpiresAt:       job.ExpiresAt,
 	}
-	if filters, err := job.DecodeFilters(); err == nil {
+	filters, err := job.DecodeFilters()
+	if err == nil {
 		view.Filters = filters
 		if job.JobType == CustomerExportJobTypeConsumption {
 			view.Filters.Currency = ""
@@ -273,15 +277,28 @@ func (job *CustomerExportJob) ToView() CustomerExportJobView {
 			view.Report = &ConsumptionExportLabel{View: f.View, Model: f.Model, TokenID: f.TokenID, TokenName: f.TokenName, Dispatch: f.Dispatch}
 			if f.View == "upstream" {
 				view.Report.Host, view.Report.PendingOnly, view.Report.Provider, view.Report.ChannelID, view.Report.AddressID = f.Host, f.PendingOnly, f.Provider, f.ChannelID, f.AddressID
+				view.Report.Protocol = f.Protocol
+			}
+			if filters.Statement != nil || filters.DetailColumns != nil {
+				view.Report.StatementScope = &CustomerStatementScope{
+					AppID: f.AppID, UnnamedKey: f.UnnamedKey, Calendar: filters.Consumption.Calendar,
+				}
 			}
 		}
 		view.Filters.Consumption = nil
 	}
 	if artifact := job.DecodeArtifact(); artifact != nil && job.Status == CustomerExportJobStatusSucceeded {
+		if err == nil && filters.IsAllCustomerDetail() {
+			artifact.LineCount = CountExportFileRows(artifact.Files)
+			view.Progress.Scanned = artifact.LineCount
+			view.Progress.Matched = artifact.LineCount
+			view.Progress.Written = artifact.LineCount
+		}
 		filenames := job.DownloadNames(artifact, "")
 		for i := range artifact.Files {
 			artifact.Files[i].FileName = filenames[i]
 			artifact.Files[i].ObjectKey = ""
+			artifact.Files[i].StorageVersion = ""
 		}
 		artifact.StoreIdentity = ""
 		artifact.SourceVersion = ""
@@ -304,6 +321,10 @@ func customerExportActiveKey(userId int) string {
 // 与固定槽位占用在同一短事务内提交；唯一冲突或无空槽整体回滚。相同申请
 // （同类型、同目标、同规范化条件）返回既有任务，不重复扫描；不同申请返回忙碌。
 func CreateCustomerExportJob(userId int, targetUserId int, jobType string, filters CustomerExportFilters) (*CustomerExportJob, bool, error) {
+	return createCustomerExportJob(userId, targetUserId, jobType, filters, false)
+}
+
+func createCustomerExportJob(userId, targetUserId int, jobType string, filters CustomerExportFilters, recheckStatement bool) (*CustomerExportJob, bool, error) {
 	if jobType != CustomerExportJobTypeConsumption && jobType != CustomerExportJobTypeUsageLogs {
 		return nil, false, ErrCustomerExportNotFound
 	}
@@ -313,7 +334,7 @@ func CreateCustomerExportJob(userId int, targetUserId int, jobType string, filte
 	}
 	activeKey := customerExportActiveKey(userId)
 	for attempt := 0; attempt < 2; attempt++ {
-		job, created, err := createCustomerExportJobOnce(userId, targetUserId, jobType, string(filtersText), activeKey, attempt > 0)
+		job, created, err := createCustomerExportJobOnce(userId, targetUserId, jobType, string(filtersText), activeKey, attempt > 0, recheckStatement)
 		if err == nil || !errors.Is(err, ErrCustomerExportStateConflict) {
 			return job, created, err
 		}
@@ -322,7 +343,7 @@ func CreateCustomerExportJob(userId int, targetUserId int, jobType string, filte
 	return nil, false, ErrCustomerExportUserBusy
 }
 
-func createCustomerExportJobOnce(userId int, targetUserId int, jobType string, filtersText string, activeKey string, lastAttempt bool) (*CustomerExportJob, bool, error) {
+func createCustomerExportJobOnce(userId int, targetUserId int, jobType string, filtersText string, activeKey string, lastAttempt, recheckStatement bool) (*CustomerExportJob, bool, error) {
 	var created *CustomerExportJob
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var existing CustomerExportJob
@@ -336,6 +357,17 @@ func createCustomerExportJobOnce(userId int, targetUserId int, jobType string, f
 				return errCustomerExportDuplicate(existing.JobID)
 			}
 			return ErrCustomerExportUserBusy
+		}
+		if recheckStatement {
+			// The identical active job may have finished since the caller's
+			// initial lookup. Return that result for object validation.
+			finished, err := findReusableCustomerStatement(tx, userId, targetUserId, filtersText)
+			if err != nil {
+				return err
+			}
+			if finished != nil {
+				return errCustomerExportDuplicate(finished.JobID)
+			}
 		}
 		jobID, err := GenerateCustomerExportJobID()
 		if err != nil {
@@ -664,9 +696,25 @@ func IsCustomerExportCancelRequested(jobID string) (bool, error) {
 // FinishCustomerExportJob 在同一主库事务中结束工作并释放容量槽与个人配额。
 // 条件更新保证幂等：旧执行器或重复完成不能覆盖终态。
 func FinishCustomerExportJob(jobID string, executor string, status CustomerExportJobStatus, errorCode string, errorMessage string, artifact *CustomerExportArtifact) error {
+	return finishCustomerExportJob(jobID, executor, status, errorCode, errorMessage, artifact, nil)
+}
+
+func FinishCustomerStatementExport(job *CustomerExportJob, executor string, artifact *CustomerExportArtifact, selection *ConsumptionSelection) error {
+	if selection == nil || artifact == nil || selection.Actor != job.UserId {
+		return ErrConsumptionScope
+	}
+	return finishCustomerExportJob(job.JobID, executor, CustomerExportJobStatusSucceeded, "", "", artifact, selection)
+}
+
+func finishCustomerExportJob(jobID string, executor string, status CustomerExportJobStatus, errorCode string, errorMessage string, artifact *CustomerExportArtifact, selection *ConsumptionSelection) error {
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if selection != nil {
+			if err := validateCustomerStatementPublication(tx, *selection); err != nil {
+				return err
+			}
+		}
 		updates := map[string]any{
 			"status":      status,
 			"active_key":  nil,

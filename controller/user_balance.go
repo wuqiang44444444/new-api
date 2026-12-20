@@ -9,6 +9,9 @@ import (
 )
 
 func GetUserBalance(c *gin.Context) {
+	if !requireAPIKeyUserQuotaQuery(c, false) {
+		return
+	}
 	quota, err := model.GetUserQuota(c.GetInt("id"), true)
 	if err != nil {
 		common.ApiError(c, err)

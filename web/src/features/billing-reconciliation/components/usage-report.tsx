@@ -102,7 +102,7 @@ export function UsageReport(props: PanelProps) {
   const selectedScope = JSON.stringify([scope, active, metric])
   const day = selected?.scope === selectedScope ? selected.day : undefined
   const admin = view === 'admin'
-  const valid = data && !incomplete(data)
+  const valid = data && !incomplete(data, metric)
   const end = valid ? (data.calendar.at(-1)?.day ?? 0) + daySeconds : scope.end
   const previous = {
     ...scope,
@@ -131,7 +131,8 @@ export function UsageReport(props: PanelProps) {
         <CoverageNote
           rebuildActor={props.rebuildActor}
           data={data}
-          summary
+          view={view}
+          summary={metric !== 'calls'}
           overview={overview}
         />
         <p>{t('No published values')}</p>
@@ -162,8 +163,8 @@ export function UsageReport(props: PanelProps) {
     old.data &&
     oldTotal.data &&
     prior != null &&
-    !incomplete(old.data) &&
-    !incomplete(oldTotal.data) &&
+    !incomplete(old.data, metric) &&
+    !incomplete(oldTotal.data, metric) &&
     old.data.snapshot === oldTotal.data.snapshot &&
     old.data.calendar.length === series.length
   )
@@ -215,6 +216,7 @@ export function UsageReport(props: PanelProps) {
         />
       )}
       {admin &&
+        !overview &&
         valid &&
         series.length > 0 &&
         value != null &&
@@ -224,7 +226,16 @@ export function UsageReport(props: PanelProps) {
             value={formatNumber(value / series.length, locale)}
           />
         )}
-      {valid && high?.value != null && (
+      {valid && high?.value != null && overview && (
+        <span className='inline-flex items-baseline gap-3 whitespace-nowrap tabular-nums'>
+          {t('Peak published day')}
+          <span>{reportDay(high.day).slice(5)}</span>
+          <strong className='text-foreground font-semibold'>
+            {fmt.format(high.value)}
+          </strong>
+        </span>
+      )}
+      {valid && high?.value != null && !overview && (
         <SummaryValue
           label={t('Peak day ({{date}})', {
             date: reportDay(high.day).slice(5),
@@ -352,7 +363,8 @@ export function UsageReport(props: PanelProps) {
       <CoverageNote
         rebuildActor={props.rebuildActor}
         data={data}
-        summary
+        view={view}
+        summary={metric !== 'calls'}
         showRange
         overview={overview}
       >
@@ -379,13 +391,15 @@ export function UsageReport(props: PanelProps) {
           {t('Only calls are counted for per-call billing.')}
         </p>
       )}
-      {total.mode !== 'per_call' && !!total.usage?.missing_usage && (
-        <p className='text-muted-foreground text-xs'>
-          {t('Only call counts were recorded for {{rows}} records.', {
-            rows: fmt.format(total.usage.missing_usage),
-          })}
-        </p>
-      )}
+      {metric !== 'calls' &&
+        total.mode !== 'per_call' &&
+        !!total.usage?.missing_usage && (
+          <p className='text-muted-foreground text-xs'>
+            {t('Only call counts were recorded for {{rows}} records.', {
+              rows: fmt.format(total.usage.missing_usage),
+            })}
+          </p>
+        )}
       {!overview &&
         Object.keys(tabs).some(
           (id) => id !== 'all' && options(id).length > 0
@@ -422,7 +436,7 @@ export function UsageReport(props: PanelProps) {
         )}
       {overview ? (
         <OverviewPanel
-          title={t('Daily trend')}
+          title={t('Usage trend')}
           metrics={
             <OverviewMetrics
               items={quick.map((k) => {
@@ -447,7 +461,7 @@ export function UsageReport(props: PanelProps) {
             <>
               <span>
                 {t(
-                  'Select a day to see its ranking. A dash means no value was recorded.'
+                  'Select a day to see its ranking. A dash means no value was recorded. Daily usage does not show minute-level peaks.'
                 )}
               </span>
               <BillingLabels row={total} />
@@ -481,7 +495,7 @@ export function UsageReport(props: PanelProps) {
         clearDay={() => setSelected(undefined)}
         compare={enabled && !day}
       />
-      {admin && (
+      {admin && !overview && (
         <details className='text-muted-foreground text-sm'>
           <summary>{t('Capacity planning')}</summary>
           {t(

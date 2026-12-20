@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query'
 import {
   fireEvent,
   render,
@@ -7,11 +11,14 @@ import {
   cleanup,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { AxiosError, AxiosHeaders } from 'axios'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
+import { toast } from 'sonner'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 
 import type { CustomerExportJobView } from '../export-api'
 import { ExportJobsDrawer } from '../export-jobs-drawer'
@@ -66,12 +73,13 @@ function jobView(
   }
 }
 
-async function mountDrawer() {
-  const i18n = createInstance().use(initReactI18next)
-  await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
-  const client = new QueryClient({
+async function mountDrawer(
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+) {
+  const i18n = createInstance().use(initReactI18next)
+  await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
   clients.push(client)
   const view = render(
     <QueryClientProvider client={client}>
@@ -91,6 +99,23 @@ it('lists jobs with their status and keeps succeeded jobs downloadable', async (
   expect(await screen.findByText('Consumption details')).toBeTruthy()
   expect(screen.getByText('Ready to download')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
+})
+
+it('discloses unconfirmed source coverage on the dates included in a statement', async () => {
+  const job = jobView({
+    report: {
+      view: 'self',
+      statement_scope: {
+        calendar: [{ day: 1788192000, status: 'published' }],
+      },
+    },
+  })
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { success: true, data: { items: [job] } },
+  })
+  await mountDrawer()
+  fireEvent.click(await screen.findByText('Included dates: 1'))
+  expect(screen.getByText(/Source coverage is unconfirmed/)).toBeVisible()
 })
 
 it('lets users cancel queued jobs but shows no download before completion', async () => {
@@ -142,50 +167,39 @@ it('surfaces failed jobs without exposing internal error details', async () => {
   expect(screen.queryByText(/storage_unavailable/)).toBeNull()
 })
 
-it('offers separate direct links for every file and refreshes expired links', async () => {
-  const popup = vi.spyOn(window, 'open')
-  const files = ['export.csv', 'export.part2.csv'].map((file_name) => ({
-    file_name,
-    url: `https://downloads.example/${file_name}`,
-    expires_at: Math.floor(Date.now() / 1000) + 600,
-    size_bytes: 2048,
-    line_count: 100,
-    sha256: 'a'.repeat(64),
-  }))
-  vi.mocked(api.get)
-    .mockResolvedValueOnce({
-      data: { success: true, data: { items: [jobView({})] } },
-    })
-    .mockResolvedValueOnce({ data: { success: true, data: { files } } })
-    .mockResolvedValueOnce({
-      data: {
-        success: true,
-        data: {
-          files: files.map((f) => ({ ...f, url: `${f.url}?refreshed` })),
-        },
-      },
-    })
-  await mountDrawer()
-  fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
-  for (const file of files) {
-    const link = await screen.findByRole('link', {
-      name: `Download ${file.file_name}`,
-    })
-    expect(link.getAttribute('href')).toBe(file.url)
-    expect(link.getAttribute('rel')).toContain('noopener')
+it('signs individual files when clicked and starts the download with the signed filename', async () => {
+  const received: string[] = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement
+  ) {
+    received.push(this.download)
+  })
+  const job = jobView({})
+  if (!job.artifact) throw new Error('Expected test artifact')
+  const part = {
+    ...job.artifact.files[0],
+    file_name: 'export.part2.csv',
   }
-  expect(popup).not.toHaveBeenCalled()
+  job.artifact.files.push(part)
+  const file = {
+    ...part,
+    file_name: 'upstream-usage-2026-09-20261220-141521-part02.csv',
+    url: 'https://downloads.example/part2',
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+  }
+  vi.mocked(api.get)
+    .mockResolvedValueOnce({ data: { success: true, data: { items: [job] } } })
+    .mockResolvedValueOnce({ data: { success: true, data: { files: [file] } } })
+  await mountDrawer()
+  expect(api.get).toHaveBeenCalledTimes(1)
   fireEvent.click(
-    screen.getByRole('button', { name: 'Refresh download links' })
+    await screen.findByRole('button', { name: 'Download export.part2.csv' })
   )
-  await waitFor(() =>
-    expect(
-      screen
-        .getByRole('link', { name: 'Download export.csv' })
-        .getAttribute('href')
-    ).toContain('?refreshed')
+  await waitFor(() => expect(received).toEqual([file.file_name]))
+  expect(api.get).toHaveBeenLastCalledWith(
+    '/api/billing/exports/cex_a/download',
+    { params: { part: 1 } }
   )
-  popup.mockRestore()
 })
 
 it('identifies the frozen customer and scope including zero IDs with keyboard access', async () => {
@@ -263,7 +277,10 @@ it('shows committed progress while statement details are queued for resources', 
   expect(screen.getByText('5 exported rows · 1 CSV files')).toBeTruthy()
 })
 
-it('does not offer expired signed URLs and lets users renew them', async () => {
+it('requests a fresh link on retry after an expired signed response', async () => {
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => {})
   const file = {
     file_name: 'export.csv',
     url: 'https://downloads.example/old',
@@ -281,30 +298,46 @@ it('does not offer expired signed URLs and lets users renew them', async () => {
       data: {
         success: true,
         data: {
-          files: [
-            {
-              ...file,
-              url: 'https://downloads.example/new',
-              expires_at: Math.floor(Date.now() / 1000) + 600,
-            },
-          ],
+          files: [{ ...file, expires_at: Math.floor(Date.now() / 1000) + 300 }],
         },
       },
     })
   await mountDrawer()
   fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
-  expect(
-    await screen.findByText('Download links expired. Refresh them to continue.')
-  ).toBeTruthy()
-  expect(screen.queryByRole('link')).toBeNull()
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Refresh download links' })
+  expect(await screen.findByText('Unable to download export.')).toBeVisible()
+  expect(click).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+})
+
+it('shows an ordinary download 503 only in the export card', async () => {
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('download-error')
+  const config = { headers: new AxiosHeaders() }
+  vi.mocked(api.get)
+    .mockResolvedValueOnce({
+      data: { success: true, data: { items: [jobView({})] } },
+    })
+    .mockRejectedValueOnce(
+      new AxiosError(
+        'Request failed with status code 503',
+        undefined,
+        config,
+        undefined,
+        {
+          status: 503,
+          statusText: 'Service Unavailable',
+          data: {},
+          headers: {},
+          config,
+        }
+      )
+    )
+  await mountDrawer(createAppQueryClient())
+  fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Unable to download export.'
   )
-  expect(
-    (
-      await screen.findByRole('link', { name: 'Download export.csv' })
-    ).getAttribute('href')
-  ).toBe('https://downloads.example/new')
+  expect(notify).not.toHaveBeenCalled()
 })
 
 it('distinguishes loading and errors from an empty export history', async () => {
@@ -366,3 +399,112 @@ it.each([
     ).toBeNull()
   }
 )
+
+it.each([
+  {
+    scenario: 'reports a failed download request and retries just that part',
+    stopped: false,
+  },
+  {
+    scenario:
+      'ignores a failure after stopping and resumes the remaining parts',
+    stopped: true,
+  },
+])('$scenario', async ({ stopped }) => {
+  const linkClick = vi
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => {})
+  const base = jobView({})
+  const artifact = base.artifact
+  if (!artifact) throw new Error('Expected test artifact')
+  const entry = artifact.files[0]
+  const files = [
+    'summary.csv',
+    'details-part-001.csv.gz',
+    'details-part-002.csv.gz',
+  ].map((file_name) => ({
+    ...entry,
+    file_name,
+  }))
+  const statement = jobView({
+    artifact: { ...artifact, files },
+    filters: {
+      ...base.filters,
+      statement: { summary_columns: [], detail_columns: [] },
+    },
+  })
+  const download = (name: string) => ({
+    data: {
+      success: true,
+      data: {
+        files: [
+          {
+            file_name: name,
+            url: 'https://objects.example/test',
+            expires_at: Math.floor(Date.now() / 1000) + 300,
+          },
+        ],
+      },
+    },
+  })
+  let rejectPart: (error: Error) => void = () => {
+    throw new Error('Expected a pending download request')
+  }
+  const pendingPart = new Promise<never>((_, reject) => {
+    rejectPart = reject
+  })
+  const partFailure =
+    'A detail download could not start. Retry that part below.'
+  vi.mocked(api.get)
+    .mockResolvedValueOnce({
+      data: { success: true, data: { items: [statement] } },
+    })
+    .mockResolvedValueOnce(download(files[1].file_name))
+    .mockReturnValueOnce(pendingPart)
+    .mockResolvedValueOnce(download(files[2].file_name))
+  const globalError = vi.fn()
+  await mountDrawer(
+    new QueryClient({
+      mutationCache: new MutationCache({ onError: globalError }),
+    })
+  )
+  const batch = await screen.findByRole('button', {
+    name: 'Download details in batches',
+  })
+  fireEvent.click(batch)
+  await waitFor(() =>
+    expect(api.get).toHaveBeenLastCalledWith(
+      '/api/billing/exports/cex_a/download',
+      { params: { part: 2 } }
+    )
+  )
+  if (stopped) {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Stop requesting downloads' })
+    )
+  }
+  rejectPart(new Error('network'))
+  await waitFor(() => expect(batch).toBeEnabled())
+  expect(linkClick).toHaveBeenCalledTimes(1)
+  expect(globalError).not.toHaveBeenCalled()
+  if (stopped) {
+    expect(screen.queryByText(partFailure)).toBeNull()
+    fireEvent.click(batch)
+  } else {
+    expect(screen.getByText(partFailure)).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Download details-part-002.csv.gz' })
+    )
+  }
+  expect(
+    await screen.findByText('Requested 2 of 2 detail downloads')
+  ).toBeVisible()
+  expect(screen.queryByText(partFailure)).toBeNull()
+  expect(linkClick).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(api.get).mock.calls.slice(1)).toEqual(
+    [1, 2, 2].map((part) => [
+      '/api/billing/exports/cex_a/download',
+      { params: { part } },
+    ])
+  )
+})

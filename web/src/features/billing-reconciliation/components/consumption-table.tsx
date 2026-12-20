@@ -20,24 +20,30 @@ export function ConsumptionTable(props: {
   ]
   columns.push({
     id: 'source',
-    header: t('Provider model'),
-    cell: ({ upstream: u }) =>
+    header: t('Request Model'),
+    cell: ({ model, upstream: u }) =>
       u && (
-        <>
-          <div>
-            {u.provider} {u.protocol}
-          </div>
-          <div>
-            #{u.channel_id} {u.host}
-          </div>
+        <div className='wrap-anywhere whitespace-normal'>
+          <div>{model || '—'}</div>
+          {u.provider && u.provider !== model && (
+            <small className='text-muted-foreground block'>
+              {t('Provider model')} · {u.provider}
+            </small>
+          )}
+          <small className='text-muted-foreground block'>
+            {[u.channel_name, u.channel_id && `#${u.channel_id}`, u.host]
+              .filter(Boolean)
+              .join(' · ')}
+          </small>
           {u.address?.startsWith('http') && (
             <small className='text-muted-foreground block'>
               {t('Historical address')} · {u.address}
             </small>
           )}
           {u.test && t('Test traffic')}
-          {u.receipt_status === 'pending' && t('Usage pending confirmation')}
-        </>
+          {u.receipt_status === 'pending' &&
+            t('Upstream receipts not returned')}
+        </div>
       ),
   })
   columns.push({

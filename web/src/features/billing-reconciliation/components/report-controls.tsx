@@ -6,7 +6,7 @@ import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-import type { ReportPage, ReportQuery } from '../consumption'
+import type { ReportPage, ReportQuery, ReportView } from '../consumption'
 import { pendingSettlements } from '../measures'
 import { daySeconds, periodLabel, reportDay } from '../report-scope'
 import type { useReport } from '../use-report'
@@ -126,15 +126,15 @@ function CoverageDates(props: {
 export function CoverageNote({
   overview = false,
   rebuildActor,
-  pendingInMetrics = false,
   data,
+  view,
   summary = false,
   showRange = false,
   children,
 }: {
   data: ReportPage
+  view: ReportView
   rebuildActor?: number
-  pendingInMetrics?: boolean
   overview?: boolean
   summary?: boolean
   showRange?: boolean
@@ -191,9 +191,12 @@ export function CoverageNote({
             })
     }
   }
-  const pending = summary
-    ? pendingSettlements(data)
-    : data.calendar.reduce((a, d) => a + (d.unassigned ?? 0), 0)
+  let pending = 0
+  if (view !== 'upstream') {
+    pending = summary
+      ? pendingSettlements(data)
+      : data.calendar.reduce((a, d) => a + (d.unassigned ?? 0), 0)
+  }
   const months = [
     ...new Set(
       gaps.filter((d) => d.source_gap).map((d) => reportDay(d.day).slice(0, 7))
@@ -212,7 +215,9 @@ export function CoverageNote({
           <CoverageDates
             overview
             onRebuild={rebuildActor ? setSelected : undefined}
-            complete={!gaps.length && !waiting.length && !rebuilds.length}
+            complete={
+              !gaps.length && !waiting.length && !rebuilds.length && !pending
+            }
             days={valid}
             status={(d) => (hasGap(d) ? status(d) : t('Published'))}
             label={
@@ -301,7 +306,15 @@ export function CoverageNote({
           }
         />
       )}
-      {pending > 0 && (!pendingInMetrics || !data.published) && (
+      {data.rows.length === 0 &&
+        valid.some((day) => !day.gap && !day.source_complete) && (
+          <p>
+            {t(
+              'No records were found in the available sources. Coverage is unconfirmed.'
+            )}
+          </p>
+        )}
+      {pending > 0 && (
         <p>{t('Awaiting billing results: {{count}}', { count: pending })}</p>
       )}
     </div>

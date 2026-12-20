@@ -158,15 +158,36 @@ fi
 postgres_service=postgres
 postgres_database=yuan_gateway_dev
 postgres_application=yuan-gateway-dev
-if [[ $# == 1 && "$1" == cn ]]; then
+backend_build_tags=yuan_gateway_local_dev
+cn_mode=false
+fast_reports=false
+for arg in "$@"; do
+  case "$arg" in
+    cn)
+      if [[ "$cn_mode" == false ]]; then
+        cn_mode=true
+        continue
+      fi
+      ;;
+    --fast-reports)
+      if [[ "$fast_reports" == false ]]; then
+        fast_reports=true
+        continue
+      fi
+      ;;
+  esac
+  echo "用法：./start.sh [cn] [--fast-reports]，或 ./start.sh --redis-only" >&2
+  exit 1
+done
+if [[ "$cn_mode" == true ]]; then
   backend_timeout=$STARTUP_TIMEOUT
   postgres_service=postgres-cn
   postgres_database=yuan_gateway_dev_cn
   postgres_application=yuan-gateway-dev-cn
   export MONTH_ARCHIVE_PATH="${MONTH_ARCHIVE_PATH:-$ROOT_DIR/data/cn-history/months.sqlite}"
-elif (( $# != 0 )); then
-  echo "用法：./start.sh [cn | --redis-only]" >&2
-  exit 1
+fi
+if [[ "$fast_reports" == true ]]; then
+  backend_build_tags+=,yuan_gateway_fast_reports
 fi
 
 require_command bun
@@ -251,10 +272,13 @@ set -m
 prepare_frontend
 
 echo "正在启动后端，端口：$BACKEND_PORT"
+if [[ "$fast_reports" == true ]]; then
+  echo "本地日报快速模式已启用（轮间等待 0 秒，每批最多 100 条）"
+fi
 (
   cd "$ROOT_DIR"
   export SQL_DSN
-  exec env PORT="$BACKEND_PORT" go run -tags yuan_gateway_local_dev .
+  exec env PORT="$BACKEND_PORT" go run -tags "$backend_build_tags" .
 ) >>"$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
 

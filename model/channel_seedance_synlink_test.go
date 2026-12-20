@@ -35,6 +35,8 @@ func TestSynlinkChannelModelMappingAndHostedProjection(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(encoded), providerModel)
 		assert.NotContains(t, string(encoded), "synlink_video_v1")
+		assert.NotContains(t, string(encoded), `"draft"`)
+		assert.NotContains(t, string(encoded), `"draft_task"`)
 	}
 	channel.ModelMapping = common.GetPointer(`{"synlink-customer":"doubao-seedance-2-0-mini-260615-max"}`)
 	require.Error(t, validateSeedancePublishedChannelConfiguration(DB, channel))

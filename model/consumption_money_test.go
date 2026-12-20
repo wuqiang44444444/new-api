@@ -3,9 +3,37 @@ package model
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestConsumptionSubscriptionUsesRecordedDeduction(t *testing.T) {
+	log, _ := consumptionTestLog(t, 1, 1, 25)
+	for _, tc := range []struct {
+		name, other string
+		want        int64
+	}{
+		{"capped", `{"billing_source":"subscription","subscription_consumed":10,"admin_info":{"statement_original_quota":30}}`, 10},
+		{"explicit zero", `{"billing_source":"subscription","subscription_consumed":0,"admin_info":{"statement_original_quota":30}}`, 0},
+		{"historical", `{"billing_source":"subscription","admin_info":{"statement_original_quota":30}}`, 25},
+		{"wallet", `{"billing_source":"wallet","subscription_consumed":10,"admin_info":{"statement_original_quota":30}}`, 25},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log.Other = tc.other
+			fact, err := (consumptionLogRow{Log: log}).fact(3, nil)
+			require.NoError(t, err)
+			require.NotNil(t, fact)
+			assert.Equal(t, &tc.want, fact.Line.FinalQuota)
+			assert.Equal(t, common.GetPointer(int64(30)), fact.Line.OriginalQuota)
+		})
+	}
+	log.Other = `{"billing_source":"subscription","subscription_consumed":0,"stream_status":{"end_reason":"client_gone"}}`
+	fact, err := (consumptionLogRow{Log: log}).fact(3, nil)
+	require.NoError(t, err)
+	require.NotNil(t, fact, "reporting a recorded zero preserves a previously counted identity")
+	assert.Equal(t, common.GetPointer(int64(0)), fact.Line.FinalQuota)
+}
 
 func TestConsumptionQuotaMissingAndZero(t *testing.T) {
 	ctx, db, _, s := consumptionDayFixture(t, "parallel")

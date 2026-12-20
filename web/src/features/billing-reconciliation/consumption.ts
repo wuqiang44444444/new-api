@@ -1,5 +1,6 @@
 import { api } from '@/lib/api'
 
+import type { StatementColumns } from './statement-columns'
 import type { ApiResponse } from './types'
 
 export type ReportView = 'self' | 'admin' | 'upstream'
@@ -49,6 +50,7 @@ export type Coverage = {
   rebuild_failure?: 'coverage' | 'unavailable'
   day: number
   source_gap?: 'partial'
+  source_complete?: boolean
   status: 'not_started' | 'building' | 'published'
   unassigned?: number
   gap?: boolean
@@ -105,6 +107,7 @@ export type ReportRow = {
   upstream?: {
     receipt_status?: 'pending' | 'included'
     channel_id?: number
+    channel_name?: string
     address_id?: number
     host?: string
     address?: string
@@ -152,13 +155,16 @@ export const loadConsumption: ReportLoader = async (view, params, signal) => {
 export async function submitConsumption(
   view: ReportView,
   params: ReportQuery,
-  language: string
+  language: string,
+  columns?: StatementColumns | { detail_columns: string[] }
 ) {
+  const format =
+    columns && ('summary_columns' in columns ? 'statement' : 'detail')
   const { data } = await api.post<ApiResponse<{ job_id: string }>>(
     `${paths[view]}/exports`,
-    null,
+    columns ?? null,
     {
-      params,
+      params: format ? { ...params, format } : params,
       headers: { 'Accept-Language': language },
     }
   )

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -142,6 +143,23 @@ func TestConsumptionStartupRecovery(t *testing.T) {
 		return id
 	}
 	prior := oid("logs")
+	// This reader is compatible with the copy's initial SHARE lock. It
+	// prevents only the final switch to ACCESS EXCLUSIVE.
+	reader := db.Begin()
+	require.NoError(t, reader.Error)
+	t.Cleanup(func() { reader.Rollback() })
+	require.NoError(t, reader.Exec("LOCK TABLE logs IN ACCESS SHARE MODE").Error)
+	var conflict *pgconn.PgError
+	require.ErrorAs(t, start(), &conflict)
+	assert.Equal(t, "55P03", conflict.Code)
+	assert.Equal(t, prior, oid("logs"))
+	assert.False(t, db.Migrator().HasTable("logs_month_candidate"))
+	assert.False(t, db.Migrator().HasTable("logs_prior"))
+	var retained Log
+	require.NoError(t, db.Take(&retained).Error)
+	assert.Equal(t, original, retained)
+	require.NoError(t, reader.Rollback().Error)
+
 	leaf := "consumption_details_" + now.Format("200601")
 	require.NoError(t, db.Exec("CREATE TABLE "+leaf+" (id bigint)").Error)
 	require.Error(t, start())

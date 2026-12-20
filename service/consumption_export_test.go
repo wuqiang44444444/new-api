@@ -25,7 +25,10 @@ import (
 )
 
 // The object exists, but the worker never acknowledged the PUT.
-type interruptedConsumptionStore struct{ *stubExportStore }
+type interruptedConsumptionStore struct {
+	*stubExportStore
+	afterFiles int
+}
 
 func (s *stubExportStore) ExportCreateFile(ctx context.Context, key, mime, path string, size int64) error {
 	if _, ok := s.uploaded[key]; ok {
@@ -37,7 +40,10 @@ func (s interruptedConsumptionStore) ExportCreateFile(ctx context.Context, key, 
 	if err := s.stubExportStore.ExportPutFile(ctx, key, mime, path, size); err != nil {
 		return err
 	}
-	return context.Canceled
+	if len(s.uploaded) >= s.afterFiles {
+		return context.Canceled
+	}
+	return nil
 }
 
 // A published projection with no online logs, prices or legacy reports.
@@ -103,17 +109,37 @@ func TestConsumptionDelivery(t *testing.T) {
 		}
 		fields = append(fields, value+" AS customer_"+col)
 	}
-	require.NoError(t, db.Exec("CREATE VIEW consumption_daily AS SELECT 80 AS final_quota, 100 AS original_quota, NULL AS storage_quota,"+strings.Join(fields, ",")).Error)
+	require.NoError(t, db.Exec("CREATE VIEW consumption_daily AS SELECT 80 AS final_quota, 100 AS original_quota, NULL AS storage_quota, 0 AS customer_name_id,"+strings.Join(fields, ",")).Error)
 
 	displayType := operation_setting.GetGeneralSetting().QuotaDisplayType
 	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
 	t.Cleanup(func() { operation_setting.GetGeneralSetting().QuotaDisplayType = displayType })
+	require.NoError(t, db.Create(&model.User{Id: 9, Username: "admin", AffCode: "admin", Status: common.UserStatusEnabled, Role: common.RoleAdminUser}).Error)
+	t.Run("admin customer billing rank uses the account display name", func(t *testing.T) {
+		require.NoError(t, db.Model(&model.User{}).Where("id = ?", 7).Update("display_name", "Customer Studio").Error)
+		t.Cleanup(func() {
+			assert.NoError(t, db.Model(&model.User{}).Where("id = ?", 7).Update("display_name", "").Error)
+		})
+		rank := model.ConsumptionFilter{View: "admin", Start: day, End: day + 86400, Group: "rank"}
+		_, err := ReadConsumptionReport(ctx, r, 7, rank, now, 1, 25, "")
+		require.ErrorIs(t, err, model.ErrConsumptionScope)
+		page, err := ReadConsumptionReport(ctx, r, 9, rank, now, 1, 25, "")
+		require.NoError(t, err)
+		require.Len(t, page.Rows, 1)
+		assert.Equal(t, 7, page.Rows[0].UserID)
+		assert.Equal(t, "Customer Studio", page.Rows[0].Customer)
+	})
 	page, err := ReadConsumptionReport(ctx, r, 7, f, now, 1, 25, "")
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	require.Len(t, page.Rows[0].Charge.Amounts, 1)
 	assert.Equal(t, "0.00016", *page.Rows[0].Charge.Amounts[0].Final)
 	assert.Equal(t, "USD", page.Rows[0].Charge.Amounts[0].Currency)
+	quotaPerUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 0
+	_, displayErr := ReadConsumptionReport(ctx, r, 7, f, now, 1, 25, "")
+	common.QuotaPerUnit = quotaPerUnit
+	require.ErrorIs(t, displayErr, ErrConsumptionDisplayUnavailable)
 	state, err := StartConsumptionExport(ctx, r, 7, f, now+86400, "en")
 	require.NoError(t, err)
 	t.Run("export reads while online pool is occupied", func(t *testing.T) {
@@ -144,7 +170,7 @@ func TestConsumptionDelivery(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 4)
 	assert.Contains(t, rows[2][2], "not_started")
-	for k, v := range map[string]string{"Currency": "USD", "Amount paid": "0.00016", "Recorded Write · 1h": "0", "Recorded Cache read tokens": "10", "Recorded Write · 5m": ""} {
+	for k, v := range map[string]string{"Currency": "USD", "Amount due": "0.00016", "Recorded Write · 1h": "0", "Recorded Cache read tokens": "10", "Recorded Write · 5m": ""} {
 		pos := slices.Index(rows[0], k)
 		require.NotEqual(t, -1, pos, k)
 		assert.Equal(t, v, rows[3][pos], k)
@@ -167,6 +193,9 @@ func TestConsumptionDelivery(t *testing.T) {
 	require.NoError(t, db.Create(&model.CustomerExportSlot{ID: 1}).Error)
 	require.NoError(t, db.Exec("CREATE TABLE consumption_progresses(id INTEGER,first_day INTEGER)").Error)
 	require.NoError(t, db.Exec("INSERT INTO consumption_progresses VALUES(1,?)", day).Error)
+	t.Run("customer statement generates, downloads and reuses the frozen statement", func(t *testing.T) {
+		testCustomerStatementDelivery(t, ctx, db, day, fields, worker.policy)
+	})
 	t.Run("scheduler scope and sealed download", func(t *testing.T) {
 		oldDB, oldStore := model.DB, customerExportStoreOverride
 		store := &stubExportStore{uploaded: map[string][]byte{}}
@@ -182,7 +211,7 @@ func TestConsumptionDelivery(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
 		require.Equal(t, job.JobID, claimed.JobID)
-		customerExportStoreOverride = interruptedConsumptionStore{store}
+		customerExportStoreOverride = interruptedConsumptionStore{stubExportStore: store, afterFiles: 1}
 		_, err = executeConsumptionExport(ctx, claimed, filters, t.TempDir(), worker.policy)
 		require.ErrorIs(t, err, ErrCustomerExportStorageUnavailable)
 		require.Len(t, store.uploaded, 1)
@@ -209,13 +238,19 @@ func TestConsumptionDelivery(t *testing.T) {
 		require.ErrorIs(t, CheckConsumptionDownload(ctx, 8, result), model.ErrConsumptionScope)
 		a := result.DecodeArtifact()
 		require.Len(t, a.Files, 1)
+		assert.EqualValues(t, 1, a.LineCount)
+		assert.EqualValues(t, 3, a.Files[0].LineCount)
 		assert.Equal(t, data, store.uploaded[a.Files[0].ObjectKey])
 		store.uploaded[pending.ObjectKey] = replaced
 		require.ErrorIs(t, CheckConsumptionDownload(ctx, 7, result), model.ErrConsumptionChanged)
+		first := 0
+		require.ErrorIs(t, CheckConsumptionDownloadPart(ctx, 8, result, &first), model.ErrConsumptionScope)
+		require.ErrorIs(t, CheckConsumptionDownloadPart(ctx, 7, result, &first), model.ErrConsumptionChanged)
 		require.ErrorIs(t, deleteExportFile(ctx, store, result.JobID, result.JobType, pending), model.ErrConsumptionChanged)
 		assert.Equal(t, replaced, store.uploaded[pending.ObjectKey])
 		require.ErrorIs(t, deleteExportFile(ctx, store, "different", result.JobType, pending), model.ErrConsumptionScope)
 		store.uploaded[pending.ObjectKey] = original
+		require.NoError(t, CheckConsumptionDownloadPart(ctx, 7, result, &first))
 		a.Files[0].ObjectKey = "other-object"
 		raw, err := common.Marshal(a)
 		require.NoError(t, err)
@@ -275,11 +310,180 @@ func TestConsumptionDelivery(t *testing.T) {
 	t.Run("revised upstream export cannot silently switch channel groups", func(t *testing.T) {
 		require.NoError(t, db.Migrator().CreateTable(&model.Channel{}, &model.ProviderURLGroupDisplayName{}))
 		require.NoError(t, db.Exec("ALTER TABLE consumption_revisions ADD COLUMN upstream_revision INTEGER DEFAULT 0").Error)
-		require.NoError(t, db.Create(&model.User{Id: 9, Username: "admin", AffCode: "admin", Status: common.UserStatusEnabled, Role: common.RoleAdminUser}).Error)
-		require.NoError(t, db.Create(&model.Channel{Id: 3, BaseURL: common.GetPointer("https://one.example")}).Error)
+		require.NoError(t, db.Create(&model.Channel{Id: 3, Name: "Current channel", BaseURL: common.GetPointer("https://one.example")}).Error)
+		require.NoError(t, db.Create(&model.ProviderURLGroupDisplayName{Id: 5, URLKey: "https://one.example/v1"}).Error)
 		scope := model.ConsumptionFilter{View: "upstream", Start: day, End: day + 86400, Group: "detail", Host: "one.example"}
 		original, err := StartConsumptionExport(ctx, r, 9, scope, now, "en")
 		require.NoError(t, err)
+		t.Run("upstream details expose model names without customer or charge fields", func(t *testing.T) {
+			page, err := ReadConsumptionReport(ctx, r, 9, scope, now, 1, 25, "")
+			require.NoError(t, err)
+			require.Len(t, page.Rows, 2)
+			row := page.Rows[0]
+			require.NotNil(t, row.Upstream)
+			assert.Equal(t, "sample-model", row.Model)
+			assert.Equal(t, "provider-model", row.Upstream.Provider)
+			assert.Equal(t, "Current channel", row.Upstream.ChannelName)
+			assert.Zero(t, row.UserID)
+			assert.Empty(t, row.TokenName)
+			assert.Nil(t, row.Charge)
+		})
+		t.Run("selected upstream and all-customer CSV columns", func(t *testing.T) {
+			_, err := SubmitConsumptionDetailExport(ctx, 9, scope, "en", "snapshot", []string{"customer_name"})
+			require.ErrorIs(t, err, ErrCustomerExportInvalidRequest)
+
+			readPart := func(state ConsumptionExport, options []string) [][]string {
+				t.Helper()
+				exporter := worker
+				exporter.detailColumns = &options
+				_, _, path, err := exporter.WritePart(ctx, 9, state, t.TempDir())
+				require.NoError(t, err)
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), customerExportCsvBOM))).ReadAll()
+				require.NoError(t, err)
+				return rows
+			}
+			upstream := readPart(original, []string{})
+			require.Len(t, upstream, 4)
+			for _, label := range []string{"Request type", "Customer ID", "Customer", "Charge", "Price expression"} {
+				assert.NotContains(t, upstream[0], label)
+			}
+			for key, value := range map[string]string{
+				"Date": "2025-12-31", "Channel": "3", "Domain / IP": "one.example", "Historical address": "https://one.example/v1",
+				"Provider model": "provider-model", "Protocol": "openai", "Test traffic": "false", "Usage status": "Recorded",
+				"Upstream completion (Unix)": "1767110402", "Upstream calls": "1", "Upstream Input tokens": "234", "Upstream Cache read": "0",
+			} {
+				pos := slices.Index(upstream[0], key)
+				require.NotEqual(t, -1, pos, key)
+				assert.Equal(t, value, upstream[2][pos], key)
+			}
+			withRequestType := readPart(original, []string{"request_type"})
+			requestType := slices.Index(withRequestType[0], "Request type")
+			require.NotEqual(t, -1, requestType)
+			assert.Equal(t, "Regular", withRequestType[2][requestType])
+
+			allScope := model.ConsumptionFilter{View: "admin", Start: day, End: day + 86400, Group: "detail"}
+			all, err := StartConsumptionExport(ctx, r, 9, allScope, now, "en")
+			require.NoError(t, err)
+			customers := readPart(all, []string{"cache_read"})
+			require.Len(t, customers, 3)
+			assert.Equal(t, []string{"Billing date", "Event time", "Reference", "Model", "Key", "Billing mode", "Unit", "Currency", "Amount due", "Customer ID", "Customer", "Cache read"}, customers[0])
+			assert.Equal(t, []string{"0.00016", "7", "historical customer", "10"}, customers[1][8:])
+			assert.Equal(t, []string{"0", "7", "historical customer", "0"}, customers[2][8:])
+
+			t.Run("export counts consumption rows across staged and completed checkpoints", func(t *testing.T) {
+				oldDB, oldStore := model.DB, customerExportStoreOverride
+				store := &stubExportStore{uploaded: map[string][]byte{}}
+				model.DB, customerExportStoreOverride = db, store
+				t.Cleanup(func() { model.DB, customerExportStoreOverride = oldDB, oldStore })
+				allScope.End += 2 * 86400
+				preview, err := ReadConsumptionReport(ctx, r, 9, allScope, common.GetTimestamp(), 1, 25, "")
+				require.NoError(t, err)
+				require.Len(t, preview.Calendar, 3)
+				job, err := SubmitConsumptionDetailExport(ctx, 9, allScope, "en", preview.Snapshot, []string{"cache_read"})
+				require.NoError(t, err)
+				claimed, err := model.ClaimConsumptionExport("detail-worker", common.GetTimestamp()+300, 0)
+				require.NoError(t, err)
+				require.NotNil(t, claimed)
+				require.Equal(t, job.JobID, claimed.JobID)
+				policy := worker.policy
+				policy.partRows = 1
+				filters, err := claimed.DecodeFilters()
+				require.NoError(t, err)
+				customerExportStoreOverride = interruptedConsumptionStore{stubExportStore: store, afterFiles: 2}
+				_, err = executeConsumptionExport(ctx, claimed, filters, t.TempDir(), policy)
+				require.ErrorIs(t, err, ErrCustomerExportStorageUnavailable)
+				customerExportStoreOverride = store
+				claimed, err = model.GetCustomerExportJob(job.JobID)
+				require.NoError(t, err)
+				checkpoint := claimed.DecodeArtifact()
+				require.NotNil(t, checkpoint)
+				require.Len(t, checkpoint.Files, 2)
+				require.EqualValues(t, 1, checkpoint.LineCount)
+				checkpoint.LineCount = -2 // Older workers subtracted three calendar entries per part.
+				require.NoError(t, model.SaveCustomerExportArtifact(ctx, claimed.JobID, claimed.Executor, checkpoint, false))
+				claimed, err = model.GetCustomerExportJob(job.JobID)
+				require.NoError(t, err)
+				artifact, err := executeConsumptionExport(ctx, claimed, filters, t.TempDir(), policy)
+				require.NoError(t, err)
+				require.EqualValues(t, 2, artifact.LineCount)
+
+				// Simulate a restart after the last file was checkpointed but before publication.
+				claimed, err = model.GetCustomerExportJob(job.JobID)
+				require.NoError(t, err)
+				checkpoint = claimed.DecodeArtifact()
+				require.NotNil(t, checkpoint)
+				checkpoint.LineCount = -4
+				require.NoError(t, model.SaveCustomerExportArtifact(ctx, claimed.JobID, claimed.Executor, checkpoint, true))
+				claimed, err = model.GetCustomerExportJob(job.JobID)
+				require.NoError(t, err)
+				runCustomerExportJob(ctx, claimed, "detail-worker", &customerExportPressureTracker{statementPolicy: policy})
+				result, err := model.GetCustomerExportJob(job.JobID)
+				require.NoError(t, err)
+				require.Equal(t, model.CustomerExportJobStatusSucceeded, result.Status, result.ErrorCode)
+				artifact = result.DecodeArtifact()
+				require.NotNil(t, artifact)
+				require.Len(t, artifact.Files, 2)
+				for i, file := range artifact.Files {
+					body := string(store.uploaded[file.ObjectKey])
+					rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, customerExportCsvBOM))).ReadAll()
+					require.NoError(t, err)
+					require.Len(t, rows, 2)
+					assert.Equal(t, []string{"0.00016", "0"}[i], rows[1][8])
+					assert.EqualValues(t, 1, file.LineCount)
+				}
+				assert.EqualValues(t, 2, artifact.LineCount)
+				assert.EqualValues(t, 2, result.DecodeProgress().Written)
+
+				// An already delivered export can carry the old erroneous aggregate.
+				artifact.LineCount = -4
+				progress := result.DecodeProgress()
+				progress.Scanned, progress.Matched, progress.Written = -4, -4, -4
+				raw, err := common.Marshal(artifact)
+				require.NoError(t, err)
+				result.Artifact = string(raw)
+				raw, err = common.Marshal(progress)
+				require.NoError(t, err)
+				result.Progress = string(raw)
+				view := result.ToView()
+				require.NotNil(t, view.Artifact)
+				assert.EqualValues(t, 2, view.Artifact.LineCount)
+				assert.EqualValues(t, 2, view.Progress.Written)
+			})
+		})
+		t.Run("confirmed detail rejects changed days without selecting newly published dates", func(t *testing.T) {
+			oldDB, oldStore := model.DB, customerExportStoreOverride
+			store := &stubExportStore{uploaded: map[string][]byte{}}
+			model.DB, customerExportStoreOverride = db, store
+			t.Cleanup(func() { model.DB, customerExportStoreOverride = oldDB, oldStore })
+			secondDay := day + 86400
+			for _, view := range []string{"upstream", "admin"} {
+				t.Run(view, func(t *testing.T) {
+					filter := model.ConsumptionFilter{View: view, Start: day, End: day + 2*86400, Group: "detail"}
+					preview, err := ReadConsumptionReport(ctx, r, 9, filter, common.GetTimestamp(), 1, 25, "")
+					require.NoError(t, err)
+					require.Equal(t, 1, preview.Published)
+					job, err := SubmitConsumptionDetailExport(ctx, 9, filter, "en", preview.Snapshot, []string{})
+					require.NoError(t, err)
+					claimed, err := model.ClaimConsumptionExport("confirmed-worker", common.GetTimestamp()+300, 0)
+					require.NoError(t, err)
+					require.NotNil(t, claimed)
+					require.Equal(t, job.JobID, claimed.JobID)
+					require.NoError(t, db.Exec("INSERT INTO consumption_days VALUES(?,0,?)", secondDay, common.GetTimestamp()).Error)
+					t.Cleanup(func() { require.NoError(t, db.Exec("DELETE FROM consumption_days WHERE day=?", secondDay).Error) })
+					require.NoError(t, db.Exec("UPDATE consumption_revisions SET revision=revision+1 WHERE day=?", day).Error)
+
+					runCustomerExportJob(ctx, claimed, "confirmed-worker", &customerExportPressureTracker{statementPolicy: worker.policy})
+					result, err := model.GetCustomerExportJob(job.JobID)
+					require.NoError(t, err)
+					require.Equal(t, model.CustomerExportJobStatusFailed, result.Status)
+					assert.Equal(t, "report_changed", result.ErrorCode)
+					assert.Equal(t, job.Filters, result.Filters)
+					assert.Empty(t, store.uploaded)
+				})
+			}
+		})
 		require.NoError(t, db.Model(&model.Channel{}).Where("id=3").Update("base_url", "https://two.example").Error)
 		require.NoError(t, db.Exec("UPDATE consumption_revisions SET upstream_revision=1").Error)
 		filters := model.CustomerExportFilters{Consumption: &original.Selection, Language: "en"}
@@ -310,7 +514,7 @@ func TestConsumptionCSVUnpaired(t *testing.T) {
 		assert.Equal(t, "https://previous.example/v1", values[slices.Index(keys, "Historical address")])
 		assert.NotContains(t, keys, "Customer")
 		assert.NotContains(t, keys, "Key")
-		assert.NotContains(t, keys, "Amount paid")
+		assert.NotContains(t, keys, "Amount due")
 		assert.NotContains(t, values, "' =formula")
 		customerKeys, customerValues := reportLanguage("en").record(row, false, true)
 		assert.Equal(t, "' =formula", customerValues[slices.Index(customerKeys, "Customer")])
@@ -360,9 +564,9 @@ func TestConsumptionCSVKeepsRecordedCurrencies(t *testing.T) {
 	require.NoError(t, common.UnmarshalJsonStr(`{"charge":{"amounts":[{"currency":"CNY","final":"0","original":null},{"currency":"USD","final":"0.000000000000000001","original":"1.05"}]}}`, &row))
 	keys, values := reportLanguage("en").record(row, false, false)
 	for column, want := range map[string]string{
-		"Currency":               "CNY; USD",
-		"Amount paid":            "0 CNY; 0.000000000000000001 USD",
-		"Amount before discount": "1.05 USD",
+		"Currency":   "CNY; USD",
+		"Amount due": "0 CNY; 0.000000000000000001 USD",
+		"Amount before discount (defaults to amount due if missing)": "1.05 USD",
 	} {
 		index := slices.Index(keys, column)
 		require.NotEqual(t, -1, index, column)
@@ -374,7 +578,7 @@ func TestConsumptionDetailCSV(t *testing.T) {
 	row := model.ConsumptionRow{}
 	require.NoError(t, common.UnmarshalJsonStr(`{"charge":{"amounts":[{"currency":"CNY","final":"2.24"}],"expression":"  p * 2  "}}`, &row))
 	keys, values := reportLanguage("zh").record(row, false, true)
-	assert.Equal(t, "2.24", values[slices.Index(keys, "实付金额")])
+	assert.Equal(t, "2.24", values[slices.Index(keys, "应付金额")])
 	assert.Equal(t, "CNY", values[slices.Index(keys, "币种")])
 	assert.Equal(t, row.Charge.Expression, values[slices.Index(keys, "价格表达式")])
 	assert.Empty(t, values[slices.Index(keys, "合同折扣")])
@@ -409,7 +613,7 @@ func TestConsumptionDetailCSV(t *testing.T) {
 	keys, values = reportLanguage("zh").record(storage, false, true)
 	assert.Equal(t, "2026-12-18 01:00:00", values[slices.Index(keys, "计费小时（北京时间）")])
 	assert.Empty(t, values[slices.Index(keys, "完成时间（Unix）")])
-	assert.Equal(t, "0", values[slices.Index(keys, "实付金额")])
+	assert.Equal(t, "0", values[slices.Index(keys, "应付金额")])
 	keys, _ = reportLanguage("en").record(storage, true, true)
 	assert.NotContains(t, keys, "Billing hour (Beijing time)")
 }

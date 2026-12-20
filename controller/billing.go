@@ -23,6 +23,9 @@ func GetSubscription(c *gin.Context) {
 			usedQuota = token.UsedQuota
 		}
 	} else {
+		if !requireAPIKeyUserQuotaQuery(c, true) {
+			return
+		}
 		userId := c.GetInt("id")
 		remainQuota, err = model.GetUserQuota(userId, false)
 		if err == nil {
@@ -83,6 +86,9 @@ func GetUsage(c *gin.Context) {
 			quota = token.UsedQuota
 		}
 	} else {
+		if !requireAPIKeyUserQuotaQuery(c, true) {
+			return
+		}
 		userId := c.GetInt("id")
 		quota, err = model.GetUserUsedQuota(userId)
 	}

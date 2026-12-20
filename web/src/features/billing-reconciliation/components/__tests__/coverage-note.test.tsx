@@ -15,6 +15,7 @@ it('shows queued and calculating days as wrapping chips that expand independentl
     <I18nextProvider i18n={i18n}>
       <CoverageNote
         overview
+        view='self'
         data={{
           calendar: [
             { day: start, status: 'published' },
@@ -53,6 +54,7 @@ it('keeps an unpublished month with incomplete sources collapsed and wraps its d
     <I18nextProvider i18n={i18n}>
       <CoverageNote
         overview
+        view='self'
         data={{
           calendar: Array.from({ length: 31 }, (_, index) => ({
             day: start + 86400 * index,

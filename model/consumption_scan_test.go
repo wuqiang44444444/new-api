@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -45,6 +47,82 @@ func TestConsumptionSupplement(t *testing.T) {
 	h, err = w.next(ctx, day+2*86400, now)
 	require.NoError(t, err)
 	assert.Zero(t, h.Day)
+}
+
+func TestConsumptionAdaptiveBatchSupplementResumes(t *testing.T) {
+	ctx, db, w, s := consumptionDayFixture(t, "parallel")
+	day := s.day
+	firstLimit, nextLimit := 50, 25
+	if FastLocalConsumptionReports {
+		firstLimit, nextLimit = 100, 100
+	}
+	job := BatchJob{Id: "a", UserId: 7, AppID: 3, ChannelId: 2, PublicModel: "batch", UpstreamStatus: "completed", CompletedAt: day + 10, SettleState: BatchSettleSettled}
+	require.NoError(t, db.Create(&job).Error)
+	lines := make([]BatchJobLine, 0, firstLimit)
+	for id := 1; id <= firstLimit; id++ {
+		lines = append(lines, BatchJobLine{Id: int64(id), JobId: job.Id, CustomId: strconv.Itoa(id), Status: "completed", FinalQuota: 10})
+	}
+	require.NoError(t, db.Create(&lines).Error)
+	require.NoError(t, w.build(ctx, day, day+billingReportDaySeconds+dailyReportCloseDelay, readConsumptionPage))
+	var initial consumptionDay
+	require.NoError(t, db.Where("day=?", day).Take(&initial).Error)
+	require.Positive(t, initial.PublishedAt)
+
+	job.Id = "b"
+	require.NoError(t, db.Create(&job).Error)
+	require.NoError(t, db.Create(&[]BatchJobLine{
+		{Id: int64(firstLimit + 1), JobId: "a", CustomId: "late-a", Status: "completed", FinalQuota: 30},
+		{Id: int64(firstLimit + 2), JobId: "b", CustomId: "late-b", Status: "completed", FinalQuota: 40},
+	}).Error)
+	require.NoError(t, db.Model(&BatchJobLine{}).Where("id=?", 1).Update("final_quota", 99).Error)
+
+	rate := 50
+	ctx = WithDailyReportWorkerBudget(ctx, func(c context.Context) error { return c.Err() },
+		func(c context.Context, _ int) error { return c.Err() }, func() int { return rate })
+	wantCursor := consumptionCursor{Reference: "a", RowID: int64(firstLimit)}
+	var batchLimits []int
+	pause := true
+	read := func(c context.Context, h consumptionDay, limit int) (consumptionPage, error) {
+		page, err := readConsumptionPage(c, h, limit)
+		if h.Source == consumptionBatches && err == nil {
+			batchLimits = append(batchLimits, limit)
+			rate = 25
+			if pause && h.Cursor == wantCursor {
+				require.Len(t, page.Rows, 1)
+				pause = false
+				PauseBillingStatements()
+			}
+		}
+		return page, err
+	}
+	now := day + consumptionSupplementDelay
+	// Start after yesterday so this pass selects the due supplement.
+	first := day + 2*billingReportDaySeconds
+	require.ErrorIs(t, w.build(ctx, first, now, read), ErrBillingStatementMaintenanceActive)
+	assert.Equal(t, []int{firstLimit, nextLimit}, batchLimits)
+	var checkpoint consumptionDay
+	require.NoError(t, db.Where("day=?", day).Take(&checkpoint).Error)
+	assert.Equal(t, consumptionBatches, checkpoint.Source)
+	assert.Equal(t, wantCursor, checkpoint.Cursor)
+	assert.Equal(t, initial.PublishedAt, checkpoint.PublishedAt)
+	var count int64
+	require.NoError(t, db.Model(&consumptionDetail{}).Count(&count).Error)
+	assert.EqualValues(t, firstLimit, count)
+
+	statementPause.Store(false)
+	require.NoError(t, w.build(ctx, first, now, read))
+	require.NoError(t, db.Where("day=?", day).Take(&checkpoint).Error)
+	assert.Equal(t, consumptionHours+1, checkpoint.Source)
+	assert.Equal(t, initial.PublishedAt, checkpoint.PublishedAt)
+	var totals consumptionDaily
+	require.NoError(t, db.Take(&totals).Error)
+	assert.EqualValues(t, firstLimit+2, totals.Customer.Calls)
+	assert.Equal(t, testQuota(int64(firstLimit)*10+70), totals.FinalQuota)
+	var late []consumptionDetail
+	require.NoError(t, db.Where("source_id>?", firstLimit).Order("source_id").Find(&late).Error)
+	require.Len(t, late, 2)
+	assert.Equal(t, testQuota(30), late[0].FinalQuota)
+	assert.Equal(t, testQuota(40), late[1].FinalQuota)
 }
 
 func TestConsumptionCurrentReferenceOnlyForMissingRule(t *testing.T) {

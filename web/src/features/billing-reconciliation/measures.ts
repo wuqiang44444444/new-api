@@ -17,6 +17,31 @@ export function formatCharge(
   return values.join(' · ') || '—'
 }
 
+// Overview amounts keep every recorded digit. Formatting the decimal string
+// avoids float rounding; a non-ISO site symbol keeps its recorded form.
+export function formatMoney(
+  amounts: RecordedCharge[] | undefined,
+  field: 'final' | 'original' | 'storage',
+  locale?: string
+) {
+  const values = (amounts ?? []).flatMap((amount) => {
+    const value = amount[field]
+    if (value == null) return []
+    try {
+      const format = new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency: amount.currency,
+        currencyDisplay: 'code',
+        maximumFractionDigits: 8,
+      }).format as unknown as (value: string) => string
+      return [format(value)]
+    } catch {
+      return [`${value} ${amount.currency}`]
+    }
+  })
+  return values.join(' · ') || '—'
+}
+
 export function billedLabels(t: TFunction): Record<string, string> {
   return {
     input: t('Billed input tokens'),
@@ -113,7 +138,12 @@ export function daily(data: ReportPage, metric: string, up = false) {
   return data.calendar.map((d) => ({
     day: d.day,
     partial: Boolean(
-      d.gap || d.source_gap || d.unassigned || rows.get(d.day)?.usage?.pending
+      d.gap ||
+      d.source_gap ||
+      (up
+        ? rows.get(d.day)?.upstream?.usage.pending
+        : d.unassigned ||
+          (metric !== 'calls' && rows.get(d.day)?.usage?.pending))
     ),
     value:
       d.restricted || d.status !== 'published'
@@ -127,10 +157,10 @@ export function growth(value?: number, before?: number) {
   return `${(p > 0 ? '+' : '') + p.toFixed(1)}%`
 }
 
-export function incomplete(data: ReportPage) {
+export function incomplete(data: ReportPage, metric?: string) {
   return (
     !data.calendar.length ||
-    data.rows.some((r) => !!r.usage?.pending) ||
+    (metric !== 'calls' && data.rows.some((r) => !!r.usage?.pending)) ||
     data.calendar.some(
       (d) =>
         d.status !== 'published' ||

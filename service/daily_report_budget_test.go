@@ -21,6 +21,43 @@ func TestDailyReportIsScheduledByDefaultForRelationalLogs(t *testing.T) {
 	require.False(t, (usageReportHandler{}).Enabled())
 }
 
+func TestDailyReportSchedulerRespectsBuildInterval(t *testing.T) {
+	db := setupBillingServiceTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}))
+	handler := usageReportHandler{}
+	withSystemTaskRegistry(t, handler)
+	require.True(t, handler.Enabled())
+	interval, expectedCount := 30*time.Second, int64(1)
+	if model.FastLocalConsumptionReports {
+		interval, expectedCount = 0, 2
+	}
+	assert.Equal(t, interval, handler.Interval())
+
+	runSystemTaskScheduler()
+	latest, err := model.GetLatestSystemTask(handler.Type())
+	require.NoError(t, err)
+	require.NotNil(t, latest)
+	_, claimed, err := model.ClaimSystemTask(latest.ID, handler.Type(), "runner", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	runSystemTaskScheduler()
+	assert.EqualValues(t, 1, countSystemTasks(t, handler.Type()))
+
+	require.NoError(t, model.FinishSystemTask(latest.TaskID, "runner", model.SystemTaskStatusSucceeded, nil, ""))
+	runSystemTaskScheduler()
+	runSystemTaskScheduler()
+	assert.Equal(t, expectedCount, countSystemTasks(t, handler.Type()))
+
+	if !model.FastLocalConsumptionReports {
+		// The finished run is due after 30 seconds, even before the old one-minute delay.
+		require.NoError(t, db.Model(&model.SystemTask{}).Where("id = ?", latest.ID).
+			Update("updated_at", common.GetTimestamp()-45).Error)
+		runSystemTaskScheduler()
+		runSystemTaskScheduler()
+		assert.EqualValues(t, 2, countSystemTasks(t, handler.Type()))
+	}
+}
+
 func TestReportForegroundPressureTracksTrafficAndLogCommit(t *testing.T) {
 	now := time.Now()
 	var window reportForegroundWindow

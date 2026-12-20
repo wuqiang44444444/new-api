@@ -34,7 +34,7 @@ export function useReport(
     queryKey: ['consumption-v2', actor, view, params, currency],
     enabled,
     gcTime: 0,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: 'always',
     meta: { errorToast: false, redirectOnInternalServerError: false },
     refetchInterval: ({ state }) => {
       if (state.error) {
@@ -50,17 +50,8 @@ export function useReport(
       ) {
         return 5000
       }
-      // The server omits days that are not due yet.
-      if (!calendar.length) return 60_000
-      // A partial source month marks every day as a gap, including pending days.
-      return calendar.some(
-        (day) =>
-          day.status === 'building' ||
-          (day.status === 'not_started' &&
-            (!day.gap || day.source_gap === 'partial'))
-      )
-        ? 60_000
-        : false
+      // A published day can be withdrawn in another session.
+      return 60_000
     },
     retry: false,
     queryFn: async ({ signal }) => {
@@ -68,7 +59,9 @@ export function useReport(
       for (const row of result.rows) {
         const values = [
           row.charge?.charged_images,
+          row.usage?.rows,
           row.usage?.calls,
+          row.upstream?.usage.rows,
           row.upstream?.usage.calls,
           ...Object.values(row.upstream?.usage.values ?? {}),
         ]

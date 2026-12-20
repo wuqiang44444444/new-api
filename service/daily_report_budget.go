@@ -39,7 +39,7 @@ var lastReportBudget struct {
 }
 
 func (b *dailyReportBudget) withWorkerContext(ctx context.Context) context.Context {
-	ctx = model.WithDailyReportWorkerBudget(ctx, b.gate, b.pace)
+	ctx = model.WithDailyReportWorkerBudget(ctx, b.gate, b.pace, b.writeRate)
 	return model.WithDailyReportBatchExecutor(ctx, b.execute)
 }
 
@@ -183,8 +183,7 @@ func (b *dailyReportBudget) pace(ctx context.Context, rows int) error {
 		if err := b.gate(ctx); err != nil {
 			return err
 		}
-		rate := max(reportInitialWriteRate, b.speed.rate)
-		delay := b.claimWrite(rows, rate)
+		delay := b.claimWrite(rows, b.writeRate())
 		if delay <= 0 {
 			return nil
 		}
@@ -192,6 +191,10 @@ func (b *dailyReportBudget) pace(ctx context.Context, rows int) error {
 			return b.pressureContextError(err)
 		}
 	}
+}
+
+func (b *dailyReportBudget) writeRate() int {
+	return max(reportInitialWriteRate, b.speed.rate)
 }
 
 func waitDailyReportBudget(ctx context.Context, duration time.Duration) error {

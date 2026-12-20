@@ -165,7 +165,24 @@ func DownloadSelfCustomerExport(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := service.CheckConsumptionDownload(c.Request.Context(), c.GetInt("id"), job); err != nil {
+	if filters, err := job.DecodeFilters(); err == nil && filters.Statement != nil {
+		respondCustomerStatementDownload(c, job)
+		return
+	}
+	var part *int
+	if parts, present := c.Request.URL.Query()["part"]; present {
+		if len(parts) != 1 {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
+		index, err := strconv.Atoi(parts[0])
+		if err != nil || index < 0 {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
+		part = &index
+	}
+	if err := service.CheckConsumptionDownloadPart(c.Request.Context(), c.GetInt("id"), job, part); err != nil {
 		if errors.Is(err, service.ErrCustomerExportStorageUnavailable) {
 			c.AbortWithStatus(http.StatusServiceUnavailable)
 			return
@@ -177,7 +194,7 @@ func DownloadSelfCustomerExport(c *gin.Context) {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}
-	respondCustomerExportDownload(c, job)
+	respondCustomerExportDownload(c, job, part)
 }
 
 func loadOwnedCustomerExport(c *gin.Context) (*model.CustomerExportJob, bool) {
@@ -198,7 +215,7 @@ func loadOwnedCustomerExport(c *gin.Context) (*model.CustomerExportJob, bool) {
 	return job, true
 }
 
-func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob) {
+func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob, part *int) {
 	if job.Status != model.CustomerExportJobStatusSucceeded || job.ExpiresAt <= 0 || job.ExpiresAt <= common.GetTimestamp() {
 		common.ApiErrorMsg(c, "export file is no longer available")
 		return
@@ -208,21 +225,31 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 		common.ApiSuccess(c, gin.H{"files": []any{}, "empty_result": true, "generated_at": artifactGeneratedAt(artifact)})
 		return
 	}
-	ttl := time.Duration(min(artifact.ExpiresAt, job.ExpiresAt)-common.GetTimestamp()) * time.Second
-	if ttl <= 0 {
-		c.Status(http.StatusGone)
-		return
+	deadline := min(artifact.ExpiresAt, job.ExpiresAt)
+	first, end := 0, len(artifact.Files)
+	if part != nil {
+		first, end = *part, *part+1
 	}
-	if ttl > customerExportDownloadTTL {
-		ttl = customerExportDownloadTTL
+	label := ""
+	if job.JobType == model.CustomerExportJobTypeUsageLogs {
+		label = model.CustomerDownloadLabel(c.Request.Context(), job.TargetUserId)
 	}
-	label := model.CustomerDownloadLabel(c.Request.Context(), job.TargetUserId)
-	filenames := job.DownloadNames(artifact, label)
+	filenames := job.DownloadNamesAt(artifact, label, time.Now())
 	files := make([]gin.H, 0, len(artifact.Files))
-	for i, file := range artifact.Files {
+	for i := first; i < end; i++ {
+		file := artifact.Files[i]
+		ttl := min(time.Duration(deadline-common.GetTimestamp())*time.Second, customerExportDownloadTTL)
+		if ttl <= 0 {
+			c.AbortWithStatus(http.StatusGone)
+			return
+		}
 		url, expiresAt, err := service.PresignCustomerExportURL(file.ObjectKey, ttl, artifact.StoreIdentity, filenames[i])
 		if err != nil {
 			common.ApiErrorMsg(c, "unable to issue download address")
+			return
+		}
+		if expiresAt > deadline {
+			c.AbortWithStatus(http.StatusGone)
 			return
 		}
 		files = append(files, gin.H{
@@ -230,6 +257,7 @@ func respondCustomerExportDownload(c *gin.Context, job *model.CustomerExportJob)
 			"size_bytes": file.SizeBytes, "line_count": file.LineCount, "sha256": file.Sha256,
 		})
 	}
+	c.Header("Cache-Control", "no-store")
 	common.ApiSuccess(c, gin.H{"files": files, "empty_result": false, "generated_at": artifactGeneratedAt(artifact)})
 }
 
@@ -248,7 +276,11 @@ func respondCustomerExportError(c *gin.Context, err error) {
 	case errors.Is(err, model.ErrBillingStatementMaintenanceActive):
 		common.ApiErrorStatus(c, http.StatusServiceUnavailable, err)
 	case errors.Is(err, model.ErrCustomerExportUserBusy):
-		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "You already have an active export job. Wait for it to finish or cancel it."})
+		c.JSON(http.StatusConflict, gin.H{
+			"success": false,
+			"code":    "export_user_busy",
+			"message": "You already have an active export job. Wait for it to finish or cancel it.",
+		})
 	case errors.Is(err, model.ErrCustomerExportQueueBusy):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "Export service is busy. Please try again later."})
 	case errors.Is(err, model.ErrCustomerExportNotFound):
@@ -259,6 +291,8 @@ func respondCustomerExportError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Export is not available for this log database backend."})
 	case errors.Is(err, service.ErrCustomerExportStorageUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "Export requires object storage to be configured."})
+	case errors.Is(err, service.ErrConsumptionDisplayUnavailable):
+		c.AbortWithStatus(http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrCustomerExportInvalidRequest):
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 	case errors.As(err, &message):

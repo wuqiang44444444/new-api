@@ -58,7 +58,7 @@ func (j consumptionRebuild) read(ctx context.Context, limit int) ([]consumptionF
 	}
 	var p consumptionPage
 	if logs := ids[consumptionLogs]; len(logs) > 0 {
-		scope := archiveLogScope{sourceIDs: logs, filter: LogFilter{Type: LogTypeConsume}}
+		scope := archiveLogScope{sourceIDs: logs, filter: LogFilter{Type: LogTypeConsume}, preserveLogNulls: true}
 		end := j.Day + billingReportDaySeconds
 		src, closeRead, e := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, scope), usageReportLogDB(ctx), j.Day, end-1, 0)
 		if e != nil {

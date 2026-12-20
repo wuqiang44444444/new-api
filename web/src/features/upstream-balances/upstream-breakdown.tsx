@@ -83,21 +83,24 @@ export function UpstreamBreakdown(
     {
       id: 'object',
       header: groups[group],
-      cell: (r) =>
-        r.day ? (
-          reportDay(r.day)
-        ) : (
-          <div>
-            {group === 'host_model'
-              ? r.upstream?.provider || '—'
-              : `#${r.upstream?.channel_id}`}
-            {r.upstream?.address?.startsWith('http') && (
+      cell: ({ day, upstream }) => {
+        if (day) return reportDay(day)
+        const channelId = upstream?.channel_id ? `#${upstream.channel_id}` : ''
+        const label =
+          group === 'host_model'
+            ? upstream?.provider
+            : [upstream?.channel_name, channelId].filter(Boolean).join(' · ')
+        return (
+          <div className='wrap-anywhere'>
+            {label || '—'}
+            {upstream?.address?.startsWith('http') && (
               <small className='text-muted-foreground block'>
-                {t('Historical address')} · {r.upstream.address}
+                {t('Historical address')} · {upstream.address}
               </small>
             )}
           </div>
-        ),
+        )
+      },
     },
   ]
   const key = props.metrics.includes(metric) ? metric : 'calls'
@@ -133,7 +136,7 @@ export function UpstreamBreakdown(
   } else {
     cols.push({
       id: 'pending',
-      header: t('Usage pending confirmation'),
+      header: t('Upstream receipts not returned'),
       cell: (r) => r.upstream?.usage.pending,
     })
   }

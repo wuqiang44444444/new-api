@@ -9,8 +9,10 @@ import {
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
+import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
 
+import { shanghaiToday } from '@/features/usage-analytics/utils'
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
 
@@ -28,12 +30,20 @@ vi.mock('@/stores/auth-store', () => ({
 vi.mock('../export-jobs-drawer', () => ({ ExportJobsDrawer: () => null }))
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
-  Link: (props: { to: string; children: React.ReactNode }) => (
-    <a href={props.to}>{props.children}</a>
-  ),
+  Link: (props: {
+    to: string
+    search?: Record<string, string | number>
+    children: React.ReactNode
+  }) => {
+    const url = new URL(props.to, 'https://audit.example')
+    for (const [key, value] of Object.entries(props.search ?? {})) {
+      url.searchParams.set(key, String(value))
+    }
+    return <a href={`${url.pathname}${url.search}`}>{props.children}</a>
+  },
 }))
 
-it('reports the one available day while earlier upstream days are queued and keeps cache durations opt-in', async () => {
+it('keeps recorded cache durations optional in the upstream overview', async () => {
   const i18n = createInstance().use(initReactI18next)
   await i18n.init({ lng: 'en', resources: { en } })
   api.get.mockResolvedValue({
@@ -86,37 +96,133 @@ it('reports the one available day while earlier upstream days are queued and kee
   expect(screen.queryByText(/Incomplete coverage/)).toBeNull()
   expect(screen.getByText(/Only 2026-12-18 included/)).toBeVisible()
   expect(screen.getByText(/17 days awaiting aggregation/)).toBeVisible()
-  const summary = screen.getByRole('region', { name: 'Reported usage' })
-  expect(summary).toHaveTextContent(/Reported calls\s*613/)
-  expect(summary).toHaveTextContent(/Upstream domains\s*1/)
+  expect(screen.queryByRole('region', { name: 'Reported usage' })).toBeNull()
+  const summary = within(
+    screen.getByRole('region', { name: 'Upstream summary' })
+  )
+  expect(summary.getByText('Reported records').parentElement).toHaveTextContent(
+    /Reported records\s*1$/
+  )
   expect(
-    within(summary).getByRole('button', { name: 'Pending receipts 2' })
-  ).toBeVisible()
-  expect(screen.queryByRole('tablist')).toBeNull()
-  expect(
-    screen.queryByRole('columnheader', {
-      name: /pending|other reported|other usage/i,
-    })
-  ).toBeNull()
-  expect(
-    screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())
+    summary.getAllByRole('columnheader').map((h) => h.textContent?.trim())
   ).toEqual([
-    'Upstream',
-    'Calls ↓',
-    'Input tokens ↕',
-    'Output tokens ↕',
+    'Upstream name / domain',
+    'Reported calls',
+    'Input tokens',
+    'Output tokens',
+    'Other reported usage',
+    'Upstream receipts not returned',
     'Actions',
   ])
-  expect(screen.queryByRole('columnheader', { name: /Write ·/ })).toBeNull()
-  expect(screen.queryByRole('columnheader', { name: /Cache write/ })).toBeNull()
+  const row = summary.getByRole('row', { name: /example\.org/ })
+  expect(row).toHaveTextContent(/613.*10.*23.*1 Cache read/)
+  expect(row).not.toHaveTextContent('Write ·')
   fireEvent.click(screen.getByRole('button', { name: 'Visible columns' }))
-  const picker = within(await screen.findByRole('dialog'))
-  expect(picker.getByText('Cache writes by duration')).toBeVisible()
-  expect(picker.getByText('Write · 1h')).toBeVisible()
-  fireEvent.click(picker.getByText('Write · 5m'))
+  const columns = screen.getByRole('dialog', { name: 'Visible columns' })
+  await userEvent.click(
+    within(columns).getByRole('checkbox', { name: 'Write · 5m' })
+  )
+  await userEvent.click(within(columns).getByRole('button', { name: 'Close' }))
   expect(
-    screen.getByText(/Write · 5m/, { selector: 'button' })
-  ).toBeInTheDocument()
+    within(summary.getByRole('row', { name: /example\.org/ })).getByRole(
+      'cell',
+      { name: '0' }
+    )
+  ).toBeVisible()
+  expect(
+    summary.getByRole('columnheader', { name: 'Write · 5m' })
+  ).toBeVisible()
+  fireEvent.click(
+    within(row).getByRole('button', {
+      name: 'Upstream receipts not returned: 2',
+    })
+  )
+  expect(api.get).toHaveBeenLastCalledWith(
+    '/api/billing/admin/upstream',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        host: 'example.org',
+        pending_only: true,
+      }),
+    })
+  )
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Download upstream usage' })
+  )
+  const preview = await screen.findByRole('alertdialog', {
+    name: 'Download upstream usage',
+  })
+  expect(
+    await within(preview).findByText(
+      'Exports include reported upstream usage and pending receipts. Dates use Beijing time.'
+    )
+  ).toBeVisible()
+})
+
+it('narrows the upstream overview from the upstream selector and clears it again', async () => {
+  const user = userEvent.setup()
+  const i18n = createInstance().use(initReactI18next)
+  await i18n.init({ lng: 'en', resources: { en } })
+  api.get.mockReset()
+  api.get.mockImplementation(async (url: string) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/billing/admin/host-names'
+          ? { 'example.org': 'Example' }
+          : {
+              calendar: [{ day: 1796054400, status: 'published' }],
+              published: 1,
+              more: false,
+              rows: [
+                {
+                  upstream: {
+                    host: 'example.org',
+                    channel_id: 2,
+                    present: true,
+                    usage: { rows: 1, calls: 3, pending: 0, values: {} },
+                  },
+                },
+              ],
+            },
+    },
+  }))
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nextProvider i18n={i18n}>
+        <ConsumptionPage
+          view='upstream'
+          period='month'
+          date='2026-12-18'
+          onChange={vi.fn()}
+        />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  await user.click(
+    await screen.findByRole('combobox', { name: 'All upstreams' })
+  )
+  await user.click(
+    await screen.findByRole('option', { name: 'Example · example.org' })
+  )
+  const selected = await screen.findByRole('combobox', {
+    name: 'Example · example.org',
+  })
+  expect(api.get).toHaveBeenCalledWith(
+    '/api/billing/admin/upstream',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        host: 'example.org',
+        group: 'channel',
+      }),
+    })
+  )
+  await user.click(selected)
+  await user.click(await screen.findByRole('option', { name: 'All upstreams' }))
+  expect(
+    await screen.findByRole('region', { name: 'Upstream summary' })
+  ).toBeVisible()
+  expect(screen.queryByText('Upstream receipts not returned')).toBeNull()
 })
 
 it('keeps the customer and Shanghai calendar month when exporting the upstream view', async () => {
@@ -171,7 +277,7 @@ it('keeps the customer and Shanghai calendar month when exporting the upstream v
     </QueryClientProvider>
   )
   const button = await screen.findByRole('button', {
-    name: 'Download upstream usage',
+    name: 'Export details',
   })
   await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
   fireEvent.click(button)
@@ -181,19 +287,131 @@ it('keeps the customer and Shanghai calendar month when exporting the upstream v
     '/api/billing/admin/upstream',
     expect.objectContaining({ params })
   )
+  await userEvent.click(await screen.findByText(/Choose columns/))
+  expect(screen.getByText('Reported upstream usage')).toBeVisible()
+  await userEvent.click(screen.getByText('Request', { selector: 'summary' }))
+  const dispatch = screen.getByRole('checkbox', { name: 'Request type' })
+  expect(dispatch).toBeChecked()
+  await userEvent.click(dispatch)
   fireEvent.click(confirm)
   await waitFor(() =>
     expect(api.post).toHaveBeenCalledWith(
       '/api/billing/admin/upstream/exports',
-      null,
+      { detail_columns: [] },
       {
-        params: { ...params, group: 'detail', snapshot: 'pin' },
+        params: {
+          ...params,
+          group: 'detail',
+          snapshot: 'pin',
+          format: 'detail',
+        },
         headers: { 'Accept-Language': 'en' },
       }
     )
   )
   fireEvent.click(screen.getByRole('button', { name: 'Previous period' }))
   expect(navigate).toHaveBeenCalledWith('month', '2026-12-01', 'upstream')
+})
+
+it('shows channel names and recorded request models when opening upstream details', async () => {
+  const user = userEvent.setup()
+  const i18n = createInstance().use(initReactI18next)
+  await i18n.init({ lng: 'en', resources: { en } })
+  const day = 1796054400
+  const upstream = {
+    host: 'example.org',
+    channel_id: 7,
+    address_id: 21,
+    channel_name: 'Production channel',
+    present: true,
+    paired: 0,
+    usage: { rows: 1, calls: 1, pending: 0, values: { input: 8 } },
+  }
+  api.get.mockReset()
+  api.get.mockImplementation(async (url: string, { params } = {}) => {
+    let rows: ReportRow[] = []
+    if (params?.group === 'channel') {
+      rows = [
+        { upstream },
+        { upstream: { ...upstream, channel_id: 9, channel_name: undefined } },
+      ]
+    }
+    if (params?.group === 'detail') {
+      rows = [
+        {
+          reference: 'mapped-record',
+          model: 'customer-model',
+          dispatch: 'regular',
+          upstream: {
+            ...upstream,
+            finished_at: day + 3600,
+            provider: 'mapped-upstream',
+            protocol: 'anthropic',
+          },
+        },
+        {
+          reference: 'unmapped-record',
+          model: 'same-model',
+          upstream: { ...upstream, provider: 'same-model' },
+        },
+        {
+          reference: 'legacy-record',
+          model: 'test-model',
+          upstream: { ...upstream, test: true, protocol: 'anthropic' },
+        },
+      ]
+    }
+    return {
+      data: {
+        success: true,
+        data: url.endsWith('/host-names')
+          ? {}
+          : {
+              calendar: [{ day, status: 'published' }],
+              published: 1,
+              rows,
+              more: false,
+            },
+      },
+    }
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nextProvider i18n={i18n}>
+        <ConsumptionPage
+          view='upstream'
+          period='month'
+          date='2026-12-01'
+          onChange={vi.fn()}
+        />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'View usage' }))
+  const channel = await screen.findByRole('row', {
+    name: /Production channel.*#7/,
+  })
+  expect(screen.getByRole('row', { name: /#9/ })).toBeVisible()
+  await user.click(
+    within(channel).getByRole('button', { name: 'View details' })
+  )
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Consumption details',
+  })
+  const mapped = within(
+    await within(dialog).findByRole('row', { name: /\bmapped-record\b/ })
+  )
+  expect(mapped.getByText('customer-model')).toBeVisible()
+  expect(mapped.getByText('Provider model · mapped-upstream')).toBeVisible()
+  expect(mapped.getByText('2026-12-01 01:00:00 +08:00')).toBeVisible()
+  expect(mapped.getByText('Input tokens 8')).toBeVisible()
+  const unmapped = within(dialog).getByRole('row', { name: /unmapped-record/ })
+  expect(within(unmapped).getByText('same-model')).toBeVisible()
+  expect(unmapped).not.toHaveTextContent('Provider model')
+  const legacy = within(dialog).getByRole('row', { name: /legacy-record/ })
+  expect(within(legacy).getByText('test-model')).toBeVisible()
+  expect(within(legacy).getByText('Test traffic')).toBeVisible()
+  expect(dialog).not.toHaveTextContent('anthropic')
 })
 
 it('uses the channel host for drilldown and refuses to mix changed groupings', async () => {
@@ -239,7 +457,7 @@ it('uses the channel host for drilldown and refuses to mix changed groupings', a
   expect(
     await screen.findByRole('button', { name: 'Report updated. Reload' })
   ).toBeVisible()
-  expect(screen.queryByText('Daily trend')).toBeNull()
+  expect(screen.queryByText('Usage trend')).toBeNull()
   expect(api.get).toHaveBeenCalledWith(
     '/api/billing/admin/upstream',
     expect.objectContaining({
@@ -334,9 +552,13 @@ async function mountCustomerPage(
   return () => rerender(page('month'))
 }
 it.each(['admin', 'self'] as const)(
-  'shows the four %s billing metrics above the grouped breakdown and keeps the coverage calendar expandable',
+  'shows %s billing metrics with an explicit currency and keeps the coverage calendar expandable',
   async (view) => {
-    await mountCustomerPage(false, {}, view)
+    await mountCustomerPage(
+      false,
+      { usage: { rows: 6, calls: 5, pending: 0, values: { token_hours: 48 } } },
+      view
+    )
     const coverage = await screen.findByText(
       /Published 1 \/ 1 Days.*2026-12-18/
     )
@@ -344,24 +566,28 @@ it.each(['admin', 'self'] as const)(
     expect(screen.getByText('2026-12-18 · Published')).toBeVisible()
     expect(screen.queryByTitle('Rebuild daily reports')).toBeNull()
     const summary = screen.getByRole('region', { name: 'Billing summary' })
+    expect(summary).toHaveTextContent(
+      /Consumption amount \(after discount\)\s*USD\s*0\.10.*Amount before discount\s*USD\s*0\.12.*Calls\s*5/
+    )
     if (view === 'admin') {
-      expect(summary).toHaveTextContent(
-        /Customer charges before discount.*Actual customer charges.*Calls\s*5.*Active customers\s*1/
-      )
-      expect(summary).not.toHaveTextContent('Pending settlement')
-      expect(summary).not.toHaveTextContent('Awaiting billing results')
-      expect(summary).not.toHaveTextContent('Known subtotal')
+      expect(summary).toHaveTextContent(/Active customers\s*1/)
+      expect(summary).not.toHaveTextContent('Statement line items')
     } else {
-      expect(summary).toHaveTextContent('Amount paid')
-      expect(summary).toHaveTextContent('Amount before discount')
-      expect(summary).toHaveTextContent(/Calls\s*5/)
-      expect(summary).toHaveTextContent(/Awaiting billing results\s*0/)
+      expect(summary).not.toHaveTextContent('Active customers')
+      expect(summary).toHaveTextContent(/Statement line items\s*6/)
     }
+    expect(screen.queryByText(/Awaiting billing results/)).toBeNull()
+    expect(summary).not.toHaveTextContent('Known subtotal')
+    expect(summary).toHaveTextContent(/Includes cache storage USD\s*0\.028/)
     expect(summary).toHaveTextContent('Token hours 48')
     const breakdown = screen.getByRole('region', { name: 'Charge breakdown' })
+    expect(breakdown).toHaveTextContent('Selected period · 1 items')
+    expect(
+      within(breakdown).getByRole('button', { name: 'Line items' })
+    ).toBeVisible()
     expect(
       within(breakdown).getByRole('columnheader', {
-        name: 'Share of amount paid',
+        name: 'Share of consumption amount',
       })
     ).toBeVisible()
     expect(within(breakdown).getByText('100%')).toBeVisible()
@@ -369,13 +595,29 @@ it.each(['admin', 'self'] as const)(
       expect(breakdown).not.toHaveTextContent('Active customers')
     }
     if (view === 'self') {
-      expect(
-        screen.getByRole('link', { name: /Today's usage logs/ })
-      ).toBeVisible()
+      const logs = screen.getByRole('link', { name: /Today's usage logs/ })
+      const params = new URL(
+        logs.getAttribute('href') ?? '',
+        'https://audit.example'
+      ).searchParams
+      const today = Date.parse(`${shanghaiToday()}T00:00:00+08:00`)
+      expect(params.get('scope')).toBe('self')
+      expect(params.get('startTime')).toBe(String(today))
+      expect(params.get('endTime')).toBe(String(today + 86_399_000))
       fireEvent.click(screen.getByRole('button', { name: 'Billing help' }))
-      expect(
-        await screen.findByRole('link', { name: /View wallet history/ })
-      ).toBeVisible()
+      const help = within(
+        await screen.findByRole('dialog', {
+          name: 'Why does the balance change differ?',
+        })
+      )
+      expect(help.getByRole('link', { name: /Order History/ })).toHaveAttribute(
+        'href',
+        '/wallet?show_history=true'
+      )
+      expect(help.getByRole('link', { name: /Usage logs/ })).toHaveAttribute(
+        'href',
+        '/usage-logs/$section?scope=self'
+      )
     } else {
       expect(
         screen.queryByRole('link', { name: /Today's usage logs/ })
@@ -387,14 +629,13 @@ it.each(['admin', 'self'] as const)(
   'keeps %s usage totals and the peak with the date when switching metrics',
   async (view) => {
     await mountCustomerPage(true, {}, view)
-    await screen.findByRole('button', { name: /Usage details/ })
+    await screen.findByRole('button', { name: 'Meter breakdown' })
     expect(screen.getByRole('status')).toHaveTextContent('2026-12-18')
-    const status = screen.getByRole('region', { name: 'Daily trend' })
+    const status = screen.getByRole('region', { name: 'Usage trend' })
     const calls = within(status).getByRole('button', { name: 'Calls 5' })
     expect(calls).toHaveAttribute('aria-pressed', 'true')
-    expect(status).toHaveTextContent(/Peak day.*5/)
-    if (view === 'admin') expect(status).toHaveTextContent('Daily average 5')
-    else expect(status).not.toHaveTextContent('Daily average')
+    expect(status).toHaveTextContent(/Peak published day\s*12-18\s*5/)
+    expect(status).not.toHaveTextContent('Daily average')
     fireEvent.click(
       screen.getByRole('button', { name: 'Image output tokens 5,200' })
     )
@@ -418,7 +659,7 @@ it('marks growth as new in the header and ranking for a recorded zero previous p
   )
   const ranking = await screen.findByRole('row', { name: /Example #12.*New/ })
   expect(ranking).toBeVisible()
-  expect(screen.getByRole('region', { name: 'Daily trend' })).toHaveTextContent(
+  expect(screen.getByRole('region', { name: 'Usage trend' })).toHaveTextContent(
     'vs. previous period New'
   )
 })
@@ -431,7 +672,7 @@ it('retries a failed ranking independently of the current summary and trend', as
   })
   fireEvent.click(screen.getByRole('button', { name: /Calls ↓/ }))
   expect(await screen.findByText('Unable to load ranking')).toBeVisible()
-  expect(screen.getByText('Daily trend')).toBeVisible()
+  expect(screen.getByText('Usage trend')).toBeVisible()
   api.get.mockClear()
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await screen.findByRole('button', { name: 'Example #12' })
@@ -488,7 +729,7 @@ it('starts the monthly ranking with the new calendar range and default sort', as
     )
   )
 })
-it('shows the Chinese customer summary in billing order and keeps pending counts outside it', async () => {
+it('shows the Chinese customer summary with every recorded digit and puts billing gaps near coverage', async () => {
   await mountCustomerPage(
     false,
     {
@@ -507,12 +748,16 @@ it('shows the Chinese customer summary in billing order and keeps pending counts
   )
   const summary = await screen.findByRole('region', { name: '账单汇总' })
   expect(summary).toHaveTextContent(
-    /客户折前金额.*客户实际金额.*调用次数.*257,510.*消费客户数/
+    /消费金额（折后）.*USD\s*14,715\.382842.*折前金额.*USD\s*17,025\.121168.*调用次数.*257,510/
   )
   expect(
     within(summary).getAllByText('有 4 笔未记录该金额，未计入合计')
   ).toHaveLength(2)
-  expect(summary).not.toHaveTextContent(/待结算|等待计费结果/)
+  expect(summary).toHaveTextContent(
+    '原件未记录折前金额时，按已记录的消费金额展示。'
+  )
+  expect(summary).toHaveTextContent(/消费客户数\s*1/)
+  expect(summary).not.toHaveTextContent('等待计费结果')
   expect(screen.getAllByText('等待计费结果 1 笔').length).toBeGreaterThan(0)
 })
 it('identifies the excluded records for each customer amount separately', async () => {
@@ -525,10 +770,92 @@ it('identifies the excluded records for each customer amount separately', async 
   })
   const summary = await screen.findByRole('region', { name: 'Billing summary' })
   expect(summary).toHaveTextContent(
-    /Customer charges before discount.*Excluded 2 records with no amount.*Actual customer charges.*Excluded 4 records with no amount/
+    /Consumption amount \(after discount\).*Excluded 4 records with no amount.*Amount before discount.*Excluded 2 records with no amount/
   )
   expect(summary).not.toHaveTextContent('Known subtotal')
 })
+
+it('shows the same scoped line item count on the single customer statement and export preview', async () => {
+  await mountCustomerPage(false, {
+    usage: { rows: 6, calls: 5, pending: 0, values: { token_hours: 48 } },
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'View statement' }))
+  const coverage = await screen.findByRole('status')
+  expect(coverage).toHaveTextContent(/Calls\s*5.*Statement line items\s*6/)
+  expect(coverage).not.toHaveTextContent('Active customers')
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Export customer statement' })
+  )
+  const preview = within(await screen.findByRole('alertdialog'))
+  expect(await preview.findByText('Statement line items · 6')).toBeVisible()
+  expect(preview.getByText(/Customer #12/)).toBeVisible()
+})
+
+it('only flags existing records waiting for billing when the selected usage quantity may change', async () => {
+  await mountCustomerPage(
+    true,
+    {
+      usage: { rows: 5, calls: 5, pending: 1, values: { prompt_tokens: 1547 } },
+    },
+    'self'
+  )
+  const trend = within(
+    await screen.findByRole('region', { name: 'Usage trend' })
+  )
+  expect(screen.queryByText('Awaiting billing results: 1')).toBeNull()
+  expect(trend.getByText('Peak published day')).toBeVisible()
+  fireEvent.click(trend.getByRole('button', { name: 'Input tokens 1,547' }))
+  expect(screen.getByText('Awaiting billing results: 1')).toBeVisible()
+  expect(trend.queryByText('Peak published day')).toBeNull()
+})
+
+it('keeps the summary-only export preview free of line item claims', async () => {
+  await mountCustomerPage(false, {}, 'self')
+  fireEvent.click(screen.getByRole('button', { name: 'Download summary only' }))
+  const preview = await screen.findByRole('alertdialog', {
+    name: 'Download statement summary',
+  })
+  expect(
+    await within(preview).findByText('Statement line items · 5')
+  ).toBeVisible()
+  expect(preview).toHaveTextContent(
+    'If the before-discount amount was not recorded, the recorded consumption amount is shown in its place.'
+  )
+  expect(preview).not.toHaveTextContent(
+    'The CSV includes all matching records across pages.'
+  )
+})
+
+it('tells the user how to resolve an active export conflict', async () => {
+  const showError = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  try {
+    await mountCustomerPage(false, {}, 'self')
+    api.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'export_user_busy' } },
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Download summary only' })
+    )
+    const preview = await screen.findByRole('alertdialog', {
+      name: 'Download statement summary',
+    })
+    const submit = within(preview).getByRole('button', {
+      name: 'Confirm export',
+    })
+    await waitFor(() => expect(submit).toBeEnabled())
+    fireEvent.click(submit)
+    await waitFor(() =>
+      expect(showError).toHaveBeenCalledWith(
+        'You already have an active export job. Wait for it to finish or cancel it.'
+      )
+    )
+    expect(preview).toBeVisible()
+  } finally {
+    showError.mockRestore()
+  }
+})
+
 it('shows mixed contract discounts only after entering the customer, retaining the selected model and request type', async () => {
   await mountCustomerPage(false)
   const customer = await screen.findByRole('button', { name: 'Example #12' })
@@ -560,7 +887,7 @@ it('shows mixed contract discounts only after entering the customer, retaining t
 })
 it('shows separate recorded and billed inputs, keeping zeroes in details only', async () => {
   await mountCustomerPage(true)
-  const details = await screen.findByRole('button', { name: 'Usage details' })
+  const details = await screen.findByRole('button', { name: 'Meter breakdown' })
   expect(screen.queryByRole('option', { name: 'Cache read' })).toBeNull()
   fireEvent.click(details)
   const panel = within(await screen.findByRole('dialog'))
@@ -593,6 +920,10 @@ it('ranks by calls across resources and defaults to image tokens before billed i
       })
     )
   )
+  const ranking = within(
+    await screen.findByRole('region', { name: 'Usage ranking' })
+  )
+  expect(ranking.getByRole('columnheader', { name: 'Calls' })).toBeVisible()
   fireEvent.click(await screen.findByRole('button', { name: 'Example #12' }))
   expect(
     await screen.findByRole('button', { name: 'image-model' })
@@ -643,8 +974,10 @@ it('shows recorded totals for a model with no billed breakdown in my usage', asy
   )
   expect(await ranking.findByText('13,433')).toBeVisible()
   expect(ranking.getByText('16,256')).toBeVisible()
-  expect(ranking.getByText('Other usage')).toBeVisible()
-  fireEvent.click(await screen.findByRole('button', { name: 'Usage details' }))
+  expect(ranking.queryByText('Other usage')).toBeNull()
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Meter breakdown' })
+  )
   const panel = within(await screen.findByRole('dialog'))
   expect(await panel.findByText('Input tokens 13,433')).toBeVisible()
   expect(panel.getByText(/2026-12-18.*image-model/)).toBeVisible()
@@ -665,7 +998,7 @@ it('keeps billed-only history out of resource choices and flags missing consumpt
       values: { input: 779, image_input: 768, write: 1.6 },
     },
   })
-  await screen.findByRole('button', { name: 'Usage details' })
+  await screen.findByRole('button', { name: 'Meter breakdown' })
   expect(screen.getByText('Consumption quantities not recorded')).toBeVisible()
   expect(
     screen.queryByRole('button', { name: /Image|Cache and storage/ })
@@ -676,12 +1009,12 @@ it('opens storage quantities directly when a published period has no calls', asy
   await mountCustomerPage(true, {
     usage: { rows: 2, calls: 0, pending: 0, values: { token_hours: 40 } },
   })
-  await screen.findByRole('button', { name: 'Usage details' })
+  await screen.findByRole('button', { name: 'Meter breakdown' })
   expect(
     screen.getByRole('button', { name: 'Token hours 40' })
   ).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: /Token hours ↓/ })).toBeVisible()
-  expect(screen.queryByText(/Includes cache storage|Amount paid/)).toBeNull()
+  expect(screen.queryByText(/Includes cache storage|Amount due/)).toBeNull()
 })
 it('retains sub-centisecond precision for duration details without mixing request quantities', async () => {
   await mountCustomerPage(true, {
@@ -691,7 +1024,9 @@ it('retains sub-centisecond precision for duration details without mixing reques
   fireEvent.click(
     await screen.findByRole('button', { name: 'Duration (seconds) 0.000123' })
   )
-  fireEvent.click(await screen.findByRole('button', { name: 'Usage details' }))
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Meter breakdown' })
+  )
   const panel = within(await screen.findByRole('dialog'))
   expect(panel.getByText('Duration (seconds) 0.000123')).toBeVisible()
 })
@@ -793,7 +1128,7 @@ it.each([false, true])(
 it('finds a model past the first page of my usage without requesting customer data', async () => {
   const user = userEvent.setup()
   await mountCustomerPage(true, {}, 'self')
-  await screen.findByRole('button', { name: 'Usage details' })
+  await screen.findByRole('button', { name: 'Meter breakdown' })
   expect(screen.queryByRole('combobox', { name: 'All customers' })).toBeNull()
   api.get
     .mockResolvedValueOnce({
@@ -959,16 +1294,14 @@ it('switches the customer bill to a model breakdown without selecting a customer
     'true'
   )
   expect(overview.queryByRole('button', { name: 'View statement' })).toBeNull()
-  expect(
-    screen.getByRole('button', { name: 'Export all customer details' })
-  ).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Export details' })).toBeVisible()
 })
 
 it('lets keyboard users select a day in the overview chart and clear it from the ranking', async () => {
   const user = userEvent.setup()
   await mountCustomerPage(true)
   const trend = within(
-    await screen.findByRole('region', { name: 'Daily trend' })
+    await screen.findByRole('region', { name: 'Usage trend' })
   )
   const day = await trend.findByRole('button', { name: '2026-12-18 · 5' })
   day.focus()
@@ -995,11 +1328,9 @@ it('shows long model names with labeled values and actions instead of a wide tab
     expect(await breakdown.findByRole('button', { name: model })).toBeVisible()
     expect(breakdown.queryByRole('table')).toBeNull()
     expect(
-      breakdown.getByText('Share of amount paid', { selector: 'dt' })
+      breakdown.getByText('Share of consumption amount', { selector: 'dt' })
     ).toBeVisible()
-    expect(
-      breakdown.getByRole('button', { name: 'View details' })
-    ).toBeVisible()
+    expect(breakdown.getByRole('button', { name: 'Line items' })).toBeVisible()
   } finally {
     vi.unstubAllGlobals()
   }
@@ -1071,4 +1402,95 @@ it('keeps a Root account’s personal coverage read-only', async () => {
   } finally {
     user.role = 10
   }
+})
+
+it('confirms a partial customer statement and saves the selected columns', async () => {
+  const i18n = createInstance().use(initReactI18next)
+  await i18n.init({ lng: 'en', resources: { en } })
+  const day = Date.parse('2026-11-04T00:00:00+08:00') / 1000
+  api.get.mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        calendar: [{ day, status: 'published' }],
+        published: 1,
+        snapshot: 'statement-pin',
+        rows: [{ usage: { rows: 1, calls: 1, pending: 0, values: {} } }],
+        more: false,
+      },
+    },
+  })
+  api.post.mockClear().mockResolvedValue({
+    data: { success: true, data: { job_id: 'statement-job' } },
+  })
+  const u = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nextProvider i18n={i18n}>
+        <ConsumptionPage
+          view='self'
+          period='month'
+          date='2026-11-04'
+          onChange={vi.fn()}
+        />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  await u.click(
+    await screen.findByRole('button', { name: 'Export customer statement' })
+  )
+  const dialog = screen.getByRole('alertdialog')
+  await u.click(await within(dialog).findByText(/Choose columns/))
+  const expression = within(dialog).getByRole('checkbox', {
+    name: 'Price expression',
+  })
+  expect(expression).toBeChecked()
+  await u.click(expression)
+  await u.click(
+    within(dialog).getByRole('button', { name: 'Export 2026-11-04' })
+  )
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/billing/consumption/exports',
+      { summary_columns: [], detail_columns: [], coverage: 'published' },
+      expect.objectContaining({
+        params: expect.objectContaining({
+          snapshot: 'statement-pin',
+          format: 'statement',
+        }),
+      })
+    )
+  )
+})
+
+it('always includes customer identity when exporting all customers and submits the chosen details', async () => {
+  const user = userEvent.setup()
+  await mountCustomerPage(false)
+  api.post.mockClear().mockResolvedValue({
+    data: { success: true, data: { job_id: 'all-customers' } },
+  })
+  await user.click(
+    await screen.findByRole('button', { name: 'Export details' })
+  )
+  const dialog = within(screen.getByRole('alertdialog'))
+  await user.click(await dialog.findByText(/Choose columns/))
+  expect(dialog.getByText('Customer ID')).toBeVisible()
+  expect(dialog.queryByRole('checkbox', { name: 'Customer ID' })).toBeNull()
+  await user.click(
+    dialog.getByRole('button', { name: 'Essential columns only' })
+  )
+  await user.click(
+    dialog.getByText('Recorded usage (Token)', { selector: 'summary' })
+  )
+  await user.click(dialog.getByRole('checkbox', { name: 'Cache read' }))
+  await user.click(dialog.getByRole('button', { name: 'Confirm export' }))
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/billing/admin/consumption/exports',
+      { detail_columns: ['cache_read'] },
+      expect.objectContaining({
+        params: expect.objectContaining({ format: 'detail', group: 'detail' }),
+      })
+    )
+  )
 })

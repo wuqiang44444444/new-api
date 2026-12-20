@@ -15,10 +15,13 @@ import (
 // 账单报表的维护控制、来源缺口登记与操作审计（ADR-0028）。日报、用量和月报
 // 共用这里的维护状态与客户月来源缺口；系统不保存正式月账单版本。
 
-// 来源缺口状态。partial 表示已知来源缺口，涉及日期披露读取范围不完整。
+// 来源覆盖状态。complete 只用于经确认的全站自然月范围。
 type BillingStatementRetentionStatus string
 
-const BillingStatementRetentionPartial BillingStatementRetentionStatus = "partial"
+const (
+	BillingStatementRetentionPartial  BillingStatementRetentionStatus = "partial"
+	BillingStatementRetentionComplete BillingStatementRetentionStatus = "complete"
+)
 
 var (
 	ErrBillingStatementMaintenanceActive error = common.NewMessage("Billing records are under maintenance. Try again when maintenance ends.")

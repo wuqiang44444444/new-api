@@ -73,7 +73,7 @@ export function OverviewMetrics(props: {
               <strong
                 className={cn(
                   'max-w-full leading-tight font-semibold tracking-tight wrap-anywhere',
-                  value.length > 15
+                  value.length > 15 || props.items.length > 4
                     ? 'text-lg'
                     : 'text-xl md:text-[clamp(20px,1.85vw,29px)]',
                   unavailable &&

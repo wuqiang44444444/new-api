@@ -95,7 +95,7 @@ function Report({ actor, view, scope, load, onExport }: Props) {
       <ReportState result={result} />
       {data && (
         <>
-          <CoverageNote data={data} />
+          <CoverageNote data={data} view={view} />
           {data.published > 0 && (
             <ConsumptionTable rows={data.rows} view={view} />
           )}

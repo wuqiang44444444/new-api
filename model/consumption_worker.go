@@ -58,6 +58,7 @@ type consumptionPage struct {
 	Exceptions []consumptionException
 	Next       consumptionCursor
 	Done       bool
+	writeGrant int
 }
 
 type consumptionWorker struct {
@@ -69,7 +70,7 @@ type consumptionWorker struct {
 func (w consumptionWorker) batch(ctx context.Context, writes int, run func(context.Context) error) error {
 	src, ok := ctx.Value(usageReportSourceKey{}).(usageReportSource)
 	gate, _ := ctx.Value(usageReportBatchGateKey{}).(func(context.Context) error)
-	pace, _ := ctx.Value(dailyReportWriteBudgetKey{}).(func(context.Context, int) error)
+	pace := reportWriteBudget(ctx).pace
 	exec, _ := ctx.Value(dailyReportBatchExecutorKey{}).(func(context.Context, func(context.Context) error) error)
 	if !ok || src.main == nil || src.logs == nil || w.taskID == "" || w.runnerID == "" || !lowPriorityDailyReport(ctx) || gate == nil || pace == nil || exec == nil {
 		return ErrDailyReportDeferred
@@ -214,7 +215,9 @@ type consumptionRead func(context.Context, consumptionDay, int) (consumptionPage
 
 func (w consumptionWorker) buildDay(ctx context.Context, head consumptionDay, now int64, started time.Time, read consumptionRead) error {
 	var err error
-	limit := dailyReportWriteBatchSize(ctx, dailyReportReadBatchSize(ctx, 500))
+	fixedLimit := dailyReportWriteBatchSize(ctx, dailyReportReadBatchSize(ctx, 500))
+	rate := reportWriteBudget(ctx).rate
+	adaptive := !FastLocalConsumptionReports && rate != nil
 	// An older day yields at a page boundary once another day becomes due.
 	// Anchor the cutoff to the selection time, even if admission crosses 03:00.
 	dueAt := consumptionDate(now-dailyReportCloseDelay) + billingReportDaySeconds + dailyReportCloseDelay
@@ -230,7 +233,14 @@ func (w consumptionWorker) buildDay(ctx context.Context, head consumptionDay, no
 				return ErrDailyReportDeferred
 			}
 			readAt = now + int64(time.Since(started)/time.Second)
+			limit := fixedLimit
+			if adaptive {
+				limit = adaptiveConsumptionPageSize(rate())
+			}
 			page, e = read(ctx, head, limit)
+			if adaptive {
+				page.writeGrant = limit
+			}
 			return e
 		})
 		if err == nil {
@@ -255,8 +265,18 @@ func (w consumptionWorker) buildDay(ctx context.Context, head consumptionDay, no
 }
 
 func (w consumptionWorker) publishPage(ctx context.Context, expected consumptionDay, page consumptionPage, now int64) (consumptionDay, error) {
+	writes := len(page.Rows) + len(page.Exceptions)
+	if page.writeGrant > 0 {
+		// commit may split reservations, but the transaction still writes the whole page.
+		if writes > dailyReportReadPageLimit {
+			return expected, errConsumptionEvidence
+		}
+		budget := reportWriteBudget(ctx)
+		budget.pageGrant = page.writeGrant
+		ctx = context.WithValue(ctx, dailyReportWriteBudgetKey{}, budget)
+	}
 	next := expected
-	err := w.commit(ctx, UsageReportTaskType, expected.Day, len(page.Rows)+len(page.Exceptions), func(tx *gorm.DB, head consumptionDay) error {
+	err := w.commit(ctx, UsageReportTaskType, expected.Day, writes, func(tx *gorm.DB, head consumptionDay) error {
 		if head != expected || head.PublishedAt != 0 && (head.Source < consumptionTasks || head.Source > consumptionHours || now < head.Day+consumptionSupplementDelay) || head.RetryAt > now || now < head.Day+billingReportDaySeconds+dailyReportCloseDelay {
 			return ErrDailyReportDeferred
 		}

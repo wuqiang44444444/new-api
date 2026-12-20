@@ -59,7 +59,7 @@ func consumptionTestWorker(t *testing.T, mode string) (context.Context, *gorm.DB
 		require.NoError(t, db.Create(&SystemTaskLock{Type: kind, TaskID: kind, LockedBy: "owner", LockedUntil: common.GetTimestamp() + 600}).Error)
 	}
 	ctx := context.WithValue(t.Context(), usageReportSourceKey{}, usageReportSource{main: db, logs: db})
-	ctx = WithLowPriorityDailyReport(WithDailyReportWorkerBudget(ctx, func(c context.Context) error { return c.Err() }, func(c context.Context, n int) error { return c.Err() }))
+	ctx = WithLowPriorityDailyReport(WithDailyReportWorkerBudget(ctx, func(c context.Context) error { return c.Err() }, func(c context.Context, n int) error { return c.Err() }, nil))
 	ctx = WithDailyReportBatchExecutor(ctx, func(c context.Context, run func(context.Context) error) error { return run(c) })
 	return ctx, db, consumptionWorker{UsageReportTaskType, "owner"}, day
 }
@@ -166,7 +166,7 @@ func TestConsumptionCheckpoint(t *testing.T) {
 	PauseBillingStatements()
 	require.ErrorIs(t, w.build(ctx, day, now, consumptionInputPage()), ErrBillingStatementMaintenanceActive)
 	statementPause.Store(false)
-	gated := WithDailyReportWorkerBudget(ctx, func(context.Context) error { return nil }, func(context.Context, int) error { return ErrDailyReportResourcePressure })
+	gated := WithDailyReportWorkerBudget(ctx, func(context.Context) error { return nil }, func(context.Context, int) error { return ErrDailyReportResourcePressure }, nil)
 	require.ErrorIs(t, w.build(gated, day, now, consumptionInputPage()), ErrDailyReportResourcePressure)
 	failure := errors.New("source unavailable")
 	require.ErrorIs(t, w.build(ctx, day, now, func(_ context.Context, h consumptionDay, _ int) (consumptionPage, error) {
@@ -350,16 +350,87 @@ func TestConsumptionHistoryYieldsBeforeFirstRead(t *testing.T) {
 	require.ErrorIs(t, err, ErrDailyReportDeferred)
 }
 
+func TestConsumptionAdaptivePageSize(t *testing.T) {
+	for _, tc := range []struct{ rate, size int }{
+		{25, 25}, {49, 25}, {50, 50}, {99, 50}, {100, 100}, {127, 100}, {128, 128}, {800, 128},
+	} {
+		assert.Equal(t, tc.size, adaptiveConsumptionPageSize(tc.rate), "rate %d", tc.rate)
+	}
+}
+
+func TestConsumptionAdaptivePagesResume(t *testing.T) {
+	ctx, db, w, s := consumptionDayFixture(t, "parallel")
+	firstLimit, nextLimit := 128, 25
+	if FastLocalConsumptionReports {
+		firstLimit, nextLimit = 100, 100
+	}
+	var logs []Log
+	wantIDs := []int64{1}
+	for id := 1; id <= firstLimit+nextLimit+1; id++ {
+		log, _ := consumptionTestLog(t, s.day, id, 10)
+		if id > 1 && id <= nextLimit+1 {
+			log.RequestId = "task-billing:" + log.RequestId
+		} else if id > 1 {
+			wantIDs = append(wantIDs, int64(id))
+		}
+		logs = append(logs, log)
+	}
+	require.NoError(t, db.Create(&logs).Error)
+
+	rate := 800
+	var grants, logLimits []int
+	ctx = WithDailyReportWorkerBudget(ctx, func(c context.Context) error { return c.Err() }, func(_ context.Context, n int) error {
+		grants = append(grants, n)
+		if len(grants) == 2 {
+			return ErrDailyReportResourcePressure
+		}
+		return nil
+	}, func() int { return rate })
+	read := func(c context.Context, h consumptionDay, limit int) (consumptionPage, error) {
+		page, err := readConsumptionPage(c, h, limit)
+		if h.Source == consumptionLogs {
+			logLimits = append(logLimits, limit)
+			rate = 25
+		}
+		return page, err
+	}
+
+	now := s.day + billingReportDaySeconds + dailyReportCloseDelay
+	require.ErrorIs(t, w.build(ctx, s.day, now, read), ErrDailyReportResourcePressure)
+	assert.Equal(t, []int{firstLimit, 1}, grants)
+	var saved consumptionDay
+	require.NoError(t, db.Take(&saved).Error)
+	assert.EqualValues(t, nextLimit+2, saved.Cursor.RowID)
+	assert.Zero(t, saved.PublishedAt)
+
+	require.NoError(t, w.build(ctx, s.day, now, read))
+	assert.Equal(t, []int{firstLimit, nextLimit, nextLimit, nextLimit}, logLimits)
+	var ids []int64
+	require.NoError(t, db.Model(&consumptionDetail{}).Order("source_id").Pluck("source_id", &ids).Error)
+	assert.Equal(t, wantIDs, ids)
+	var daily consumptionDaily
+	require.NoError(t, publishedConsumption(db, s.day).Take(&daily).Error)
+	assert.EqualValues(t, firstLimit+1, daily.Customer.Calls)
+	assert.Equal(t, testQuota(int64(firstLimit+1)*10), daily.FinalQuota)
+}
+
 func TestConsumptionMixedPagePacing(t *testing.T) {
 	ctx, _, w, day := consumptionTestWorker(t, "parallel")
 	var grants []int
-	ctx = WithDailyReportWorkerBudget(ctx, func(ctx context.Context) error { return ctx.Err() }, func(_ context.Context, n int) error { grants = append(grants, n); return nil })
+	ctx = WithDailyReportWorkerBudget(ctx, func(ctx context.Context) error { return ctx.Err() }, func(_ context.Context, n int) error { grants = append(grants, n); return nil }, nil)
 	_, item := consumptionTestLog(t, day, 33, 80)
 	page := consumptionPage{Rows: []consumptionFact{item}, Done: true}
-	for i := 1; i <= 25; i++ {
+	batchSize := dailyReportWriteBatchSize(ctx, 500)
+	for i := 1; i <= batchSize; i++ {
 		page.Exceptions = append(page.Exceptions, consumptionException{Day: day, Source: consumptionLogs, SourceID: int64(i), Level: "range", Reason: "evidence", UserID: 8})
 	}
 	_, err := w.publishPage(ctx, consumptionDay{Day: day, Source: consumptionLogs}, page, day+100000)
 	require.NoError(t, err)
-	assert.Equal(t, []int{25, 1}, grants)
+	assert.Equal(t, []int{batchSize, 1}, grants)
+
+	page.writeGrant = 128
+	page.Exceptions = make([]consumptionException, 128)
+	_, err = w.publishPage(ctx, consumptionDay{Day: day, Source: consumptionLogs}, page, day+100000)
+	require.ErrorIs(t, err, errConsumptionEvidence)
+	assert.Equal(t, []int{batchSize, 1}, grants, "an oversized adaptive page is rejected before reserving writes")
 }

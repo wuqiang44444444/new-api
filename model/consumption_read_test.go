@@ -171,7 +171,7 @@ func TestConsumptionReadContinuation(t *testing.T) {
 }
 
 func TestConsumptionReadKnownZeroAndRangeGap(t *testing.T) {
-	ctx, db, r, w, s := consumptionReaderFixture(t, "sqlite")
+	ctx, db, r, w, s := consumptionReaderFixture(t, "parallel")
 	publishConsumptionDay(t, ctx, w, s)
 	f := ConsumptionFilter{View: "self", Start: s.day, End: s.day + 86400, Group: "total"}
 	now := f.End + dailyReportCloseDelay
@@ -179,9 +179,32 @@ func TestConsumptionReadKnownZeroAndRangeGap(t *testing.T) {
 	require.NoError(t, err)
 	page, _, err := r.Read(ctx, 7, set, ConsumptionCursor{}, 1, &ConsumptionNames{})
 	require.NoError(t, err)
+	assert.Empty(t, page.Rows)
+	require.Len(t, page.Calendar, 1)
+	assert.False(t, page.Calendar[0].SourceComplete)
+
+	month := naturalMonthStartAt(s.day)
+	require.NoError(t, db.Create(&BillingStatementRetention{PeriodStart: month, Status: BillingStatementRetentionComplete}).Error)
+	require.ErrorIs(t, r.Validate(ctx, 7, set, true), ErrConsumptionChanged)
+	set, err = r.Select(ctx, 7, f, now)
+	require.NoError(t, err)
+	page, _, err = r.Read(ctx, 7, set, ConsumptionCursor{}, 1, &ConsumptionNames{})
+	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	assert.Equal(t, "published", page.Calendar[0].Status)
-	assert.Empty(t, page.Rows[0].Charge.Amounts)
+	assert.True(t, page.Calendar[0].SourceComplete)
+	assert.Equal(t, common.GetPointer(int64(0)), page.Rows[0].Charge.FinalQuota)
+	partial := f
+	partial.Start -= 86400
+	selected, err := r.Select(ctx, 7, partial, now)
+	require.NoError(t, err)
+	page, _, err = r.Read(ctx, 7, selected, ConsumptionCursor{}, 1, &ConsumptionNames{})
+	require.NoError(t, err)
+	require.Len(t, page.Calendar, 2)
+	assert.NotEqual(t, "published", page.Calendar[0].Status)
+	assert.Equal(t, 1, page.Published)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, common.GetPointer(int64(0)), page.Rows[0].Charge.FinalQuota)
 	f.Group = "day"
 	dates, err := r.Select(ctx, 7, f, now)
 	require.NoError(t, err)
@@ -198,11 +221,22 @@ func TestConsumptionReadKnownZeroAndRangeGap(t *testing.T) {
 	page, _, err = r.Read(ctx, 9, admin, ConsumptionCursor{}, 5, &ConsumptionNames{})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, page.Calendar[0].Ranges)
+	assert.False(t, page.Calendar[0].SourceComplete)
 	gap.UserID = 6
 	require.NoError(t, db.Create(&gap).Error)
 	require.NoError(t, db.Create(&consumptionRevision{Day: s.day, UserID: 6, Revision: 1}).Error)
 	require.ErrorIs(t, r.Validate(ctx, 9, admin, true), ErrConsumptionChanged)
 	require.NoError(t, r.Validate(ctx, 7, set, true))
+	require.NoError(t, db.Create(&BillingStatementRetention{UserId: 7, PeriodStart: month, Status: BillingStatementRetentionPartial}).Error)
+	require.ErrorIs(t, r.Validate(ctx, 7, set, true), ErrConsumptionChanged)
+	f.View, f.Group = "self", "total"
+	unconfirmed, err := r.Select(ctx, 7, f, now)
+	require.NoError(t, err)
+	page, _, err = r.Read(ctx, 7, unconfirmed, ConsumptionCursor{}, 1, &ConsumptionNames{})
+	require.NoError(t, err)
+	assert.False(t, page.Calendar[0].SourceComplete)
+	assert.Equal(t, "partial", page.Calendar[0].SourceGap)
+	assert.Empty(t, page.Rows)
 }
 
 func TestConsumptionReadFilePermissions(t *testing.T) {

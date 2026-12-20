@@ -422,8 +422,8 @@ function customerPanel() {
         first,
         "调用次数",
         "折前金额",
-        "实付金额" + (key === "date" ? "" : " ↓"),
-        "实付占比",
+        "应付金额" + (key === "date" ? "" : " ↓"),
+        "应付占比",
         "操作",
       ];
   const total = sum(scoped, metric);
@@ -454,7 +454,7 @@ function customerPanel() {
     ];
   });
   return `<section class="panel"><div class="panelhead between"><h2>${usage ? "用量排行" : "费用构成"}<small>${state.day || "所选期间"} · ${groups.length} 项</small></h2>${tabs("group", groupLabels)}</div>
-    ${table(head, body)}<div class="foot">${usage ? "占比按当前指标的已知合计计算。可点「计量分项」查看缓存、图片和时长。" : "实付按消费完成日汇总。预扣、退款和余额变动请查看资金记录。"}</div></section>`;
+    ${table(head, body)}<div class="foot">${usage ? "占比按当前指标的已知合计计算。可点「计量分项」查看缓存、图片和时长。" : "应付按消费完成日汇总。预扣、退款和余额变动请查看资金记录。"}</div></section>`;
 }
 
 const balances = [
@@ -588,7 +588,7 @@ function render() {
     ? ""
     : usage
       ? "按消费归属日查看计费用量，切换指标可同时更新趋势与排行。"
-      : "按消费归属日统计已发布的实付金额，支持按当前范围导出逐笔明细。";
+      : "按消费归属日统计已发布的应付金额，支持按当前范围导出逐笔明细。";
   let page = `<div class="title"><div><h1>${titles[route]}</h1>${description ? `<p>${description}</p>` : ""}</div>${actions()}</div>`;
   page += filters() + coverage();
   if (!actual.length) page += '<div class="panel empty">所选日期正在计算，发布后可查看。</div>';
@@ -598,7 +598,7 @@ function render() {
     if (usage) page += trend();
     else
       page += totals([
-        [missing ? "已知实付金额" : "实付金额", money(sum(data, "paid"))],
+        [missing ? "已知应付金额" : "应付金额", money(sum(data, "paid"))],
         ["折前金额", money(sum(data, "original"))],
         ["调用次数", num(sum(data, "calls"))],
         ["待结算", missing ? "—" : "0"],
@@ -642,7 +642,7 @@ function viewGroup(id, meters) {
   }
   const heads = up
     ? ["定位", "归属日", "渠道", "上游模型", "上游报告量", "回执"]
-    : ["定位", "归属日", "模型", "API Key", "计费用量", "折前", "实付"];
+    : ["定位", "归属日", "模型", "API Key", "计费用量", "折前", "应付"];
   const lines = list.slice(0, 8).map((r) => {
     const quantities = up ? r.report : r.usage;
     const measures =
@@ -748,7 +748,7 @@ function download(job) {
         "计费图片数",
         "视频秒数",
         "折前金额 CNY",
-        "实付金额 CNY",
+        "应付金额 CNY",
       ];
   const field = (v) => {
     let s = String(v ?? "");

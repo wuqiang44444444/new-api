@@ -20,6 +20,11 @@ export function StatementLines({ rows }: { rows: ReportRow[] }) {
         )}{' '}
         {t('Provide this reference when contacting support')}
       </p>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'If the before-discount amount was not recorded, the recorded consumption amount is shown in its place.'
+        )}
+      </p>
       <div className='divide-y rounded-xl border text-sm tabular-nums'>
         <div
           aria-hidden
@@ -29,14 +34,18 @@ export function StatementLines({ rows }: { rows: ReportRow[] }) {
           <span>{t('Model')} / API Key</span>
           <span>{t('Primary usage')}</span>
           <span className='text-end'>{t('Contract discount')}</span>
-          <span className='text-end'>{t('Amount paid')}</span>
+          <span className='text-end'>
+            {t('Consumption amount (after discount)')}
+          </span>
           <span className='w-5' />
         </div>
         {rows.map((row, index) => {
           const charge = row.charge
-          const paid = row.usage?.pending
-            ? t('Awaiting billing results')
-            : formatCharge(charge?.amounts, 'final')
+          const amount = formatCharge(charge?.amounts, 'final')
+          const consumption =
+            amount === '—' && row.usage?.pending
+              ? t('Awaiting billing results')
+              : amount
           const time = row.finished_at || row.day
           let date = time ? formatShanghaiTimestamp(time).slice(0, 19) : '—'
           if (!row.finished_at) date = date.slice(0, 10)
@@ -62,8 +71,10 @@ export function StatementLines({ rows }: { rows: ReportRow[] }) {
                   <ContractDiscount charge={charge} />
                 </span>
                 <strong className='col-start-2 row-start-1 text-end md:col-auto md:row-auto'>
-                  <span className='sr-only'>{t('Amount paid')} </span>
-                  {paid}
+                  <span className='sr-only'>
+                    {t('Consumption amount (after discount)')}{' '}
+                  </span>
+                  {consumption}
                 </strong>
                 <span
                   className='text-primary w-5 justify-self-end text-center group-open/receipt:rotate-180'
@@ -91,8 +102,8 @@ export function StatementLines({ rows }: { rows: ReportRow[] }) {
                     </span>
                   </div>
                   <div className='flex flex-wrap justify-between gap-1'>
-                    {t('Amount paid')}
-                    <b>{paid}</b>
+                    {t('Consumption amount (after discount)')}
+                    <b>{consumption}</b>
                   </div>
                   {charge?.expression && (
                     <details className='border-t pt-2 text-xs'>

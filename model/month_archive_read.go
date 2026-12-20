@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -173,15 +174,16 @@ func archiveReadDB(ctx context.Context, db *gorm.DB, start, end int64, user int)
 
 type archiveLogScopeKey struct{}
 type archiveLogScope struct {
-	export      *CustomerExportBatchParams
-	upper       bool
-	filter      LogFilter
-	sourceIDs   []int64
-	taskEvents  []string
-	sessionKeys []string
-	after       logPageCursor
-	limit       int
-	byID        bool
+	export           *CustomerExportBatchParams
+	upper            bool
+	filter           LogFilter
+	sourceIDs        []int64
+	taskEvents       []string
+	sessionKeys      []string
+	after            logPageCursor
+	limit            int
+	byID             bool
+	preserveLogNulls bool
 }
 
 func archiveLogDB(ctx context.Context, f LogFilter, user int) (*gorm.DB, func(), error) {
@@ -347,6 +349,9 @@ func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []mon
 		}
 	}
 	if scope, ok := ctx.Value(archiveLogScopeKey{}).(archiveLogScope); ok && dataset == "logs" {
+		if scope.preserveLogNulls {
+			q = q.Select(consumptionLogColumns)
+		}
 		if scope.export != nil {
 			q, err = scope.export.apply(q)
 			if scope.upper {
@@ -396,11 +401,12 @@ func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []mon
 			var id, at int64
 			var generation string
 			var taskKey *string
+			var logRow consumptionLogRow
 			if dataset == "logs" {
-				var l Log
-				if err := pg.ScanRows(rows, &l); err != nil {
+				if err := pg.ScanRows(rows, &logRow); err != nil {
 					return err
 				}
+				l := logRow.Log
 				row, id, at = l, int64(l.Id), l.CreatedAt
 				taskKey = archiveTaskKey(l.RequestId)
 			} else {
@@ -435,6 +441,23 @@ func openArchiveView(ctx context.Context, pg *gorm.DB, path string, routes []mon
 				}
 				if len(conflict) != 0 {
 					return errArchiveIntegrity
+				}
+			}
+			if logRow.QuotaMissing || logRow.PromptMissing || logRow.CompletionMissing {
+				// Keep the archive overlap comparison above in its original
+				// format. Only the private live projection needs these nulls.
+				var fields map[string]json.RawMessage
+				if err := common.Unmarshal(raw, &fields); err != nil {
+					return err
+				}
+				for name, missing := range map[string]bool{"quota": logRow.QuotaMissing, "prompt_tokens": logRow.PromptMissing, "completion_tokens": logRow.CompletionMissing} {
+					if missing {
+						fields[name] = nil
+					}
+				}
+				raw, err = common.Marshal(fields)
+				if err != nil {
+					return err
 				}
 			}
 			if err := tx.Exec("INSERT INTO live(month,payload) VALUES(?,?)", naturalMonthStartAt(at), raw).Error; err != nil {

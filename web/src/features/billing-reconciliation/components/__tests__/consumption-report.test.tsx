@@ -135,13 +135,13 @@ it('distinguishes queued days, interrupted builds and gaps without a synthetic a
     rows: [],
   }))
   expect(await screen.findByText(/Incomplete coverage/)).toBeVisible()
-  expect(screen.queryByText(/Amount paid/)).toBeNull()
+  expect(screen.queryByText(/Amount due/)).toBeNull()
   expect(screen.getByText(/Queued/)).toBeVisible()
   expect(screen.getByText(/Waiting to retry/)).toBeVisible()
   expect(screen.getByText(/Not started/)).toBeVisible()
 })
 
-it('tracks a not-yet-due period through calculation and stops refreshing after publication', async () => {
+it('tracks a not-yet-due period through calculation and rechecks publication', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   try {
     const empty = { published: 0, more: false, rows: [] }
@@ -165,7 +165,7 @@ it('tracks a not-yet-due period through calculation and stops refreshing after p
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(await screen.findByText(/数据截至 2026-12-31/)).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
-    expect(load).toHaveBeenCalledTimes(3)
+    expect(load).toHaveBeenCalledTimes(4)
   } finally {
     vi.useRealTimers()
   }
@@ -197,7 +197,7 @@ it('keeps checking unpublished days when the month has a source gap', async () =
     await act(() => vi.advanceTimersByTimeAsync(60_000))
     expect(await screen.findByText(/Data through 2026-12-31/)).toBeVisible()
     await act(() => vi.advanceTimersByTimeAsync(60_000))
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(3)
   } finally {
     vi.useRealTimers()
   }
@@ -283,7 +283,7 @@ it('keeps test traffic without a customer out of unfiltered drilldowns', async (
     ],
   }))
   expect(await screen.findByText(/Test traffic/)).toBeVisible()
-  expect(screen.queryByText('Amount paid')).toBeNull()
+  expect(screen.queryByText('Amount due')).toBeNull()
   expect(screen.queryByText('Contract discount')).toBeNull()
 })
 it('shows an interrupted upstream receipt and monthly source warning', async () => {
@@ -308,7 +308,9 @@ it('shows an interrupted upstream receipt and monthly source warning', async () 
   expect(
     await screen.findByText(/Incomplete source records for 2026-12/)
   ).toBeVisible()
-  expect(await screen.findByText('Usage pending confirmation 1')).toBeVisible()
+  expect(
+    await screen.findByText('Upstream receipts not returned 1')
+  ).toBeVisible()
 })
 
 it('shows monetary charges and preserves small amounts without exposing ledger integers', async () => {

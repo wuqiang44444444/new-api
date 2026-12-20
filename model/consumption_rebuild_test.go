@@ -124,14 +124,19 @@ func TestConsumptionRebuildDay(t *testing.T) {
 }
 
 func TestConsumptionRebuildResume(t *testing.T) {
-	ctx, db, w, s := consumptionDayFixture(t, "sqlite")
+	ctx, db, w, s := consumptionDayFixture(t, "parallel")
 	require.NoError(t, db.Migrator().CreateTable(&User{}, &UpstreamUsageReceipt{}, &UpstreamUsageBinding{}))
 	require.NoError(t, db.Create(&User{Id: 9, Username: "root", Status: common.UserStatusEnabled, Role: common.RoleRootUser}).Error)
-	for i := 1; i <= 26; i++ {
+	batchSize := 25
+	if FastLocalConsumptionReports {
+		batchSize = 100
+	}
+	logCount := batchSize + 1
+	for i := 1; i <= logCount; i++ {
 		log, _ := consumptionTestLog(t, s.day, i, 10)
 		require.NoError(t, db.Create(&log).Error)
 	}
-	task := Task{ID: 27, UserId: 7, AppID: 5, ChannelId: 2, TaskID: "pending", Status: TaskStatusSuccess, FinishTime: s.day + 60, Quota: 28, BillingState: TaskBillingStateDebt, PrivateData: TaskPrivateData{BillingContext: &TaskBillingContext{PerCallBilling: true}}}
+	task := Task{ID: int64(logCount + 1), UserId: 7, AppID: 5, ChannelId: 2, TaskID: "pending", Status: TaskStatusSuccess, FinishTime: s.day + 60, Quota: 28, BillingState: TaskBillingStateDebt, PrivateData: TaskPrivateData{BillingContext: &TaskBillingContext{PerCallBilling: true}}}
 	require.NoError(t, db.Create(&task).Error)
 	require.NoError(t, w.build(ctx, s.day, s.day+100000, readConsumptionPage))
 	var opens []consumptionOpen
@@ -141,14 +146,14 @@ func TestConsumptionRebuildResume(t *testing.T) {
 	require.NoError(t, err)
 	limited := WithDailyReportWorkerBudget(ctx, func(c context.Context) error {
 		var partial consumptionDaily
-		if e := db.Where("day=? AND customer_rows=25", s.day).Limit(1).Find(&partial).Error; e != nil {
+		if e := db.Where("day=? AND customer_rows=?", s.day, batchSize).Limit(1).Find(&partial).Error; e != nil {
 			return e
 		}
 		if partial.Day != 0 {
 			return ErrDailyReportResourcePressure
 		}
 		return c.Err()
-	}, func(c context.Context, n int) error { return c.Err() })
+	}, func(c context.Context, n int) error { return c.Err() }, func() int { return 800 })
 	_, err = w.runRebuild(limited, time.Now().Add(time.Minute))
 	require.ErrorIs(t, err, ErrDailyReportResourcePressure)
 	var head consumptionDay
@@ -157,8 +162,8 @@ func TestConsumptionRebuildResume(t *testing.T) {
 	_, err = w.runRebuild(ctx, time.Now().Add(time.Minute))
 	require.NoError(t, err)
 	var daily consumptionDaily
-	require.NoError(t, publishedConsumption(db, s.day).Where("customer_rows=26").Take(&daily).Error)
-	assert.Positive(t, daily.CustomerRows)
+	require.NoError(t, publishedConsumption(db, s.day).Where("customer_rows=?", logCount).Take(&daily).Error)
+	assert.Equal(t, testQuota(int64(logCount*10)), daily.FinalQuota)
 	var after []consumptionOpen
 	require.NoError(t, db.Find(&after).Error)
 	assert.Equal(t, opens, after)

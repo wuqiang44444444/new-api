@@ -1,7 +1,7 @@
 ---
 page-id: videos-modelark
 kind: api-reference
-last-verified: 2026-11-13
+last-verified: 2026-12-20
 operations:
   - listModelArkVideoModels
   - retrieveModel
@@ -297,7 +297,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 | `watermark`               | boolean | 否       | 是否添加水印；仅模型公开时可用                                                                  |
 | `return_last_frame`       | boolean | 否       | 是否返回末帧；成功任务可能据此提供 `last_frame_url`                                             |
 | `execution_expires_after` | integer | 否       | 执行有效期，范围 `3600`～`259200` 秒                                                            |
-| `draft`                   | boolean | 否       | 样片模式，默认 `false`；详见下方示例                                                            |
+| `draft`                   | boolean | 否       | 模型参数表发布本字段时可传 `true` 请求样片；没有 `draft_task` 时，`false` 或省略走普通生成  |
 | `tools`                   | array   | 否       | 工具数组；每项当前只允许 `type`，可用类型由模型合同决定                                         |
 | `safety_identifier`       | string  | 否       | 调用方安全标识；仅模型公开时可用                                                                |
 | `priority`                | integer | 否       | `0`～`9`；仅模型公开时可用                                                                      |
@@ -326,7 +326,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 | `image_url`  | `image_url.url` | `first_frame`、`last_frame` 或 `reference_image` | 图片首帧、末帧或参考图                     |
 | `video_url`  | `video_url.url` | `reference_video`                                | 参考视频                                   |
 | `audio_url`  | `audio_url.url` | `reference_audio`                                | 参考音频                                   |
-| `draft_task` | `draft_task.id` | 不允许                                           | 本站样片任务 ID；必须是唯一内容项          |
+| `draft_task` | `draft_task.id` | 不允许                                           | 仅模型 `content_types` 发布此类型时可用；必须是唯一内容项 |
 
 每个媒体项必须且只能带与 `type` 对应的 URL 对象，并且必须提供有效 `role`：
 
@@ -350,8 +350,9 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 
 ### 样片模式
 
+以下示例只适用于参数表发布 `draft`、且 `content_types` 发布 `draft_task` 的模型。
 先向同一创建接口提交 `draft: true`。此时省略 `resolution` 使用 `480p`，覆盖普通生成的默认分辨率。
-省略 `draft` 或传 `false` 时沿用普通生成。显式填写时必须使用 JSON 布尔值。
+不引用样片时，省略 `draft` 或传 `false` 走普通生成。显式填写时必须使用 JSON 布尔值。
 
 ```json
 {
@@ -480,6 +481,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks/task-public-id" \
 | `generate_audio`              | boolean | 是否生成音频；保留显式 `false`                                                        |
 | `draft`                       | boolean | 是否为样片；可信结果返回时保留显式 `false`                                            |
 | `draft_task_id`               | string  | 成片引用的本站样片任务 ID                                                             |
+| `tools`                       | array 或 null | 可选。查询及列表保留已记录的顶层工具值，包括空数组及 `null`；未记录时省略 |
 | `safety_identifier`           | string  | 创建时的公开安全标识；存在时返回                                                      |
 | `priority`                    | integer | 创建时的优先级；保留显式 `0`                                                          |
 | `service_tier`                | string  | 服务档位；未指定时通常为 `default`                                                    |
@@ -625,14 +627,16 @@ curl --fail --location "{{OPENAI_BASE_URL}}/videos/task-public-id/content" \
 ```
 
 不要使用 `--location-trusted` 将平台鉴权转发给对象存储。末帧使用相同入口并添加 `?part=last_frame`。
-对内容入口发 HEAD 请求时，本站托管部件返回专用 HEAD 签名地址；官方直传部件由网关读取并返回文件元数据，可能占用一次上游下载次数。
+同一路径支持 HEAD，响应无正文。本站托管部件就绪时返回 `302`，`Location` 为专用 HEAD 签名地址。
+官方直传部件由网关读取文件元数据，成功返回 `200`，可能占用一次上游下载次数。
 
 | HTTP 状态 | 常见错误码 | 说明 |
 | --- | --- | --- |
 | `400` | `video_not_ready`、`invalid_content_part` | 任务尚未成功，或部件不合法 |
 | `404` | `video_not_found`、`content_not_found` | 任务或所请求的末帧不存在 |
 | `409` | `video_delivery_preparing` | 结果准备中，稍后重试 |
-| `410` | `video_delivery_unavailable` | 结果交付不可用 |
+| `410` | `video_delivery_unavailable` | 结果交付不可用，或 HEAD 探测时官方地址不可用 |
+| `502` | `video_delivery_unavailable` | HEAD 无法读取官方直传部件元数据 |
 | `503` | `video_delivery_unavailable` | 当前本站交付存储不可用 |
 
 交付失败时请核查原任务。已确认的生成费用仍按账单结算。原生视频的 `410 video_content_expired`

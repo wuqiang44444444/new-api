@@ -1037,7 +1037,7 @@ function lines(page = 0) {
   const total = Math.ceil(list.length / 10);
   const head = up
     ? ["记录号", "日期", "渠道", "上游模型", "调用方式", "用量"]
-    : ["记录号", "日期", "模型", "API Key", "调用方式", "计费方式", "用量", "折前金额", "实付金额"];
+    : ["记录号", "日期", "模型", "API Key", "调用方式", "计费方式", "用量", "折前金额", "应付金额"];
   const body = list.slice(page * 10, page * 10 + 10).map((r) => {
     const q = up ? r.report : r.usage;
     const detail =
@@ -1111,7 +1111,7 @@ function download(job) {
         "计费方式",
         ...units,
         `折前金额 (${job.currency})`,
-        `实付金额 (${job.currency})`,
+        `应付金额 (${job.currency})`,
         "结算状态",
       ];
   const csvField = (v) => {

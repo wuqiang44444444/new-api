@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,12 +16,13 @@ import (
 // Persist alongside a private part only after upload succeeds. This structure
 // never crosses the HTTP boundary or accepts an old statement cursor.
 type ConsumptionExport struct {
-	Version   int
-	Selection model.ConsumptionSelection
-	Language  string
-	Cursor    model.ConsumptionCursor
-	Done      bool
-	Parts     int
+	Version       int
+	Selection     model.ConsumptionSelection
+	Language      string
+	Cursor        model.ConsumptionCursor
+	Done          bool
+	Parts         int
+	StatementRows int64 `json:",omitempty"`
 }
 
 func StartConsumptionExport(ctx context.Context, r model.ConsumptionReader, actor int, f model.ConsumptionFilter, now int64, lang string) (ConsumptionExport, error) {
@@ -40,10 +42,12 @@ func StartConsumptionExport(ctx context.Context, r model.ConsumptionReader, acto
 // One execution shares the existing export admission policy and a bounded
 // name cache. The caller discards the entire private part on any error.
 type ConsumptionCSV struct {
-	reader  model.ConsumptionReader
-	policy  customerStatementExportPolicy
-	names   model.ConsumptionNames
-	display consumptionDisplay
+	reader        model.ConsumptionReader
+	policy        customerStatementExportPolicy
+	names         model.ConsumptionNames
+	display       consumptionDisplay
+	statement     *model.CustomerStatementOptions
+	detailColumns *[]string
 }
 
 // WritePart uses only its own staging directory. No partial file is
@@ -63,6 +67,17 @@ func (w *ConsumptionCSV) WritePart(ctx context.Context, actor int, state Consump
 	if err != nil || budget <= 0 {
 		return state, empty, "", errCustomerStatementExportPressure
 	}
+	if w.statement != nil {
+		required := int64(statementScopedPartBytes)
+		if state.Parts > 0 {
+			required += customerStatementStoredPartBytes
+		}
+		if budget < required {
+			return state, empty, "", errCustomerStatementExportPressure
+		}
+		// The same rows must yield identical parts when a staged PUT is retried.
+		budget = statementScopedPartBytes
+	}
 	dir, err := os.MkdirTemp(workDir, "consumption-")
 	if err != nil {
 		return state, empty, "", err
@@ -73,6 +88,7 @@ func (w *ConsumptionCSV) WritePart(ctx context.Context, actor int, state Consump
 		return state, empty, "", err
 	}
 	writer.shardIndex, writer.statementPart = state.Parts, true
+	writer.gzipPart = w.statement != nil && state.Parts > 0
 	keep := false
 	defer func() {
 		if !keep {
@@ -80,31 +96,56 @@ func (w *ConsumptionCSV) WritePart(ctx context.Context, actor int, state Consump
 		}
 	}()
 	next := state
-	if err := w.writeRows(ctx, actor, &next, writer); err != nil {
+	writeRows := w.writeRows
+	if w.statement != nil {
+		writeRows = w.writeStatementPart
+	}
+	if err := writeRows(ctx, actor, &next, writer); err != nil {
 		return state, empty, "", err
 	}
 	files, paths, _, _, err := writer.Finish()
 	if err != nil {
 		return state, empty, "", err
 	}
+	file, path := files[0], paths[0]
+	if w.statement != nil {
+		file, path, err = gzipStatementPart(ctx, path, file, state.Parts)
+		if err != nil {
+			return state, empty, "", err
+		}
+	}
 	if err := w.reader.Validate(ctx, actor, state.Selection, true); err != nil {
 		return state, empty, "", err
 	}
 	keep = true
 	next.Parts++
-	return next, files[0], paths[0], nil
+	return next, file, path, nil
 }
 
 func (w *ConsumptionCSV) writeRows(ctx context.Context, actor int, next *ConsumptionExport, writer *customerExportCsvWriter) error {
 	s := next.Selection
 	lang := reportLanguage(next.Language)
 	upstream, detail := s.Filter.View == "upstream", s.Filter.Group == "detail"
-	writer.header, _ = lang.record(model.ConsumptionRow{}, upstream, detail)
-	for _, d := range s.Calendar {
-		row := make([]string, len(writer.header))
-		row[0], row[1], row[2] = lang.label("Coverage", "覆盖"), model.ConsumptionDateText(d.Day), lang.status(d)
-		if err := writer.AppendRecord(row); err != nil {
+	var customerColumns []statementColumn
+	if w.detailColumns != nil && !upstream {
+		customerColumns = selectExportColumns(allCustomerDetailColumns, allCustomerDetailOptions, *w.detailColumns)
+		for _, column := range customerColumns {
+			writer.header = append(writer.header, lang.label(column.en, column.zh))
+		}
+		if err := writer.ensureShard(); err != nil {
 			return err
+		}
+	} else {
+		if w.detailColumns != nil && upstream {
+			detail = slices.Contains(*w.detailColumns, "request_type")
+		}
+		writer.header, _ = lang.record(model.ConsumptionRow{}, upstream, detail)
+		for _, d := range s.Calendar {
+			row := make([]string, len(writer.header))
+			row[0], row[1], row[2] = lang.label("Coverage", "覆盖"), model.ConsumptionDateText(d.Day), lang.status(d)
+			if err := writer.AppendRecord(row); err != nil {
+				return err
+			}
 		}
 	}
 	limit := statementScopedPartRows
@@ -126,9 +167,13 @@ func (w *ConsumptionCSV) writeRows(ctx context.Context, actor int, next *Consump
 		}
 		full := false
 		for _, row := range page.Rows {
-			w.display.project(row.Charge)
-			_, values := lang.record(row, upstream, detail)
-			err := writer.AppendRecord(values)
+			if customerColumns != nil {
+				err = w.appendStatementRow(writer, lang, s, row, customerColumns, false)
+			} else {
+				w.display.project(row.Charge)
+				_, values := lang.record(row, upstream, detail)
+				err = writer.AppendRecord(values)
+			}
 			if errors.Is(err, errCustomerStatementExportPartFull) && written > 0 {
 				full = true
 				break
@@ -171,6 +216,8 @@ func (l reportLanguage) status(d model.ConsumptionDate) string {
 	}
 	if d.Gap || d.Restricted {
 		status += l.label(" / incomplete", " / 范围不完整")
+	} else if d.Status == "published" && !d.SourceComplete {
+		status += l.label(" / source coverage unconfirmed", " / 来源覆盖未确认")
 	}
 	if d.Unassigned > 0 {
 		status += fmt.Sprintf(l.label(" / pending settlement %d", " / 待结算 %d 笔"), d.Unassigned)
@@ -295,7 +342,7 @@ func (l reportLanguage) record(row model.ConsumptionRow, upstream, detail bool) 
 			}
 		}
 		add(l.label("Currency", "币种"), strings.Join(currencies, "; "))
-		add(l.label("Amount before discount", "折前金额"), strings.Join(original, "; "))
+		add(l.label("Amount before discount (defaults to amount due if missing)", "折前金额（原件未记录时按应付额度展示）"), strings.Join(original, "; "))
 
 		if detail {
 			discount := ""
@@ -308,7 +355,7 @@ func (l reportLanguage) record(row model.ConsumptionRow, upstream, detail bool) 
 			}
 			add(l.label("Contract discount", "合同折扣"), discount)
 		}
-		add(l.label("Amount paid", "实付金额"), strings.Join(final, "; "))
+		add(l.label("Amount due", "应付金额"), strings.Join(final, "; "))
 		if !detail {
 			add(l.label("Of which cache storage", "其中缓存存储费用"), strings.Join(storage, "; "))
 		}

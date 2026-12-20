@@ -6,6 +6,7 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { ReportQuery, ReportRow, ReportScope } from '../consumption'
 import type { PanelProps } from '../consumption-page'
@@ -43,11 +44,14 @@ export function UsageRanking(
   const locale = toIntlLocale(i18n.language)
   const fmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 20 })
   const admin = view === 'admin'
+  const overview = props.overview
   const dims: Record<string, string> = {}
-  if (admin && !scope.user_id) dims.customer = t('Customers')
-  if (!scope.model) dims.model = t('Model')
+  if (admin && !scope.user_id) {
+    dims.customer = overview ? t('By customer') : t('Customers')
+  }
+  if (!scope.model) dims.model = overview ? t('By model') : t('Model')
   if ((!admin || !Object.keys(dims).length) && !scope.token_id) {
-    dims.key = 'API Key'
+    dims.key = overview ? t('By API key') : 'API Key'
   }
   const [group, setGroup] = useState(
     Object.keys(dims)[0] as ReportQuery['group']
@@ -104,10 +108,18 @@ export function UsageRanking(
     </Button>
   )
   const target = (r: ReportRow, s = scope) => narrowScope(view, s, group, r)
+  let shareHeader =
+    metric === 'calls' ? t('Call share') : t('Share of recorded usage')
+  if (overview) shareHeader = t('Share of usage')
+  const columnNames: Record<string, string> = {
+    customer: t('Customer'),
+    model: t('Model'),
+    key: 'API Key',
+  }
   const cols: ReportColumn<ReportRow>[] = [
     {
       id: 'name',
-      header: dims[group],
+      header: overview ? columnNames[group] : dims[group],
       cell: (r) => {
         let name = r.model
         if (group === 'customer') name = `${r.customer ?? ''} #${r.user_id}`
@@ -119,10 +131,13 @@ export function UsageRanking(
           next && (admin ? group !== 'key' : Object.keys(dims).length > 1) ? (
             <Button
               variant='link'
-              className='h-auto max-w-full px-0 text-start wrap-anywhere whitespace-normal'
+              className={cn(
+                'h-auto max-w-full px-0 text-start wrap-anywhere whitespace-normal',
+                overview && 'text-foreground'
+              )}
               onClick={() => props.change(next, r.customer)}
             >
-              {name}
+              {overview ? <strong>{name}</strong> : name}
             </Button>
           ) : (
             name
@@ -145,8 +160,7 @@ export function UsageRanking(
     },
     {
       id: 'share',
-      header:
-        metric === 'calls' ? t('Call share') : t('Share of recorded usage'),
+      header: shareHeader,
       cell: (r) => (
         <ReportShare
           overview={props.overview}
@@ -160,7 +174,7 @@ export function UsageRanking(
     metric === 'seconds_micros' && r.previous != null
       ? r.previous / 1e6
       : r.previous
-  if (compare && data && !incomplete(data)) {
+  if (compare && data && !incomplete(data, metric)) {
     cols.push(
       {
         id: 'before',
@@ -188,9 +202,8 @@ export function UsageRanking(
       }
     )
   }
-  if (!compare && metric === 'calls' && data) {
+  if (!compare && !overview && metric === 'calls' && data) {
     const auxiliary = ['prompt_tokens', 'completion_tokens']
-    if (props.overview) auxiliary.push('task_tokens')
     for (const key of auxiliary) {
       if (data.rows.some((r) => measure(r, key) != null)) {
         cols.push({
@@ -215,26 +228,65 @@ export function UsageRanking(
       })
     }
   }
-  if (props.overview && !compare) {
+  if (overview && !compare && data) {
     const [metricColumn, shareColumn] = cols.splice(1, 2)
+    for (const key of [
+      'calls',
+      'prompt_tokens',
+      'completion_tokens',
+      'task_tokens',
+    ]) {
+      if (key === metric) continue
+      if (key !== 'calls' && data.rows.every((r) => measure(r, key) == null)) {
+        continue
+      }
+      cols.push({
+        id: key,
+        header: labels[key],
+        cell: (r) => {
+          const n = measure(r, key)
+          return n == null ? '—' : formatNumber(n, locale)
+        },
+      })
+    }
     cols.push(metricColumn, shareColumn)
+  }
+  const focus: Record<string, string> = {
+    customer: t('View models'),
+    model: t('Analyze model'),
   }
   cols.push({
     id: 'inspect',
     header: t('Actions'),
-    cell: (r) => (
-      <Button
-        variant='link'
-        size='sm'
-        disabled={!target(r)}
-        onClick={() => {
-          const narrowed = target(r, current)
-          if (narrowed) setInspect({ scope: narrowed, row: r })
-        }}
-      >
-        {t('Usage details')}
-      </Button>
-    ),
+    cell: (r) => {
+      const next = target(r)
+      const drill =
+        overview && next && focus[group] && Object.keys(dims).length > 1
+      return (
+        <>
+          {drill && (
+            <Button
+              variant='link'
+              size='sm'
+              onClick={() => props.change(next, r.customer)}
+            >
+              {focus[group]}
+            </Button>
+          )}
+          <Button
+            variant='link'
+            size='sm'
+            disabled={!next}
+            onClick={() => {
+              const narrowed = target(r, current)
+              if (narrowed) setInspect({ scope: narrowed, row: r })
+            }}
+          >
+            {overview ? t('Meter breakdown') : t('Usage details')}
+          </Button>
+        </>
+      )
+    },
   })
   if (!group) return null
   if (props.snapshot && data && data.snapshot !== props.snapshot) {
@@ -273,6 +325,7 @@ export function UsageRanking(
         </Button>
       )}
       {group === 'customer' &&
+        !overview &&
         page.page === 1 &&
         !sort.asc &&
         !sort.order &&
@@ -331,9 +384,15 @@ export function UsageRanking(
       {props.overview ? (
         <OverviewPanel
           title={t('Usage ranking')}
-          caption={day ? reportDay(day) : label}
+          caption={
+            data &&
+            !data.more &&
+            `${day ? reportDay(day) : t('Selected period')} · ${t('{{count}} items', { count: data.rows.length })}`
+          }
           controls={switcher}
-          footer={t('Shares use the recorded total for the selected metric.')}
+          footer={t(
+            'Shares use the known total for the selected metric. Use Meter breakdown for cache, image and duration.'
+          )}
         >
           {body}
         </OverviewPanel>

@@ -15,8 +15,13 @@ func (usageReportHandler) Type() string { return model.UsageReportTaskType }
 func (usageReportHandler) Enabled() bool {
 	return model.DailyReportSourceSupported()
 }
-func (usageReportHandler) Interval() time.Duration { return time.Minute }
-func (usageReportHandler) NewPayload() any         { return nil }
+func (usageReportHandler) Interval() time.Duration {
+	if model.FastLocalConsumptionReports {
+		return 0
+	}
+	return 30 * time.Second
+}
+func (usageReportHandler) NewPayload() any { return nil }
 
 func init() {
 	RegisterSystemTaskHandler(usageReportHandler{})

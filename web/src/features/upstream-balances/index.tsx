@@ -13,7 +13,6 @@ import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
-import { ReportCard } from '@/components/report-card'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -27,6 +26,7 @@ import { BillingPagination } from '../billing-reconciliation/components/billing-
 import {
   CoverageNote,
   ReportState,
+  SummaryValue,
 } from '../billing-reconciliation/components/report-controls'
 import {
   ReportGrid,
@@ -45,6 +45,7 @@ import { formatShanghaiTimestamp } from '../billing-reconciliation/upstream-reco
 import { useReport } from '../billing-reconciliation/use-report'
 import { getBalance, getBalanceConnections, type BalanceResult } from './api'
 import { channelSummaries, domains, type Domain } from './domain'
+import { useBalancePermission, useHostNames } from './hooks'
 import {
   BalanceKeyTable,
   type BalanceQueryState,
@@ -62,21 +63,8 @@ export function UpstreamReport(props: PanelProps & { date: string }) {
     channelSummaries
   )
   const [discount, setDiscount] = useState(false)
-  const names = useQuery({
-    queryKey: ['billing-hosts', props.actor],
-    retry: false,
-    queryFn: async ({ signal }) => {
-      const { data } = await api.get<{
-        success: boolean
-        data: Record<string, string>
-      }>('/api/billing/admin/host-names', { signal, disableDuplicate: true })
-      if (!data.success) throw new Error()
-      return data.data
-    },
-  })
-  const operate =
-    hasPermission(user, 'channel', 'read') &&
-    hasPermission(user, 'channel', 'operate')
+  const names = useHostNames(props.actor)
+  const operate = useBalancePermission()
   return (
     <>
       <ReportState result={result} />
@@ -183,6 +171,7 @@ export function UpstreamBalances(props: {
   const [paging, setPaging] = useState({ number: 1, size: 25 })
   const scope = panel?.scope
   const overview = panel?.overview
+  const design = overview && !scope?.pending_only
   const grouped = useMemo(() => {
     try {
       return domains(
@@ -302,7 +291,26 @@ export function UpstreamBalances(props: {
     links: g.links.map((l) => ({ ...l, query: states.get(l.id) })),
   }))
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 6 })
-  const reported = groups.reduce((sum, g) => sum + (g.metrics.calls ?? 0), 0)
+  const reported = list.reduce(
+    (sum, g) =>
+      g.sources.reduce(
+        (count, row) => count + (row.upstream?.usage.rows ?? 0),
+        sum
+      ),
+    0
+  )
+  const reportedMetric = {
+    label: t('Reported records'),
+    value:
+      Number.isSafeInteger(reported) &&
+      (reported > 0 ||
+        (!!data?.calendar.length &&
+          data.calendar.every(
+            (d) => d.status === 'published' && d.source_complete
+          )))
+        ? formatNumber(reported, locale)
+        : '—',
+  }
   const activeHosts = groups.filter((g) => g.host && g.sources.length > 0)
   const ipCount = activeHosts.filter(
     (g) => g.host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(g.host)
@@ -311,7 +319,7 @@ export function UpstreamBalances(props: {
     (sum, g) => (g.host ? sum : sum + (g.metrics.calls ?? 0)),
     0
   )
-  const pending = groups.reduce((a, g) => a + g.pending, 0)
+  const pending = list.reduce((a, g) => a + g.pending, 0)
   const refreshLabel =
     panel || list.length > paging.size || q
       ? t('Refresh visible balances')
@@ -319,7 +327,7 @@ export function UpstreamBalances(props: {
   const cols: ReportColumn<Domain>[] = [
     {
       id: 'host',
-      header: t('Upstream'),
+      header: design ? t('Upstream name / domain') : t('Upstream'),
       cell: (g) => (
         <div>
           <strong>
@@ -348,14 +356,77 @@ export function UpstreamBalances(props: {
                   })
                 }
               >
-                {t('Pending usage: {{count}}', { count: g.pending })}
+                {t('Upstream receipts not returned: {{count}}', {
+                  count: formatNumber(g.pending, locale),
+                })}
               </Button>
             )}
         </div>
       ),
     },
   ]
-  if (data && !panel?.scope.pending_only) {
+  const formatMetric = (g: Domain, k: string) =>
+    number.format(g.metrics[k] / (k === 'seconds_micros' ? 1e6 : 1))
+  if (data && design && panel) {
+    for (const k of ['calls', 'input', 'output']) {
+      cols.push({
+        id: k,
+        header: k === 'calls' ? t('Reported calls') : labels[k],
+        cell: (g) => (g.metrics[k] == null ? '—' : formatMetric(g, k)),
+      })
+    }
+    for (const k of durations.filter((key) => visible.includes(key))) {
+      cols.push({
+        id: k,
+        header: labels[k],
+        cell: (g) => (g.metrics[k] == null ? '—' : formatMetric(g, k)),
+      })
+    }
+    const others = standard.filter((k) => k !== 'input' && k !== 'output')
+    cols.push({
+      id: 'other',
+      header: t('Other reported usage'),
+      cell: (g) => {
+        const lines = others.filter((k) => g.metrics[k] != null)
+        if (!lines.length) return '—'
+        return lines.map((k) => (
+          <div key={k}>
+            {formatMetric(g, k)} {labels[k]}
+          </div>
+        ))
+      },
+    })
+    if (pending > 0) {
+      cols.push({
+        id: 'pending',
+        header: t('Upstream receipts not returned'),
+        cell: (g) => {
+          const count = formatNumber(g.pending, locale)
+          if (!g.pending) return '—'
+          if (!g.host) return count
+          return (
+            <Button
+              size='sm'
+              variant='link'
+              aria-label={t('Upstream receipts not returned: {{count}}', {
+                count,
+              })}
+              onClick={() =>
+                panel.change({
+                  ...panel.scope,
+                  host: g.host,
+                  pending_only: true,
+                })
+              }
+            >
+              {count}
+            </Button>
+          )
+        },
+      })
+    }
+  }
+  if (data && !design && !panel?.scope.pending_only) {
     for (const k of keys) {
       cols.push({
         id: k,
@@ -381,7 +452,7 @@ export function UpstreamBalances(props: {
   if (!overview && panel?.scope.pending_only) {
     cols.push({
       id: 'pending',
-      header: t('Usage pending confirmation'),
+      header: t('Upstream receipts not returned'),
       cell: (g) => g.pending,
     })
   }
@@ -406,7 +477,10 @@ export function UpstreamBalances(props: {
           ? formatShanghaiTimestamp(balance.checked_at)
           : ''
         const count = t('{{count}} keys', { count: g.links.length })
-        const label = one ? count : `${t('View by key')} · ${count}`
+        let label = one ? count : `${t('View by key')} · ${count}`
+        if (design) {
+          label = t('View {{count}} connections', { count: g.links.length })
+        }
         return (
           <div>
             {one && !hasAmount && (
@@ -417,7 +491,10 @@ export function UpstreamBalances(props: {
             {hasAmount && (
               <>
                 {balance.amounts?.map((a) => (
-                  <div key={`${a.unit}:${a.category}`}>
+                  <div
+                    key={`${a.unit}:${a.category}`}
+                    className={design ? 'font-semibold' : undefined}
+                  >
                     {a.amount}{' '}
                     {a.unit === 'credits'
                       ? t('Credits')
@@ -441,21 +518,23 @@ export function UpstreamBalances(props: {
                 </time>
               </>
             )}
-            <Button
-              variant='link'
-              size='sm'
-              aria-label={`${g.name || g.key} ${label}`}
-              aria-expanded={expanded.includes(g.key)}
-              onClick={() =>
-                setExpanded(
-                  expanded.includes(g.key)
-                    ? expanded.filter((k) => k !== g.key)
-                    : [...expanded, g.key]
-                )
-              }
-            >
-              {label}
-            </Button>
+            {(!design || !one) && (
+              <Button
+                variant='link'
+                size='sm'
+                aria-label={`${g.name || g.key} ${label}`}
+                aria-expanded={expanded.includes(g.key)}
+                onClick={() =>
+                  setExpanded(
+                    expanded.includes(g.key)
+                      ? expanded.filter((k) => k !== g.key)
+                      : [...expanded, g.key]
+                  )
+                }
+              >
+                {label}
+              </Button>
+            )}
           </div>
         )
       },
@@ -502,19 +581,39 @@ export function UpstreamBalances(props: {
           {props.canName && g.host && (
             <Button
               size='sm'
-              variant='ghost'
+              variant={design ? 'link' : 'ghost'}
               onClick={() => {
                 setRename(g)
                 setName(g.name)
               }}
             >
-              {t('Rename')}
+              {design && !g.name ? t('Set name') : t('Rename')}
             </Button>
           )}
         </div>
       ),
     })
   }
+  const columnPicker = (!overview || !scope?.pending_only) &&
+    (design ? durations.length > 0 : choices.length > 0) && (
+      <Dialog
+        title={t('Visible columns')}
+        trigger={<Button variant='outline'>{t('Visible columns')}</Button>}
+      >
+        {!design && standard.map(columnOption)}
+        {!!durations.length && (
+          <fieldset className='border-t pt-2'>
+            <legend className='pe-2 text-sm font-medium'>
+              {t('Cache writes by duration')}
+            </legend>
+            <p className='text-muted-foreground text-xs'>
+              {t('Cache writes by duration may be included in total writes.')}
+            </p>
+            {durations.map(columnOption)}
+          </fieldset>
+        )}
+      </Dialog>
+    )
   const controls = (
     <div className='flex flex-wrap items-center gap-2'>
       {!panel?.scope.host && (
@@ -543,28 +642,12 @@ export function UpstreamBalances(props: {
           variant='secondary'
           onClick={() => panel.change({ ...panel.scope, pending_only: true })}
         >
-          {t('Pending usage: {{count}}', { count: pending })}
+          {t('Upstream receipts not returned: {{count}}', {
+            count: formatNumber(pending, locale),
+          })}
         </Button>
       )}
-      {(!overview || !scope?.pending_only) && !!choices.length && (
-        <Dialog
-          title={t('Visible columns')}
-          trigger={<Button variant='outline'>{t('Visible columns')}</Button>}
-        >
-          {standard.map(columnOption)}
-          {!!durations.length && (
-            <fieldset className='border-t pt-2'>
-              <legend className='pe-2 text-sm font-medium'>
-                {t('Cache writes by duration')}
-              </legend>
-              <p className='text-muted-foreground text-xs'>
-                {t('Cache writes by duration may be included in total writes.')}
-              </p>
-              {durations.map(columnOption)}
-            </fieldset>
-          )}
-        </Dialog>
-      )}
+      {columnPicker}
     </div>
   )
   const table = (
@@ -611,7 +694,6 @@ export function UpstreamBalances(props: {
       )}
     </>
   )
-  const hasUsage = groups.some((g) => g.metrics.calls != null)
   return (
     <>
       {overview && panel ? (
@@ -621,63 +703,37 @@ export function UpstreamBalances(props: {
               overview
               rebuildActor={panel.rebuildActor}
               data={data}
+              view='upstream'
             />
           )}
-          {data && !!data.published && !panel.scope.pending_only && (
-            <>
-              <ReportCard
-                role='region'
-                aria-label={t('Reported usage')}
-                className='rounded-[11px] p-0'
-              >
-                <OverviewMetrics
-                  items={[
-                    {
-                      label: t('Upstream domains'),
-                      value: formatNumber(activeHosts.length - ipCount, locale),
-                      caption:
-                        ipCount > 0 &&
-                        t('IP addresses: {{count}}', { count: ipCount }),
-                    },
-                    {
-                      label: t('Reported calls'),
-                      value:
-                        hasUsage && Number.isSafeInteger(reported)
-                          ? formatNumber(reported, locale)
-                          : '—',
-                    },
-                    {
-                      label: t('Pending receipts'),
-                      value: formatNumber(pending, locale),
-                      select: pending
-                        ? () =>
-                            panel.change({ ...panel.scope, pending_only: true })
-                        : undefined,
-                    },
-                    {
-                      label: t('Upstream bill amount'),
-                      value: t('No supplier bill connected'),
-                      unavailable: true,
-                    },
-                  ]}
-                />
-              </ReportCard>
-              {!!noHost && (
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    '{{calls}} calls could not be grouped and are shown by channel.',
-                    { calls: formatNumber(noHost, locale) }
-                  )}
-                </p>
+          {data && !!noHost && !panel.scope.pending_only && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                '{{calls}} calls could not be grouped and are shown by channel.',
+                { calls: formatNumber(noHost, locale) }
               )}
-            </>
+            </p>
           )}
           <OverviewPanel
             title={t('Upstream summary')}
-            controls={controls}
-            footer={t(
-              'Grouped by current channel settings. Historical addresses are shown in details when available.'
-            )}
+            metrics={
+              design &&
+              !!data?.published && <OverviewMetrics items={[reportedMetric]} />
+            }
+            controls={
+              design ? (
+                <div className='flex flex-wrap items-center gap-2'>
+                  {permitted && (
+                    <span className='text-muted-foreground text-[13px]'>
+                      {t('Balances are current query results in Beijing time.')}
+                    </span>
+                  )}
+                  {columnPicker}
+                </div>
+              ) : (
+                controls
+              )
+            }
           >
             {table}
           </OverviewPanel>
@@ -685,15 +741,13 @@ export function UpstreamBalances(props: {
       ) : (
         <>
           {panel && data && (
-            <CoverageNote data={data}>
+            <CoverageNote data={data} view='upstream'>
+              {!panel.scope.pending_only && !!data.published && (
+                <SummaryValue {...reportedMetric} />
+              )}
               {!panel.scope.pending_only &&
-                reported > 0 &&
-                Number.isSafeInteger(reported) && (
+                (activeHosts.length > 0 || noHost > 0) && (
                   <span className='text-foreground font-medium tabular-nums'>
-                    {t('Reported calls: {{calls}}', {
-                      calls: formatNumber(reported, locale),
-                    })}
-                    {' · '}
                     <span
                       title={t(
                         'Grouped by current channel settings. Historical addresses are shown in details when available.'

@@ -38,7 +38,9 @@ func NativeVideoAPI(customerModel string) *dto.PublicModelAPI {
 		stringLengthParameter("prompt", true, 1, 32000),
 		stringEnumParameterWithDefault("seconds", false, []string{"4", "8", "12"}, "4"),
 		stringEnumParameterWithDefault("size", false, sizes, "720x1280"),
-		{Name: "input_reference", Type: "object"},
+		{Name: "input_reference", Type: "object", RequiredOneOf: []string{"file_id", "image_url"}},
+		{Name: "input_reference.file_id", Type: "string", MinLength: intPointer(1)},
+		{Name: "input_reference.image_url", Type: "string", MinLength: intPointer(1)},
 	}
 	return &dto.PublicModelAPI{Video: &dto.PublicVideoAPI{
 		Protocol:          "openai_videos",
@@ -61,7 +63,6 @@ func modelArkVideoAPI(customerModel string, protocol dto.VideoUpstreamProtocol, 
 	parameters := []dto.PublicAPIParameter{
 		fixedParameter("model", "string", true, customerModel),
 		{Name: "content", Type: "array", Required: true, MinItems: intPointer(1)},
-		{Name: "draft", Type: "boolean", DefaultValue: false},
 	}
 	if spec.minDuration > 0 {
 		duration := integerRangeParameter("duration", spec.durationRequired, spec.minDuration, spec.maxDuration)

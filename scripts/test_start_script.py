@@ -284,6 +284,32 @@ class StartScriptTest(unittest.TestCase):
         self.assertEqual((self.root / "backend.args").read_text(), "run -tags yuan_gateway_local_dev .")
         self.assertNotIn("cn@:/% password", (self.root / "output").read_text())
 
+    def test_fast_reports_is_opt_in_for_either_dev_database(self):
+        for args, database in [(("--fast-reports",), "yuan_gateway_dev"),
+                               (("cn", "--fast-reports"), "yuan_gateway_dev_cn"),
+                               (("--fast-reports", "cn"), "yuan_gateway_dev_cn")]:
+            with self.subTest(args=args):
+                proc = self.launch(*args)
+                self.wait_ready(proc)
+                self.assertIn(f"/{database}?", (self.root / "backend.dsn").read_text())
+                self.assertEqual(
+                    (self.root / "backend.args").read_text(),
+                    "run -tags yuan_gateway_local_dev,yuan_gateway_fast_reports .",
+                )
+                self.stop(proc)
+                self.assert_released()
+
+    def test_fast_reports_rejects_invalid_arguments_before_stopping_services(self):
+        child = self.occupy_port()
+        for args in [("--redis-only", "--fast-reports"), ("--fast-reports", "--fast-reports"),
+                     ("--fast-reports", "cn", "cn")]:
+            with self.subTest(args=args):
+                proc = self.launch(*args, terminal=True)
+                self.assertNotEqual(proc.wait(timeout=15), 0)
+                self.assertIn("用法", (self.root / "output").read_text())
+                self.assertFalse((self.root / "backend.started").exists())
+                self.assertIsNone(child.poll())
+
     def test_unhealthy_cn_postgres_preserves_existing_process(self):
         child = self.occupy_port()
         proc = self.launch("cn", terminal=True, POSTGRES_CN_MODE="unhealthy")

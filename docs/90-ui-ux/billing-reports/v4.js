@@ -722,7 +722,7 @@ function receiptLine(r) {
   const costs = [
     ["折前金额", money(r.original)],
     ["合同折扣", discountText(r.contractRatio)],
-    ["实付金额", paid],
+    ["应付金额", paid],
   ];
   const facts = [
     ["记录号", r.ref],
@@ -736,7 +736,7 @@ function receiptLine(r) {
 }
 function receipts(list) {
   return (
-    '<div class="receipts"><div class="receipt-head"><span>时间</span><span>模型 / API Key</span><span>主要用量</span><span>合同折扣</span><span>实付金额</span><span></span></div>' +
+    '<div class="receipts"><div class="receipt-head"><span>时间</span><span>模型 / API Key</span><span>主要用量</span><span>合同折扣</span><span>应付金额</span><span></span></div>' +
     list.map(receiptLine).join("") +
     "</div>"
   );
@@ -907,7 +907,7 @@ function analytics() {
   if (state.resource === "cache")
     html +=
       k === "hours"
-        ? '<div class="context-note">按小时记录的缓存存储量不产生调用。存储费已包含在账单实付金额中。</div>'
+        ? '<div class="context-note">按小时记录的缓存存储量不产生调用。存储费已包含在账单应付金额中。</div>'
         : '<div class="context-note">写入总量可能已含各期限的写入量，请勿相加。</div>';
   if (!state.resource) html += coverageMessage(data);
   html += plot(series, enabled ? daily(prior, previous, k) : [], true) + "</section>";
@@ -1193,7 +1193,7 @@ function lines(page = 0) {
     : [];
   modal(
     "明细 · " + period,
-    `<p>${esc(title)}<br>${up ? "" : "点开一笔查看消费用量、计费分项与实付。"}联系客服时请提供记录号。</p>${up ? table(head, body) : receipts(list.slice(page * 10, page * 10 + 10))}<div class="between panelhead"><div class="row">${button("上一页", "page", page - 1, "", page ? "" : "disabled")}${page + 1} / ${total}${button("下一页", "page", page + 1, "", page + 1 < total ? "" : "disabled")}</div>${button(up ? "下载本组用量明细" : "导出本组明细", "exportGroup", "", "primary")}</div>`,
+    `<p>${esc(title)}<br>${up ? "" : "点开一笔查看消费用量、计费分项与应付。"}联系客服时请提供记录号。</p>${up ? table(head, body) : receipts(list.slice(page * 10, page * 10 + 10))}<div class="between panelhead"><div class="row">${button("上一页", "page", page - 1, "", page ? "" : "disabled")}${page + 1} / ${total}${button("下一页", "page", page + 1, "", page + 1 < total ? "" : "disabled")}</div>${button(up ? "下载本组用量明细" : "导出本组明细", "exportGroup", "", "primary")}</div>`,
     true,
   );
 }
@@ -1244,7 +1244,7 @@ function csvContent(job) {
         `折前金额 (${job.currency})`,
         "合同倍率",
         "合同折扣",
-        `实付金额 (${job.currency})`,
+        `应付金额 (${job.currency})`,
         "结算状态",
       ];
   const csvField = (v) => {
