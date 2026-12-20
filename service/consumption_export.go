@@ -132,21 +132,14 @@ func (w *ConsumptionCSV) writeRows(ctx context.Context, actor int, next *Consump
 		for _, column := range customerColumns {
 			writer.header = append(writer.header, lang.label(column.en, column.zh))
 		}
-		if err := writer.ensureShard(); err != nil {
-			return err
-		}
 	} else {
 		if w.detailColumns != nil && upstream {
 			detail = slices.Contains(*w.detailColumns, "request_type")
 		}
 		writer.header, _ = lang.record(model.ConsumptionRow{}, upstream, detail)
-		for _, d := range s.Calendar {
-			row := make([]string, len(writer.header))
-			row[0], row[1], row[2] = lang.label("Coverage", "覆盖"), model.ConsumptionDateText(d.Day), lang.status(d)
-			if err := writer.AppendRecord(row); err != nil {
-				return err
-			}
-		}
+	}
+	if err := writer.ensureShard(); err != nil {
+		return err
 	}
 	limit := statementScopedPartRows
 	if w.policy.partRows > 0 {
@@ -288,7 +281,6 @@ func (l reportLanguage) record(row model.ConsumptionRow, upstream, detail bool) 
 		date = model.ConsumptionDateText(row.Day)
 	}
 	add(l.label("Date", "归属日"), date)
-	add(l.label("Status", "状态"), "")
 	add(l.label("Reference", "记录号"), row.Reference)
 	if detail {
 		dispatch := ""

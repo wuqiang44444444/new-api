@@ -88,18 +88,11 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 		return nil, err
 	}
 	a := &model.CustomerExportArtifact{StoreIdentity: store.ExportIdentity()}
-	allCustomerDetail := filters.IsAllCustomerDetail()
-	repairFinishedProgress := false
 	if job.Artifact != "" {
 		a = job.DecodeArtifact()
 		state = ConsumptionExport{}
 		if a == nil || a.StoreIdentity != store.ExportIdentity() || common.UnmarshalJsonStr(a.ConsumptionState, &state) != nil || state.Version != 3 || !reflect.DeepEqual(state.Selection, *filters.Consumption) || state.Language != filters.Language || state.Parts < 0 || state.Parts > len(a.Files) || len(a.Files) > state.Parts+1 {
 			return nil, model.ErrConsumptionScope
-		}
-		if allCustomerDetail {
-			rows := model.CountExportFileRows(a.Files[:state.Parts])
-			repairFinishedProgress = state.Done && a.LineCount != rows
-			a.LineCount = rows
 		}
 	}
 	if err := os.MkdirAll(workDir, 0700); err != nil {
@@ -185,12 +178,7 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 		}
 		a.ConsumptionState = string(raw)
 		switch {
-		case allCustomerDetail:
-			a.LineCount += file.LineCount
-		case filters.Statement == nil:
-			// Coverage rows repeat in legacy parts.
-			a.LineCount += file.LineCount - int64(len(state.Selection.Calendar))
-		case state.Parts > 0:
+		case filters.Statement == nil || state.Parts > 0:
 			a.LineCount += file.LineCount
 		case filters.Statement.SummaryOnly:
 			a.LineCount = next.StatementRows
@@ -205,11 +193,6 @@ func executeConsumptionExport(ctx context.Context, job *model.CustomerExportJob,
 	}
 	if state.Parts != len(a.Files) || len(a.Files) == 0 {
 		return nil, model.ErrConsumptionScope
-	}
-	if repairFinishedProgress {
-		if err := model.SaveCustomerExportArtifact(ctx, job.JobID, job.Executor, a, true); err != nil {
-			return nil, err
-		}
 	}
 	a.GeneratedAt = common.GetTimestamp()
 	a.ExpiresAt = a.GeneratedAt + int64(customerExportFileRetention.Seconds())
@@ -306,7 +289,7 @@ func CheckConsumptionDownloadPart(ctx context.Context, actor int, job *model.Cus
 		if job.JobType != model.CustomerExportJobTypeConsumption || err != nil || f.Consumption == nil {
 			return model.ErrConsumptionScope
 		}
-		if f.FieldVersion != customerExportFormatVersion(job.JobType) {
+		if f.FieldVersion != customerExportFormatVersion(job.JobType) && f.FieldVersion != consumptionExportWithCoverageVersion {
 			return model.ErrConsumptionChanged
 		}
 		return model.ScheduledConsumptionReader().CheckArtifact(ctx, actor, *job, a.Files[0], f.Consumption.Filter, common.GetTimestamp())
