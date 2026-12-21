@@ -31,6 +31,18 @@ type videoImage struct {
 	positions                      []int
 }
 
+const (
+	videoImageParallelism = 3
+	videoImageWaveBudget  = 25 * time.Second
+	videoImageSetupBudget = 5 * time.Second
+	videoImageMaxWaves    = 3
+)
+
+func videoImagePreparationBudget(sources int) time.Duration {
+	waves := 1 + (sources-1)/videoImageParallelism
+	return videoImageSetupBudget + time.Duration(min(waves, videoImageMaxWaves))*videoImageWaveBudget
+}
+
 // The host checks the complete plugin body against this copy (including every
 // role and position). The original request remains the pricing input.
 func videoImagePlaceholders(c *gin.Context, provider, original *dto.ModelArkVideoCreateRequest) (*dto.ModelArkVideoCreateRequest, []*videoImage, error) {
@@ -93,7 +105,8 @@ func PrepareVideoImages(c *gin.Context, info *relaycommon.RelayInfo, adaptor cha
 	}
 	var outgoing imageClient
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	budget := videoImagePreparationBudget(len(images))
+	ctx, cancel := context.WithTimeout(c.Request.Context(), budget)
 	defer cancel()
 	defer func() {
 		var items int
@@ -111,7 +124,7 @@ func PrepareVideoImages(c *gin.Context, info *relaycommon.RelayInfo, adaptor cha
 		} else if failure != nil {
 			outcome = failure.Code
 		}
-		logger.LogInfo(c, fmt.Sprintf("video image preparation items=%d sources=%d creates=%d queries=%d elapsed_ms=%d outcome=%s", items, len(images), outgoing.creates.Load(), outgoing.queries.Load(), time.Since(start).Milliseconds(), outcome))
+		logger.LogInfo(c, fmt.Sprintf("video image preparation items=%d sources=%d creates=%d queries=%d budget_ms=%d elapsed_ms=%d outcome=%s", items, len(images), outgoing.creates.Load(), outgoing.queries.Load(), budget.Milliseconds(), time.Since(start).Milliseconds(), outcome))
 	}()
 	settings := info.ChannelOtherSettings
 	if settings.AssetMinURLTTLSeconds <= 0 || strings.TrimSpace(settings.AssetProvider) == "" || a.apiKey == "" {
@@ -177,7 +190,7 @@ func PrepareVideoImages(c *gin.Context, info *relaycommon.RelayInfo, adaptor cha
 
 func prepareVideoImageBatch(ctx context.Context, images []*videoImage, adapter *assets.PluginAssetAdapter, group string, ttl int64) error {
 	workers, workCtx := errgroup.WithContext(ctx)
-	workers.SetLimit(3)
+	workers.SetLimit(videoImageParallelism)
 	for _, img := range images {
 		if workCtx.Err() != nil {
 			break
@@ -316,4 +329,24 @@ func (img *videoImage) prepare(ctx context.Context, adapter *assets.PluginAssetA
 		}
 	}
 	return ctx.Err()
+}
+
+// Only this exact line, provider model and media shape have direct URL evidence.
+// The conversion stores no image work for direct inputs, so preparation cannot
+// switch delivery modes or leave an unresolved placeholder.
+func directJDReferencePair(info *relaycommon.RelayInfo, upstream string, req *dto.ModelArkVideoCreateRequest) bool {
+	if info == nil || info.ChannelMeta == nil || info.ChannelOtherSettings.AssetProvider != "tdapi" || upstream != "sdan-2.5-tdapi" {
+		return false
+	}
+	n := 0
+	for _, item := range req.Content {
+		if item.Type == "text" {
+			continue
+		}
+		if item.Type != "image_url" || item.Role == nil || *item.Role != "reference_image" || item.ImageURL == nil || !strings.HasPrefix(item.ImageURL.URL, "https://") {
+			return false
+		}
+		n++
+	}
+	return n == 2
 }

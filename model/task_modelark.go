@@ -150,7 +150,7 @@ func (t *Task) ToModelArkVideoTask() *dto.ModelArkVideoTask {
 		result.OutputFormat = modelArkOptional[string](upstream.OutputFormat)
 		result.UpstreamTaskID = modelArkOptional[string](upstream.UpstreamTaskID)
 	} else {
-		if result.Seed != nil && *result.Seed == 0 {
+		if t.PrivateData.VideoUpstreamProtocol != dto.VideoUpstreamProtocolModelArkV3Compatible && result.Seed != nil && *result.Seed == 0 {
 			result.Seed = nil
 		}
 		result.Usage.ToolUsage = &dto.ModelArkVideoToolUsage{}

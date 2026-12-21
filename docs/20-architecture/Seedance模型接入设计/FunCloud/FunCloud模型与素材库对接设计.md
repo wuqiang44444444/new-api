@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-21
 ---
 
 # FunCloud 模型与素材库对接设计
@@ -48,7 +48,7 @@ Channel 任一客户模型最终映射到 2.5，则不能选择该素材协议�
 单素材删除端点依据 2026-09-07 Provider 实测，供应商文档尚未登记；当前代码已接入，
 修复版本的北向真实生命周期验收仍待执行。不使用素材组级联删除替代单素材删除。
 
-平台不持久化 Asset/AssetGroup 或 source URL，不提供列表；视频中的 `asset://<opaque-id>` 不查询本地，直接进入 FunCloud 请求，由 Provider 判断存在性、权限和兼容性。2.5 的素材 CRUD 明确不支持。
+当前上游单项代理不保存资源副本或 source URL，不开放集合 GET。视频中的 `asset://<opaque-id>` 不查询本地，直接进入 FunCloud 请求，由 Provider 判断存在性、权限和兼容性。2.5 的素材 CRUD 明确不支持。
 
 2026-08-25 的 Provider 直测和系统 Channel 复测确认：上传响应为 `Active`，系统创建投影为 `ready`；
 同一素材随后出现在 Provider 列表中并带有 `assetUrl`、`isAsset=true`，但列表省略 `assetStatus`。adapter
@@ -92,9 +92,9 @@ Channel 内 3 个模型查询同一素材已经通过，只能证明控制面共
 管理员精确映射到 `seedance-2-0`、`seedance-2-0-fast`、`seedance-2-0-mini` 或 `seedance-2-5`。
 旧 `seedance-2` 等名称不是 V3 别名。四模型可配置在一个 Channel，选择上游素材库（`funcloud_material`）或本站托管素材库（`funcloud_material_hosted`、`none`）。
 
-模型范围、时长、分辨率和数量唯一登记在 `relaykit/dto/funcloud_modelark_models.go`，运行时与公开投影共读。
-四模型均支持 9 图、3 视频、3 音频；2.0 系列 4–15 秒、480/720p；2.5 为 4–30 秒或 -1、480/720/1080p。
-第 10 张图在预扣前拒绝，URL 与 asset 图片合计计数；图片顺序、role 与 opaque 引用保持原值。
+模型范围、时长、分辨率和数量见[当前能力元数据](FunCloud模型与素材能力元数据.md#1-v3-运行时与公开投影)，
+以选定插件声明为准。URL 与 asset 图片合计计数，图片顺序、role 与 opaque 引用保持原值。
+普通创建和样片转正式视频均固定发送 `real_person_mode=true`，不增加管理或客户开关。
 
 请求使用类型化 ModelArk 内容，显式 false/0 保留。未传时长时明确发送北向默认 5 秒，未传分辨率发送 720p；
 音频缺省按现有 Seedance 模型规则发送 true。1.7.0 版适配器在客户省略 `omni_reference_task_type` 时由上游自动判断。
@@ -107,9 +107,10 @@ Channel 内 3 个模型查询同一素材已经通过，只能证明控制面共
 任务内容读取可用，取消排队及删除终态任务不支持，不继承官方渠道生命周期能力。任务列表仍来自本地用户与
 应用隔离的 Task。旧任务继续按冻结 V2 连接、协议和价格查询，V3 请求不回退 V2。
 
-素材传输、上传限制、组策略与第 3 节相同，只有 V3 的四模型配对范围扩展。平台不增加 Asset 表或 resolver。
-改变视频协议仍触发租户替换确认；确认后生成新 identity/reuse_scope 并清除本地默认组关联，管理员可重新关联
-确认同域的原 Provider 组。Provider 原组、素材和引用均不删除、不重建、不重传。
+V3 保留上游素材上传、单查、删除与组操作。显式普通组优先，省略时使用渠道默认组。
+目标在[保存时准备](../../Link素材库管理架构.md#51-默认上游素材组)，已存在直接复用，失败不保存。
+本站托管选择不触发 FunCloud 上游建组或 JD 入库。改变视频协议仍需确认租户替换，
+提交时更新上游身份和绑定，不迁移或删除原组与素材。本站共享域保持不变。
 
 当前 FunCloud 价格继续适用（用户确认），独立测试模型复制对应旧客户模型的价格配置。真实四模型生成、
 统一素材引用、九图及账单验收记录在[归档实施方案](../../../99-archive/2026/09/2026-09-07-FunCloud新版视频协议与统一素材库实施方案.md)。

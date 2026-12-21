@@ -16,11 +16,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AlertTriangle } from 'lucide-react'
-import { type Control, useFormContext, useWatch } from 'react-hook-form'
+import { AlertTriangle, ChevronDown } from 'lucide-react'
+import { type ReactNode, useId, useState } from 'react'
+import {
+  type Control,
+  useFormContext,
+  useFormState,
+  useWatch,
+} from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import {
   FormControl,
   FormDescription,
@@ -30,6 +42,8 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -55,7 +69,9 @@ import {
 
 export type SeedanceProtocolFieldsProps = {
   control: Control<ChannelFormValues>
+  connection?: ReactNode
   sensitiveLocked: boolean
+  editing?: boolean
   credentialStatus?: {
     configured: boolean
     access_key_id_hint?: string
@@ -67,9 +83,24 @@ export type SeedanceProtocolFieldsProps = {
   configuration: SeedancePluginConfiguration
 }
 
+const HIDDEN_PROVIDER_OPTIONS = new Set<SeedanceVideoProtocol>([
+  'feicai_videos_v1',
+  'ark_media_v1',
+])
+
 export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
+  const libraryLabelId = useId()
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>()
+  const { errors, defaultValues } = useFormState({
+    control: props.control,
+    name: [
+      'asset_min_url_ttl_seconds',
+      'asset_provider_project',
+      'asset_region',
+    ],
+  })
   const videoProtocol = useWatch({
     control: props.control,
     name: 'video_upstream_protocol',
@@ -120,34 +151,70 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
     assetProtocol === 'none' &&
     videoProtocol &&
     props.configuration.pendingImageAssets?.[videoProtocol]
-  const videoOptions = props.configuration.videos.map((video) => ({
-    value: video.protocol,
-    labelKey: video.label,
-  }))
-  const isVidu = videoProtocol === 'vidu_modelark_v3'
-  const assetOptions = props.configuration.assets.flatMap((asset) => {
-    // Vidu's two stored values use the same library. Keep the form's value on save.
-    if (
-      isVidu &&
-      (asset.protocol === 'none' ||
-        asset.protocol === 'funcloud_material_hosted')
-    ) {
-      return asset.protocol === (assetProtocol || 'none')
-        ? [{ value: asset.protocol, labelKey: 'Platform Hosted Asset Library' }]
-        : []
-    }
-    return [{ value: asset.protocol, labelKey: asset.label }]
-  })
-  const usesAssets = assetProtocol && assetProtocol !== 'none'
-  const usesHostedAssets = assetConfiguration?.groupPolicy === 'hosted'
+  const providerNames: Partial<Record<SeedanceVideoProtocol, string>> = {
+    jdcloud_modelark_v3: t('JD Cloud'),
+    vidu_modelark_v3: t('Vidu'),
+    funcloud_modelark_v3: t('FunCloud'),
+    synlink_video_v1: t('Synlink'),
+    modelark_v3_cmcc: t('CMCC Mobile Cloud'),
+    tokensave_media_task_v1: t('TokenSave'),
+    moxing_modelark_media_v1: t('Moxing'),
+    ark_media_v1: t('Ark Proxy'),
+    modelark_v3_byteplus: t('BytePlus'),
+    nexhina_modelark_v3: t('Nexhina'),
+    modelark_v3_compatible: t('Third-party compatible'),
+    modelark_v3_volcengine: t('Volcengine'),
+    feicai_videos_v1: t('Feicai'),
+  }
+  const videoOptions = props.configuration.videos
+    .filter((video) => !HIDDEN_PROVIDER_OPTIONS.has(video.protocol))
+    .map((video) => ({
+      value: video.protocol,
+      label: providerNames[video.protocol] ?? t(video.label),
+    }))
+  const compatibleAssets = props.configuration.assets.filter((asset) =>
+    videoConfiguration?.assetProtocols.includes(asset.protocol)
+  )
+  const hostedAssets = compatibleAssets.filter(
+    (asset) => asset.protocol === 'none' || asset.groupPolicy === 'hosted'
+  )
+  const upstreamAssets = compatibleAssets.filter(
+    (asset) => !hostedAssets.includes(asset)
+  )
+  const currentAsset = assetProtocol || 'none'
+  const isHosted = hostedAssets.some((asset) => asset.protocol === currentAsset)
+  // Both encodings represent the same hosted choice. Restore the saved
+  // encoding when returning to that choice so an edit doesn't rotate its domain.
+  const savedHosted =
+    defaultValues?.video_upstream_protocol === videoProtocol
+      ? hostedAssets.find(
+          (asset) => asset.protocol === defaultValues?.asset_upstream_protocol
+        )
+      : undefined
+  const hosted =
+    hostedAssets.find((asset) => asset.protocol === currentAsset) ??
+    savedHosted ??
+    hostedAssets.find((asset) => asset.protocol === 'none') ??
+    hostedAssets[0]
+  const selectedUpstream = upstreamAssets.find(
+    (asset) => asset.protocol === currentAsset
+  )
+  const upstream =
+    selectedUpstream ??
+    upstreamAssets.find(
+      (asset) => asset.protocol === videoConfiguration?.defaultAssetProtocol
+    ) ??
+    upstreamAssets[0]
+  const groupRequired = assetConfiguration?.groupPolicy === 'default_fallback'
+  const advancedHasError = Boolean(
+    errors.asset_min_url_ttl_seconds ||
+    errors.asset_provider_project ||
+    errors.asset_region
+  )
   const usesOfficialAssets = assetConfiguration?.credential === 'asset_key_pair'
   const usesVolcengineAssets =
     assetProtocol === 'volcengine_assets_action_v2024_01_01'
   const usesCMCCAssets = assetProtocol === 'cmcc_aicc_assets_v2'
-  const compatibleAssetProtocols = videoConfiguration?.assetProtocols ?? []
-  const compatibleAssetOptions = assetOptions.filter((option) =>
-    compatibleAssetProtocols.includes(option.value as SeedanceAssetProtocol)
-  )
   let newOfficialCredentialDescription = t(
     'Used only for BytePlus official asset operations.'
   )
@@ -163,29 +230,6 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
 
   return (
     <>
-      {usesAssets && !(isVidu && usesHostedAssets) ? (
-        <Alert>
-          <AlertTitle>{t('Asset library boundary: this channel')}</AlertTitle>
-          <AlertDescription className='space-y-1'>
-            <p>
-              {t(
-                "One Seedance channel represents one upstream asset tenant. Put every model that must share assets in this channel; a confirmed boundary change replaces this channel's tenant."
-              )}
-            </p>
-            <p>
-              {t('Models sharing this asset library: {{models}}', {
-                models:
-                  models
-                    ?.split(',')
-                    .map((model) => model.trim())
-                    .filter(Boolean)
-                    .join(', ') || t('None selected'),
-              })}
-            </p>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
       {props.boundaryChanges?.length ? (
         <Alert className='border-warning/40 bg-warning/5'>
           <AlertTriangle className='text-warning size-4' aria-hidden='true' />
@@ -219,13 +263,14 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
         control={props.control}
         name='video_upstream_protocol'
         render={({ field }) => {
-          const selectedOption = videoOptions.find(
-            (option) => option.value === field.value
-          )
+          const selectedProvider = videoConfiguration
+            ? (providerNames[videoConfiguration.protocol] ??
+              t(videoConfiguration.label))
+            : undefined
 
           return (
             <FormItem>
-              <FormLabel>{t('Seedance Video Protocol')}</FormLabel>
+              <FormLabel>{t('Channel provider')}</FormLabel>
               <Select
                 value={field.value}
                 onValueChange={(value) => {
@@ -233,14 +278,20 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                   const nextVideo = props.configuration.videos.find(
                     (video) => video.protocol === nextVideoProtocol
                   )
-                  const nextAssetProtocol =
-                    nextVideo?.defaultAssetProtocol ?? 'none'
+                  const nextAssetProtocol = nextVideo?.assetProtocols.includes(
+                    'none'
+                  )
+                    ? 'none'
+                    : (nextVideo?.defaultAssetProtocol ?? 'none')
                   const nextAssetConfiguration = seedanceAssetSettings(
                     props.configuration,
                     nextVideoProtocol,
                     nextAssetProtocol
                   )
+                  if (field.value === nextVideoProtocol) return
                   field.onChange(nextVideoProtocol)
+                  form.setValue('key', '')
+                  form.setValue('asset_credential_configured', false)
                   form.setValue('asset_provider', '')
                   form.setValue('asset_upstream_protocol', nextAssetProtocol, {
                     shouldDirty: true,
@@ -281,8 +332,8 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
               >
                 <FormControl>
                   <SelectTrigger className='w-full max-w-2xl'>
-                    <SelectValue placeholder={t('Select video protocol')}>
-                      {selectedOption ? t(selectedOption.labelKey) : undefined}
+                    <SelectValue placeholder={t('Select a provider')}>
+                      {selectedProvider}
                     </SelectValue>
                   </SelectTrigger>
                 </FormControl>
@@ -293,7 +344,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                   <SelectGroup>
                     {videoOptions.map((option) => (
                       <SelectItem key={option.value} value={option.value}>
-                        {t(option.labelKey)}
+                        {option.label}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -309,90 +360,6 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
           )
         }}
       />
-
-      <FormField
-        control={props.control}
-        name='asset_upstream_protocol'
-        render={({ field }) => {
-          const selectedOption = assetOptions.find(
-            (option) => option.value === field.value
-          )
-
-          return (
-            <FormItem>
-              <FormLabel>{t('Asset library management')}</FormLabel>
-              <Select
-                value={field.value || 'none'}
-                onValueChange={(value) => {
-                  const nextAssetProtocol = value as SeedanceAssetProtocol
-                  field.onChange(nextAssetProtocol)
-                  if (imageProtocol) return
-                  form.setValue('asset_provider', '')
-                  const declared = props.configuration.assets.find(
-                    (asset) => asset.protocol === nextAssetProtocol
-                  )
-                  if (declared) {
-                    if (!declared.defaultURLTTLSeconds) {
-                      form.setValue('asset_min_url_ttl_seconds', 0)
-                    } else if (!form.getValues('asset_min_url_ttl_seconds')) {
-                      form.setValue(
-                        'asset_min_url_ttl_seconds',
-                        declared.defaultURLTTLSeconds
-                      )
-                    }
-                    form.setValue(
-                      'asset_provider_project',
-                      declared.project?.fixed ?? declared.project?.default ?? ''
-                    )
-                    form.setValue(
-                      'asset_region',
-                      declared.region?.fixed ?? declared.region?.default ?? ''
-                    )
-                    if (declared.credential !== 'asset_key_pair') {
-                      form.setValue('asset_access_key_id', '')
-                      form.setValue('asset_secret_access_key', '')
-                    }
-                    return
-                  }
-                }}
-                disabled={props.sensitiveLocked}
-              >
-                <FormControl>
-                  <SelectTrigger className='w-full max-w-2xl'>
-                    <SelectValue placeholder={t('Select asset protocol')}>
-                      {selectedOption ? t(selectedOption.labelKey) : undefined}
-                    </SelectValue>
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent
-                  alignItemWithTrigger={false}
-                  className='max-w-[calc(100vw-2rem)] min-w-80 sm:min-w-[36rem]'
-                >
-                  <SelectGroup>
-                    {compatibleAssetOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {t(option.labelKey)}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )
-        }}
-      />
-
-      <dl className='space-y-1 text-sm'>
-        <dt className='font-medium'>{t('Video image processing')}</dt>
-        <dd className='text-muted-foreground'>
-          {imageProtocol
-            ? t(
-                'The gateway creates upstream image assets before video submission.'
-              )
-            : t('The upstream video service receives image URLs directly.')}
-        </dd>
-      </dl>
 
       {staging && (
         <Alert>
@@ -433,30 +400,189 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
           )}
         />
       ) : null}
-      {assetConfiguration?.defaultURLTTLSeconds ? (
-        <FormField
-          control={props.control}
-          name='asset_min_url_ttl_seconds'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Minimum Asset URL TTL (seconds)')}</FormLabel>
+      {props.connection}
+
+      <FormField
+        control={props.control}
+        name='asset_upstream_protocol'
+        render={({ field }) => {
+          const changeLibrary = (value: string) => {
+            const nextAssetProtocol = value as SeedanceAssetProtocol
+            if (currentAsset === nextAssetProtocol) return
+            const declared = compatibleAssets.find(
+              (asset) => asset.protocol === nextAssetProtocol
+            )
+            if (!declared) return
+            field.onChange(nextAssetProtocol)
+            if (imageProtocol) return
+            form.setValue('asset_provider', '')
+            if (!declared.defaultURLTTLSeconds) {
+              form.setValue('asset_min_url_ttl_seconds', 0)
+            } else if (!form.getValues('asset_min_url_ttl_seconds')) {
+              form.setValue(
+                'asset_min_url_ttl_seconds',
+                declared.defaultURLTTLSeconds
+              )
+            }
+            form.setValue(
+              'asset_provider_project',
+              declared.project?.fixed ?? declared.project?.default ?? ''
+            )
+            form.setValue(
+              'asset_region',
+              declared.region?.fixed ?? declared.region?.default ?? ''
+            )
+            if (declared.credential !== 'asset_key_pair') {
+              form.setValue('asset_access_key_id', '')
+              form.setValue('asset_secret_access_key', '')
+            }
+          }
+
+          return (
+            <FormItem className='space-y-3 border-t pt-4'>
+              <FormLabel id={libraryLabelId}>
+                {t('Asset library management')}
+                <span className='text-destructive' aria-hidden='true'>
+                  *
+                </span>
+              </FormLabel>
               <FormControl>
-                <Input
-                  type='number'
-                  min={1}
-                  step={1}
+                <RadioGroup
+                  aria-labelledby={libraryLabelId}
+                  aria-required='true'
+                  value={currentAsset}
+                  onBlur={field.onBlur}
+                  onValueChange={changeLibrary}
                   disabled={props.sensitiveLocked}
-                  value={field.value || ''}
-                  onChange={(event) =>
-                    field.onChange(Number(event.target.value))
-                  }
-                />
+                  className='grid gap-2 sm:grid-cols-2'
+                >
+                  {hosted && (
+                    <Label
+                      htmlFor={`${libraryLabelId}-hosted`}
+                      className='border-border has-aria-checked:border-primary has-aria-checked:bg-primary/5 min-h-11 gap-3 rounded-md border px-3 py-2'
+                    >
+                      <RadioGroupItem
+                        id={`${libraryLabelId}-hosted`}
+                        value={hosted.protocol}
+                      />
+                      {t('Platform Hosted Asset Library')}
+                    </Label>
+                  )}
+                  {upstream && (
+                    <Label
+                      htmlFor={`${libraryLabelId}-upstream`}
+                      className='border-border has-aria-checked:border-primary has-aria-checked:bg-primary/5 min-h-11 gap-3 rounded-md border px-3 py-2'
+                    >
+                      <RadioGroupItem
+                        id={`${libraryLabelId}-upstream`}
+                        value={upstream.protocol}
+                      />
+                      {t('Upstream Asset Library')}
+                    </Label>
+                  )}
+                </RadioGroup>
               </FormControl>
+              {selectedUpstream && upstreamAssets.length > 1 && (
+                <Select
+                  value={currentAsset}
+                  onValueChange={(value) => value && changeLibrary(value)}
+                  disabled={props.sensitiveLocked}
+                >
+                  <SelectTrigger aria-label={t('Seedance Asset Protocol')}>
+                    <SelectValue>{t(selectedUpstream.label)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {upstreamAssets.map((asset) => (
+                        <SelectItem key={asset.protocol} value={asset.protocol}>
+                          {t(asset.label)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
+              {(isHosted || selectedUpstream) && (
+                <FormDescription>
+                  {isHosted
+                    ? t(
+                        'This account shares hosted assets. Lists show only records created with the current API key.'
+                      )
+                    : t(
+                        'Upstream lists show recorded creations for this API key. Keep your IDs and references.'
+                      )}
+                </FormDescription>
+              )}
               <FormMessage />
             </FormItem>
-          )}
-        />
+          )
+        }}
+      />
+
+      {selectedUpstream ? (
+        <Alert>
+          <AlertTitle>{t('Asset library boundary: this channel')}</AlertTitle>
+          <AlertDescription className='space-y-1'>
+            <p>
+              {t(
+                "One Seedance channel represents one upstream asset tenant. Put every model that must share assets in this channel; a confirmed boundary change replaces this channel's tenant."
+              )}
+            </p>
+            <p>
+              {t('Models sharing this asset library: {{models}}', {
+                models:
+                  models
+                    ?.split(',')
+                    .map((model) => model.trim())
+                    .filter(Boolean)
+                    .join(', ') || t('None selected'),
+              })}
+            </p>
+          </AlertDescription>
+        </Alert>
       ) : null}
+
+      {groupRequired && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Saving creates or reuses the default group. If preparation fails, no changes are saved.'
+          )}
+        </p>
+      )}
+      {props.editing &&
+        !replacingTenant &&
+        (selectedUpstream || imageProtocol) && (
+          <FormField
+            control={props.control}
+            name='confirm_asset_tenant_replacement'
+            render={({ field }) => (
+              <FormItem className='flex items-center gap-2'>
+                <FormControl>
+                  <Checkbox
+                    checked={Boolean(field.value)}
+                    disabled={props.sensitiveLocked}
+                    onCheckedChange={(value) => field.onChange(value === true)}
+                  />
+                </FormControl>
+                <FormLabel>
+                  {t(
+                    'The new credentials belong to a different upstream account'
+                  )}
+                </FormLabel>
+              </FormItem>
+            )}
+          />
+        )}
+      <dl className='space-y-1 text-sm'>
+        <dt className='font-medium'>{t('Video image processing')}</dt>
+        <dd className='text-muted-foreground'>
+          {imageProtocol
+            ? t(
+                'Only verified image inputs use direct URLs. Other images are prepared before submission.'
+              )
+            : t('The upstream video service receives image URLs directly.')}
+        </dd>
+      </dl>
 
       {usesOfficialAssets ? (
         <>
@@ -513,33 +639,6 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
           />
         </>
       ) : null}
-      {assetConfiguration?.project ? (
-        <FormField
-          control={props.control}
-          name='asset_provider_project'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Provider Project')}</FormLabel>
-              <FormControl>
-                <Input
-                  disabled={
-                    props.sensitiveLocked ||
-                    Boolean(assetConfiguration?.project?.fixed)
-                  }
-                  value={field.value || ''}
-                  onChange={field.onChange}
-                />
-              </FormControl>
-              {remoteProtocol === 'jdcloud_assets_v1' ? (
-                <FormDescription>
-                  {t('Leave blank to omit ProjectName from JD Cloud requests.')}
-                </FormDescription>
-              ) : null}
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      ) : null}
       {verification.modes.length > 0 ? (
         <FormField
           control={props.control}
@@ -579,33 +678,108 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
           }}
         />
       ) : null}
-      {assetConfiguration?.region ? (
-        <FormField
-          control={props.control}
-          name='asset_region'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Provider Region')}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={
-                    assetConfiguration?.region?.fixed ??
-                    assetConfiguration?.region?.default ??
-                    ''
-                  }
-                  disabled={
-                    props.sensitiveLocked ||
-                    Boolean(assetConfiguration?.region?.fixed)
-                  }
-                  value={field.value || ''}
-                  onChange={field.onChange}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      ) : null}
+      {(assetConfiguration?.defaultURLTTLSeconds ||
+        assetConfiguration?.project ||
+        assetConfiguration?.region) && (
+        <Collapsible
+          open={Boolean((advancedOpen ?? staging) || advancedHasError)}
+          onOpenChange={setAdvancedOpen}
+          className='border-border rounded-md border'
+        >
+          <CollapsibleTrigger className='group flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-medium'>
+            {t('Advanced Settings')}
+            <ChevronDown
+              className='size-4 group-aria-expanded:rotate-180'
+              aria-hidden='true'
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent keepMounted className='space-y-4 border-t p-3'>
+            {assetConfiguration?.defaultURLTTLSeconds ? (
+              <FormField
+                control={props.control}
+                name='asset_min_url_ttl_seconds'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Minimum Asset URL TTL (seconds)')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        step={1}
+                        disabled={props.sensitiveLocked}
+                        value={field.value || ''}
+                        onChange={(event) =>
+                          field.onChange(Number(event.target.value))
+                        }
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : null}
+
+            {assetConfiguration?.project ? (
+              <FormField
+                control={props.control}
+                name='asset_provider_project'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Provider Project')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        disabled={
+                          props.sensitiveLocked ||
+                          Boolean(assetConfiguration?.project?.fixed)
+                        }
+                        value={field.value || ''}
+                        onChange={field.onChange}
+                      />
+                    </FormControl>
+                    {remoteProtocol === 'jdcloud_assets_v1' ? (
+                      <FormDescription>
+                        {t(
+                          'Leave blank to omit ProjectName from JD Cloud requests.'
+                        )}
+                      </FormDescription>
+                    ) : null}
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : null}
+            {assetConfiguration?.region ? (
+              <FormField
+                control={props.control}
+                name='asset_region'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Provider Region')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder={
+                          assetConfiguration?.region?.fixed ??
+                          assetConfiguration?.region?.default ??
+                          ''
+                        }
+                        disabled={
+                          props.sensitiveLocked ||
+                          Boolean(assetConfiguration?.region?.fixed)
+                        }
+                        value={field.value || ''}
+                        onChange={field.onChange}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : null}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </>
   )
 }

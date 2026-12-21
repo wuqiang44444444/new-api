@@ -61,7 +61,7 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
   内容 hash 等价证明、Link Access Plan 或候选交集。
 - Seedance 的 Channel 模型清单描述其专用路由；它不写入 NEWAPI 原生 Ability 或通用分发缓存。
   模型发现与价格接口只读取等价投影。Task、create attempt、计费和审计快照描述已经发生的事实；
-  上游素材库按调用方自管的无状态单资源代理履约，不建立客户 Asset/AssetGroup 事实；每个支持普通 AIGC
+  上游素材库按调用方自管的单资源代理履约，仅保留显式创建的最小列表索引；每个支持普通 AIGC
   素材组的 Channel 可以保存一个内部默认 Provider group ID，但它只是南向履约配置。
 - 本站托管素材库按 `user_id` 保存并共享素材与组，Seedance 与 MiniMax 的 ModelArk V3 模型默认可用。
   素材 API 要求客户模型并检查访问权限。库接受的图片、MP3、WAV 和 MP4 由全站统一定义，生成遵循目标模型媒体合同。
@@ -212,28 +212,32 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
 
 **Link 素材库与视频生成：**
 
+- Seedance 的 `model_mapping` 只由管理员配置，系统只解析和校验。管理保存允许持久化最小建组防重与提交结果，
+  未决创建不重发。凭据更换账号按租户替换处理。客户操作不参与管理恢复。
+- 两个集合 GET 仅按 `user_id + app_id`、获授权模型与库域读取本地显式创建记录。托管资源事务写创建 Key，
+  上游成功后尽力登记，允许缺项。列表不构成单项授权，不建立跨请求解析，排除内部组、视频代建与认证会话。
 - 素材库只有「本站托管素材库」和「上游素材库」两类。所有接入统一素材合同的渠道共用前者；
   上游支持时管理员可改选后者。素材和组共用一个选择，不按供应商另立类别。
 - 管理选择只决定素材 API 和公开元数据。视频输入由已选渠道的南向适配器处理，不新增客户参数、
   管理开关或第二套协议。已登记的适配可在当次请求内对图片去重、创建上游素材并查询本次创建结果，边界见
   [硬约束第 5 节](docs/00-context/硬约束.md#5-link-素材与真人认证代理)。
 
-**上游素材库的无状态代理：**
+**上游素材库的单项代理：**
 
-- `/v1/assets` 只提供带客户 `model` 的单资源创建、查询、已验证更新或删除；`/v1/asset-groups` 只提供
-  创建与单项查询，不提供列表、更新或删除。平台不主动删除素材组；确需清理由 Provider 管理员执行。
+- `/v1/assets` 提供带客户 `model` 的单资源创建、查询、已验证更新或删除；`/v1/asset-groups` 提供
+  创建与单项查询，不提供更新或删除。平台不主动删除素材组；确需清理由 Provider 管理员执行。
   平台按客户模型选择唯一 Seedance Channel，并由其 `asset_upstream_protocol` adapter 调用 Provider。
 - 素材和素材组 ID 是 Provider 返回的不透明 ID；平台可返回 `asset://<opaque-id>`，但不得返回 Provider
   名称、Channel ID、账号、Region/Project、协议细节或上游原始模型。调用方保存 `model + id + reference`。
 - 视频请求中客户已有的上游引用 `asset://<opaque-id>` 不查询本地数据库，也不验证所有权、应用、状态、模型、Channel、
   账号或 Provider 作用域；所选视频 adapter 原样接收引用，最终兼容性由 Provider 判定。本站托管素材与
   Synlink/Vidu 不支持 opaque 引用的已登记例外以 `docs/00-context/硬约束.md` 第 5 节为准。
-- 平台不建立上游客户素材目录、跨请求映射、resolver 或迁移机制，不探测或回退到其他 Provider。
+- 平台不建立上游全量目录、跨请求映射、resolver 或迁移机制，不探测或回退到其他 Provider。
   允许每个支持普通 AIGC 素材组的 Channel 保存一个固定名称
-  `aigctokenaigeneral` 的内部默认 Provider group ID；它不是客户资源，也不得扩展成通用 AssetGroup
+  `aigctokenaigeneraltokenai` 的内部默认 Provider group ID；它不是客户资源，也不得扩展成通用 AssetGroup
   表、列表、所有权或状态机。错误 Provider ID 只发送给客户模型选定的 Provider；失败按脱敏统一错误
   返回，不换渠道。
-- 默认素材组只能由管理员在已保存 Channel 的管理页面手工创建或复用；业务素材请求和升级过程不得自动
+- 管理员保存渠道时按公开组策略和已登记的视频依赖自动创建或复用默认组，首次与后续已存在均直接复用，取不到可信组号则不保存；业务素材请求和升级过程不得自动
   创建。普通 AIGC 素材创建中，裁剪后非空的调用方 `asset_group_id` 必须保持原值并优先使用；仅未传、空
   或空白时使用 Channel 默认组。北向结构不合法时返回 `invalid_request`，不得静默改用默认组；Provider
   拒绝显式 ID 后也不得回退。默认组缺失时返回 `default_asset_group_not_configured`。
@@ -241,7 +245,7 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
   `GeneralAssetGroupPolicy`（`none` / `default_fallback` / `hosted`）同时驱动运行时和公开元数据，不得从
   `GroupAdapter`、requirement 接口或模型名重复推断。`none` 时 adapter 不发送组字段并继续履约；直接
   素材组操作无法履约时继续返回既有 `unsupported_asset_operation`。
-- `aigctokenaigeneral` 是普通北向素材组创建的系统保留名称。Channel 停用保留默认 ID，复制不继承，
+- `aigctokenaigeneraltokenai` 是普通北向素材组创建的系统保留名称。Channel 停用保留默认 ID，复制不继承，
   素材租户替换与删除 Channel 只删除本地默认组配置而不删除 Provider 组；真人素材继续使用 Provider
   认证产生的专用组。
 - source URL 只允许出现在创建请求和当次 Provider 调用中；受保护请求证据按 `docs/00-context/硬约束.md` 第 6 节例外执行，其他持久化字段、普通日志和公开响应不得保留；平台不保存媒体

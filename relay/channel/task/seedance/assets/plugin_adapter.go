@@ -32,6 +32,7 @@ type PluginAssetAdapter struct {
 	protocol        string
 	declaration     jsplugin.SeedanceAssetConfiguration
 	videoImage      *videoImageOperation
+	managementGroup string
 	observeResponse func(context.Context, string, int, []byte)
 }
 
@@ -90,6 +91,10 @@ func (a *PluginAssetAdapter) Supports(kind, mediaType string) bool {
 	}
 	return false
 }
+func (a *PluginAssetAdapter) SupportsDeletion() bool {
+	return slices.Contains(a.declaration.Operations, "delete_asset")
+}
+
 func (a *PluginAssetAdapter) CanCheckConnectivity() bool { return a.declaration.Connectivity }
 
 func (a *PluginAssetAdapter) CanSearchGroups() bool { return a.declaration.GroupSearch }
@@ -278,6 +283,15 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 	}
 	if int64(len(responseBody)) > responseLimit {
 		return invalidUpstreamResponse(fmt.Errorf("asset response exceeds size limit"))
+	}
+	if operation == "create_group" && a.managementGroup != "" {
+		if id, exists := existingManagementGroup(a.protocol, a.managementGroup, response.StatusCode, responseBody); exists {
+			if id == "" {
+				return ErrGroupExists
+			}
+			result.(*GroupResult).ResourceID = id
+			return nil
+		}
 	}
 	if a.observeResponse != nil {
 		a.observeResponse(ctx, operation, response.StatusCode, responseBody)
@@ -476,4 +490,12 @@ func (a *PluginAssetAdapter) performRequest(ctx context.Context, operation, acti
 		return nil, classifyTransportError(AssetStageWaitResponse, err)
 	}
 	return response, nil
+}
+
+func (a *PluginAssetAdapter) SupportsCreation(group bool) bool {
+	op := "create_asset"
+	if group {
+		op = "create_asset_group"
+	}
+	return slices.Contains(a.declaration.Operations, op)
 }

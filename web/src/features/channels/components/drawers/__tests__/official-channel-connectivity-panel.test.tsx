@@ -17,8 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { render, screen } from '@testing-library/react'
 import i18next from 'i18next'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -28,7 +27,6 @@ import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { Form } from '@/components/ui/form'
 
 import {
-  createOrReuseChannelDefaultAssetGroup,
   getChannelDefaultAssetGroup,
   testChannelAssetAction,
 } from '../../../api'
@@ -65,6 +63,7 @@ function ConnectivityPanelHarness(props: {
   jdHosted?: boolean
   tokenSave?: boolean
   hosted?: boolean
+  pendingBoundary?: boolean
 }) {
   let assetProtocol: ChannelFormValues['asset_upstream_protocol'] =
     props.tokenSave
@@ -103,9 +102,10 @@ function ConnectivityPanelHarness(props: {
           <OfficialChannelConnectivityPanel
             channelId={27}
             control={form.control}
-            credentialConfigured={!props.jdHosted}
+            credentialConfigured={!props.jdHosted && !props.hosted}
             savedAssetProtocol={assetProtocol}
             savedVideoProtocol={videoProtocol}
+            pendingBoundary={props.pendingBoundary}
             sensitiveLocked={false}
             onCredentialCleared={vi.fn()}
           />
@@ -119,27 +119,34 @@ describe('Official channel default asset group', () => {
   test('offers the video default group even when the public library is hosted', async () => {
     vi.mocked(getChannelDefaultAssetGroup).mockResolvedValue({
       success: true,
-      data: { supported: true, configured: false, name: 'aigctokenaigeneral' },
+      data: {
+        supported: true,
+        configured: false,
+        name: 'aigctokenaigeneraltokenai',
+      },
     })
     render(<ConnectivityPanelHarness jdHosted />)
     expect(await screen.findByText('Not configured')).toBeTruthy()
     expect(
-      screen
-        .getByRole('button', { name: 'Create or reuse default asset group' })
-        .hasAttribute('disabled')
-    ).toBe(false)
+      screen.queryByRole('button', {
+        name: 'Create or reuse default asset group',
+      })
+    ).toBeNull()
   })
 
-  test('shows that no system asset group is required when the saved protocol does not support one', async () => {
+  test('hides the default group and connectivity panels for a hosted library without upstream dependencies', () => {
     vi.mocked(getChannelDefaultAssetGroup).mockResolvedValue({
       success: true,
-      data: { supported: false, configured: false, name: 'aigctokenaigeneral' },
+      data: {
+        supported: false,
+        configured: false,
+        name: 'aigctokenaigeneraltokenai',
+      },
     })
     render(<ConnectivityPanelHarness hosted />)
 
-    expect(
-      await screen.findByText('No system asset group required')
-    ).toBeTruthy()
+    expect(screen.queryByText('Default asset group')).toBeNull()
+    expect(screen.queryByText('Connectivity tests')).toBeNull()
     expect(
       screen.queryByText('Unable to load default asset group status.')
     ).toBeNull()
@@ -166,62 +173,63 @@ describe('Official channel default asset group', () => {
     ).toBeTruthy()
     expect(screen.queryByText('No system asset group required')).toBeNull()
     expect(
-      screen
-        .getByRole('button', { name: 'Create or reuse default asset group' })
-        .hasAttribute('disabled')
-    ).toBe(true)
+      screen.queryByRole('button', {
+        name: 'Create or reuse default asset group',
+      })
+    ).toBeNull()
   })
 
-  test('shows the action below connectivity tests and refreshes configured status', async () => {
+  test('shows readiness without a separate write action', async () => {
     vi.mocked(getChannelDefaultAssetGroup).mockResolvedValue({
       success: true,
       data: {
         supported: true,
-        configured: false,
-        name: 'aigctokenaigeneral',
-      },
-    })
-    vi.mocked(createOrReuseChannelDefaultAssetGroup).mockResolvedValue({
-      success: true,
-      data: {
-        supported: true,
         configured: true,
-        name: 'aigctokenaigeneral',
-        action: 'created',
+        name: 'aigctokenaigeneraltokenai',
       },
     })
-    const user = userEvent.setup()
-
     render(<ConnectivityPanelHarness />)
-
-    const testButton = screen.getByRole('button', { name: 'Test Asset Action' })
-    const groupButton = await screen.findByRole('button', {
-      name: 'Create or reuse default asset group',
-    })
-    expect(await screen.findByText('Not configured')).toBeTruthy()
+    expect(await screen.findByText('Ready')).toBeTruthy()
     expect(
-      testButton.compareDocumentPosition(groupButton) &
-        Node.DOCUMENT_POSITION_FOLLOWING
+      screen.queryByRole('button', {
+        name: 'Create or reuse default asset group',
+      })
+    ).toBeNull()
+  })
+
+  test('disables read-only tests and withholds saved group readiness while the target has unsaved changes', () => {
+    render(<ConnectivityPanelHarness pendingBoundary />)
+    expect(
+      screen
+        .getByRole('button', { name: 'Test Video API' })
+        .hasAttribute('disabled')
+    ).toBe(true)
+    expect(
+      screen
+        .getByRole('button', { name: 'Test Asset Action' })
+        .hasAttribute('disabled')
+    ).toBe(true)
+    expect(screen.queryByText('Ready')).toBeNull()
+    expect(
+      screen.getByText('Save the pending channel changes before testing.')
     ).toBeTruthy()
-
-    await user.click(groupButton)
-
-    await waitFor(() => {
-      expect(createOrReuseChannelDefaultAssetGroup).toHaveBeenCalledWith(27)
-      expect(screen.getByText('Configured')).toBeTruthy()
-    })
   })
 })
 
-test('TokenSave shows why its read-only test is disabled and sends no test request', async () => {
+test('TokenSave explains why there is no read-only test', () => {
   vi.mocked(getChannelDefaultAssetGroup).mockResolvedValue({
     success: true,
-    data: { supported: true, configured: true, name: 'aigctokenaigeneral' },
+    data: {
+      supported: true,
+      configured: true,
+      name: 'aigctokenaigeneraltokenai',
+    },
   })
   vi.mocked(testChannelAssetAction).mockClear()
   render(<ConnectivityPanelHarness tokenSave />)
-  const button = screen.getByRole('button', { name: 'Test Asset Library' })
-  expect(button.hasAttribute('disabled')).toBe(true)
+  expect(
+    screen.queryByRole('button', { name: 'Test Asset Library' })
+  ).toBeNull()
   expect(
     screen.getByText(
       'Read-only connectivity testing is not supported for this asset protocol.'
@@ -237,6 +245,5 @@ test('TokenSave shows why its read-only test is disabled and sends no test reque
       'The saved asset channel is tested with a read-only list request.'
     )
   ).toBeNull()
-  await userEvent.setup().click(button)
   expect(testChannelAssetAction).not.toHaveBeenCalled()
 })

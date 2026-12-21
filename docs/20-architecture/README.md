@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-19
+last-reviewed: 2026-12-21
 ---
 
 # 20-architecture — 架构索引
@@ -59,7 +59,7 @@ Context、Decision、Consequences 和 Alternatives；实施步骤、验证流水
 | 合同定价 | [账单计费-用户模型合同定价架构](账单计费-用户模型合同定价架构.md) | 模型授权、渠道组、缓存围栏和冻结计费事实 | `customer_contract` model/service/middleware |
 | 公开元数据 | [公开模型元数据投影架构](公开模型元数据投影架构.md) | 模型目录 `api` 投影的入口、一致性与脱敏规则 | `channel_seedance_public_catalog.go`、`public_image_model_api.go`、`pkg/publicmodel/` |
 | Link 视频总览 | [Seedance 专用渠道与 Link 架构](Seedance专用渠道与Link架构.md) | 如何选渠、映射、提交视频并冻结任务 | `ChannelTypeSeedanceLink`、ModelArk V3 Router、Task |
-| Link 素材库管理 | [素材库管理架构](Link素材库管理架构.md) | 素材和组的公开操作矩阵、存储、默认组与租户隔离 | `PublicAssetAPI`、素材服务与组策略 |
+| Link 素材库管理 | [素材库管理架构](Link素材库管理架构.md) | 单项操作、创建 Key 列表目标、保存时准备默认组与租户隔离 | `PublicAssetAPI`、素材服务与组策略 |
 | Link 视频输入 | [视频生成素材处理架构](Link视频生成素材处理架构.md) | URL、本站与上游引用、参考音频、网关代为入库的时序与失败边界 | `task_hosted_media`、`task_reference_audio`、视频适配器 |
 | Link 视频输出 | [视频结果 OSS 托管交付架构](Link视频结果OSS托管交付架构.md) | 主视频与尾帧如何转存、授权、选址和恢复 | `task_video_result_objects`、`video_result_transfer`、统一交付入口 |
 | Provider 接入 | [Seedance模型接入设计](Seedance模型接入设计/README.md) | 已收录 Provider 的原始文档、对接、价格和能力元数据 | Provider adapter、模型映射、真实验证 |

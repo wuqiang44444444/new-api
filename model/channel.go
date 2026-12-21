@@ -25,7 +25,7 @@ import (
 )
 
 type Channel struct {
-	ChannelReview `gorm:"embedded"`
+	ChannelReview      `gorm:"embedded"`
 	Id                 int     `json:"id"`
 	Type               int     `json:"type" gorm:"default:0"`
 	Key                string  `json:"key" gorm:"not null"`
@@ -68,7 +68,8 @@ type Channel struct {
 	AlertAssetRevision string                `json:"-" gorm:"-"`
 
 	// Administrative input revision; never persisted as Channel configuration.
-	SeedancePluginVersion string `json:"seedance_plugin_version,omitempty" gorm:"-"`
+	SeedanceSave          *SeedanceSave `json:"-" gorm:"-"`
+	SeedancePluginVersion string        `json:"seedance_plugin_version,omitempty" gorm:"-"`
 	// MinimaxPluginVersion mirrors SeedancePluginVersion for MiniMax Link
 	// channels: the declaration version the admin form was rendered from.
 	MinimaxPluginVersion string `json:"minimax_plugin_version,omitempty" gorm:"-"`
@@ -1048,7 +1049,7 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 	return EditChannelByTagWithActor(tag, newTag, modelMapping, models, group, priority, weight, paramOverride, headerOverride, 0)
 }
 
-func EditChannelByTagWithActor(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, paramOverride *string, headerOverride *string, actorID int) error {
+func EditChannelByTagWithActor(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, paramOverride *string, headerOverride *string, actorID int, saves ...map[int]*SeedanceSave) error {
 	if group != nil {
 		if err := ValidateChannelGroupLength(*group); err != nil {
 			return err
@@ -1088,7 +1089,7 @@ func EditChannelByTagWithActor(tag string, newTag *string, modelMapping *string,
 	}
 
 	if shouldReCreateAbilities {
-		return updateChannelsAndAbilitiesByTag(tag, updatedTag, updateData, actorID)
+		return updateChannelsAndAbilitiesByTag(tag, updatedTag, updateData, actorID, saves...)
 	}
 	if err := DB.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error; err != nil {
 		return err

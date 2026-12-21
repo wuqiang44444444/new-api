@@ -33,7 +33,7 @@ func CreateAsset(c *gin.Context) {
 		assetAPIError(c, http.StatusBadRequest, "invalid_request", "invalid asset request")
 		return
 	}
-	response, err := service.CreateRemoteAsset(c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), req)
+	response, err := service.CreateRemoteAsset(service.WithAssetCaller(c.Request.Context(), c.GetInt("token_id")), assetRequestGroup(c), c.GetInt("id"), req)
 	if err != nil {
 		if requiredTTL, ok := service.RequiredAssetURLTTL(err); ok {
 			attachAssetDiag(c, clienterrlog.Report{
@@ -56,7 +56,7 @@ func CreateAsset(c *gin.Context) {
 
 func GetAsset(c *gin.Context) {
 	response, err := service.GetRemoteAsset(
-		c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), c.Query("model"), c.Param("asset_id"),
+		service.WithAssetCaller(c.Request.Context(), c.GetInt("token_id")), assetRequestGroup(c), c.GetInt("id"), c.Query("model"), c.Param("asset_id"),
 	)
 	if err != nil {
 		writeAssetServiceError(c, err)
@@ -74,7 +74,7 @@ func UpdateAsset(c *gin.Context) {
 		assetAPIError(c, http.StatusBadRequest, "invalid_request", "invalid asset request")
 		return
 	}
-	response, err := service.UpdateRemoteAsset(c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), c.Param("asset_id"), req)
+	response, err := service.UpdateRemoteAsset(service.WithAssetCaller(c.Request.Context(), c.GetInt("token_id")), assetRequestGroup(c), c.GetInt("id"), c.Param("asset_id"), req)
 	if err != nil {
 		writeAssetServiceError(c, err)
 		return
@@ -84,7 +84,7 @@ func UpdateAsset(c *gin.Context) {
 
 func DeleteAsset(c *gin.Context) {
 	if err := service.DeleteRemoteAsset(
-		c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), c.Query("model"), c.Param("asset_id"),
+		service.WithAssetCaller(c.Request.Context(), c.GetInt("token_id")), assetRequestGroup(c), c.GetInt("id"), c.Query("model"), c.Param("asset_id"),
 	); err != nil {
 		writeAssetServiceError(c, err)
 		return
@@ -101,7 +101,7 @@ func CreateAssetGroup(c *gin.Context) {
 		assetAPIError(c, http.StatusBadRequest, "invalid_request", "invalid asset group request")
 		return
 	}
-	response, err := service.CreateAssetGroup(c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), req)
+	response, err := service.CreateAssetGroup(service.WithAssetCaller(c.Request.Context(), c.GetInt("token_id")), assetRequestGroup(c), c.GetInt("id"), req)
 	if err != nil {
 		writeAssetServiceError(c, err)
 		return
@@ -111,7 +111,7 @@ func CreateAssetGroup(c *gin.Context) {
 
 func GetAssetGroup(c *gin.Context) {
 	response, err := service.GetRemoteAssetGroup(
-		c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), c.Query("model"), c.Param("group_id"),
+		service.WithAssetCaller(c.Request.Context(), c.GetInt("token_id")), assetRequestGroup(c), c.GetInt("id"), c.Query("model"), c.Param("group_id"),
 		strings.EqualFold(strings.TrimSpace(c.Query("verification_session")), "true"),
 	)
 	if err != nil {
@@ -173,4 +173,26 @@ func assetAPIError(c *gin.Context, status int, code, message string) {
 		"message": message, "type": "asset_error", "code": code,
 		"request_id": c.GetString(common.RequestIdKey),
 	}})
+}
+
+func ListAssets(c *gin.Context)      { listAssetRecords(c, "asset") }
+func ListAssetGroups(c *gin.Context) { listAssetRecords(c, "asset_group") }
+func listAssetRecords(c *gin.Context, kind string) {
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	for key, values := range c.Request.URL.Query() {
+		if (key != "limit" && key != "cursor" && key != "model") || len(values) != 1 {
+			writeAssetServiceError(c, service.ErrInvalidAssetRequest)
+			return
+		}
+	}
+	if err != nil || strings.TrimSpace(c.Query("model")) == "" {
+		writeAssetServiceError(c, service.ErrInvalidAssetRequest)
+		return
+	}
+	page, err := service.ListAssetRecords(c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), c.GetInt("token_id"), c.Query("model"), kind, c.Query("cursor"), limit)
+	if err != nil {
+		writeAssetServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, page)
 }

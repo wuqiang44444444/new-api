@@ -2,8 +2,10 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -33,26 +35,42 @@ func getChannelDefaultAssetGroup(tx *gorm.DB, channelID int) (*ChannelDefaultAss
 var ErrDefaultAssetGroupBusy = errors.New("default asset group is already being configured")
 var localAssetGroupLocks sync.Map
 
-// ConfigureDefaultAssetGroup serializes explicit administrative operations only.
-// Server databases use session locks across instances. There is no transaction
-// or row lock during provider I/O, and a competing click never queues a retry.
-func (channel *Channel) ConfigureDefaultAssetGroup(ctx context.Context, create func() (string, error)) error {
+func (channel *Channel) WithDefaultGroupLock(ctx context.Context, run func(*gorm.DB) error) error {
 	if channel.Id <= 0 {
 		return errors.New("invalid channel")
 	}
-	if _, busy := localAssetGroupLocks.LoadOrStore(channel.Id, struct{}{}); busy {
+	return withDefaultGroupLock(ctx, DB, fmt.Sprintf("channel:%d", channel.Id), run)
+}
+
+// The destination lock covers the read and dispatch decision. The durable
+// claim still protects an unconfirmed POST after the connection is released.
+func WithDefaultGroupTargetLock(ctx context.Context, db *gorm.DB, target string, run func(*gorm.DB) error) error {
+	return withDefaultGroupLock(ctx, db, "target:"+target, run)
+}
+
+func withDefaultGroupLock(ctx context.Context, db *gorm.DB, key string, run func(*gorm.DB) error) error {
+	if _, busy := localAssetGroupLocks.LoadOrStore(key, struct{}{}); busy {
 		return ErrDefaultAssetGroupBusy
 	}
-	defer localAssetGroupLocks.Delete(channel.Id)
+	defer localAssetGroupLocks.Delete(key)
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-		return channel.configureDefaultAssetGroup(DB.WithContext(ctx), create)
+		return run(db.WithContext(ctx))
 	}
-	return DB.WithContext(ctx).Connection(func(conn *gorm.DB) error {
+	lockedRun := func(conn *gorm.DB) error {
 		lockSQL, unlockSQL := "SELECT GET_LOCK(?, 0)", "SELECT RELEASE_LOCK(?)"
-		args := []any{fmt.Sprintf("new-api:asset-group:%d", channel.Id)}
+		// MySQL limits named locks to 64 characters.
+		args := []any{SeedanceDigest("default-group", key)}
+		channelID, err := strconv.Atoi(strings.TrimPrefix(key, "channel:"))
+		if err == nil {
+			args = []any{fmt.Sprintf("new-api:asset-group:%d", channelID)}
+		}
 		if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-			lockSQL, unlockSQL = "SELECT pg_try_advisory_lock(?, ?)", "SELECT pg_advisory_unlock(?, ?)"
-			args = []any{int32(0x41677270), channel.Id}
+			lockSQL, unlockSQL = "SELECT pg_try_advisory_lock(?, hashtext(?))", "SELECT pg_advisory_unlock(?, hashtext(?))"
+			args = []any{int32(0x41677271), key}
+			if err == nil {
+				lockSQL, unlockSQL = "SELECT pg_try_advisory_lock(?, ?)", "SELECT pg_advisory_unlock(?, ?)"
+				args = []any{int32(0x41677270), channelID}
+			}
 		}
 		session := conn.WithContext(context.WithoutCancel(ctx))
 		var locked bool
@@ -63,29 +81,12 @@ func (channel *Channel) ConfigureDefaultAssetGroup(ctx context.Context, create f
 			return ErrDefaultAssetGroupBusy
 		}
 		defer session.Exec(unlockSQL, args...)
-		return channel.configureDefaultAssetGroup(conn, create)
-	})
-}
-
-func (channel *Channel) configureDefaultAssetGroup(db *gorm.DB, create func() (string, error)) error {
-	existing, err := channel.defaultAssetGroup(db)
-	if err != nil || existing != nil {
-		return err
+		return run(conn)
 	}
-	id, err := create()
-	if err != nil {
-		return err
+	if _, pinned := db.Statement.ConnPool.(*sql.Conn); !pinned {
+		return db.WithContext(ctx).Connection(lockedRun)
 	}
-	if strings.TrimSpace(id) == "" {
-		return errors.New("empty default asset group")
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := channel.lockAssetGroupTenant(tx); err != nil {
-			return err
-		}
-		record := ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: id}
-		return tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(gormlogger.Silent)}).Create(&record).Error
-	})
+	return lockedRun(db)
 }
 
 func deleteChannelDefaultAssetGroupsTx(tx *gorm.DB, channelIDs []int) error {

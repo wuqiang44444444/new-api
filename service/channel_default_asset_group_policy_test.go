@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestChannelDefaultAssetGroupCreationFollowsDeclaredPolicy(t *testing.T) {
+func TestChannelDefaultAssetGroupStatusFollowsDeclaredPolicy(t *testing.T) {
 	for _, policy := range []string{"none", "hosted", "default_fallback"} {
 		t.Run(policy, func(t *testing.T) {
 			db := withAssetGroupPolicyDB(t)
@@ -51,30 +51,7 @@ meta.channelConfiguration.assets.find(a => a.protocol === "moxing_volc_assets_v1
 			require.NoError(t, err)
 			assert.Equal(t, policy == "default_fallback", status.Supported)
 			assert.False(t, status.Configured)
-			result, err := CreateOrReuseChannelDefaultAssetGroup(context.Background(), channel)
-			if policy == "default_fallback" {
-				require.NoError(t, err)
-				assert.True(t, result.Supported)
-				assert.True(t, result.Configured)
-				assert.Equal(t, DefaultAssetGroupActionCreated, result.Action)
-				again, err := CreateOrReuseChannelDefaultAssetGroup(t.Context(), channel)
-				require.NoError(t, err)
-				assert.Equal(t, DefaultAssetGroupActionReused, again.Action)
-				assert.Equal(t, 1, calls)
-			} else {
-				require.ErrorIs(t, err, ErrUnsupportedAssetOperation)
-				assert.False(t, result.Supported)
-				assert.False(t, result.Configured)
-				assert.Zero(t, calls)
-			}
-			record, err := channel.DefaultAssetGroup(t.Context())
-			require.NoError(t, err)
-			if policy == "default_fallback" {
-				require.NotNil(t, record)
-				assert.Equal(t, "provider-default-group", record.ProviderGroupID)
-			} else {
-				assert.Nil(t, record)
-			}
+			assert.Zero(t, calls)
 		})
 	}
 }

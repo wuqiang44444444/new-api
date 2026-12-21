@@ -83,6 +83,9 @@ type PublicVideoContentType struct {
 }
 
 type PublicAssetAPI struct {
+	ListScope         string                   `json:"list_scope,omitempty"`
+	ListCompleteness  string                   `json:"list_completeness,omitempty"`
+	ObservedAt        string                   `json:"observed_at_meaning,omitempty"`
 	Verification      *PublicAssetVerification `json:"verification,omitempty"`
 	Supported         bool                     `json:"supported"`
 	DocumentationPath string                   `json:"documentation_path"`

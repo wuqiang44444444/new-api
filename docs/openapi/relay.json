@@ -3654,6 +3654,66 @@
       }
     },
     "/v1/assets": {
+      "get": {
+        "tags": [
+          "素材"
+        ],
+        "operationId": "listAssets",
+        "summary": "列出当前 API Key 创建的素材",
+        "description": "每页校验模型权限。仅返回当前用户与创建 Key 在可访问素材域的本地记录，按创建时间倒序。上游记录允许缺项和滞后，列表不授予单项访问权限。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssetModel"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "description": "上一页返回的 next_cursor，首请求省略。"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本地创建记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetCreationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "模型、游标或分页参数无效"
+          },
+          "403": {
+            "description": "无权访问该模型"
+          },
+          "422": {
+            "description": "模型不支持该操作"
+          },
+          "503": {
+            "description": "素材服务暂不可用"
+          }
+        }
+      },
       "post": {
         "summary": "创建素材",
         "deprecated": false,
@@ -3742,7 +3802,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "读取 api.assets 中由管理员选定的素材合同。普通素材可省略 asset_group_id。代理模式使用已配置的素材服务。托管库统一接受图片、MP3、WAV 和 MP4，model 用于访问校验。只有提交视频生成时才按目标模型校验媒体限制。保存返回的 model、id 和 reference；不提供列表或创建幂等保证。"
+        "description": "读取 api.assets 中由管理员选定的素材合同。普通素材可省略 asset_group_id。代理模式使用已配置的素材服务。托管库统一接受图片、MP3、WAV 和 MP4，model 用于访问校验。只有提交视频生成时才按目标模型校验媒体限制。保存返回的 model、id 和 reference。列表可能缺项，不保证创建幂等。"
       }
     },
     "/v1/assets/{asset_id}": {
@@ -3859,6 +3919,66 @@
       }
     },
     "/v1/asset-groups": {
+      "get": {
+        "tags": [
+          "素材"
+        ],
+        "operationId": "listAssetGroups",
+        "summary": "列出当前 API Key 创建的素材组",
+        "description": "每页校验模型权限。仅返回当前用户与创建 Key 在可访问素材域的本地记录，按创建时间倒序。上游记录允许缺项和滞后，列表不授予单项访问权限。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssetModel"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "description": "上一页返回的 next_cursor，首请求省略。"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本地创建记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetCreationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "模型、游标或分页参数无效"
+          },
+          "403": {
+            "description": "无权访问该模型"
+          },
+          "422": {
+            "description": "模型不支持该操作"
+          },
+          "503": {
+            "description": "素材服务暂不可用"
+          }
+        }
+      },
       "post": {
         "summary": "创建素材组或真人认证会话",
         "deprecated": false,
@@ -4050,7 +4170,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "携带客户 model 查询单项素材组或认证状态。素材组不提供列表、更新或删除 API。"
+        "description": "携带客户 model 查询单项素材组或认证状态。素材组不提供更新或删除 API。"
       }
     },
     "/v1/tasks/{task_id}": {
@@ -5142,6 +5262,67 @@
           }
         }
       },
+      "AssetCreationPage": {
+        "type": "object",
+        "required": [
+          "object",
+          "data",
+          "next_cursor"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "list"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "object",
+                "model",
+                "id",
+                "status",
+                "observed_at"
+              ],
+              "properties": {
+                "object": {
+                  "type": "string",
+                  "enum": [
+                    "asset",
+                    "asset_group"
+                  ]
+                },
+                "model": {
+                  "type": "string",
+                  "description": "查询时使用的客户模型"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reference": {
+                  "type": "string",
+                  "description": "素材可用时返回的引用，按原值使用"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "observed_at": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "最近可信观察时间，Unix 秒"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "PublicAssetAPI": {
         "type": "object",
         "required": [
@@ -5177,6 +5358,25 @@
           "reference_format": {
             "type": "string",
             "example": "asset://<opaque-id>"
+          },
+          "list_scope": {
+            "type": "string",
+            "enum": [
+              "creating_api_key"
+            ]
+          },
+          "list_completeness": {
+            "type": "string",
+            "enum": [
+              "recorded_creators",
+              "best_effort"
+            ]
+          },
+          "observed_at_meaning": {
+            "type": "string",
+            "enum": [
+              "last_observation_unix_seconds"
+            ]
           },
           "reuse_scope": {
             "type": "string",
@@ -8611,7 +8811,7 @@
           "seed": {
             "type": "integer",
             "format": "int64",
-            "description": "JD 任务单查和列表保留上游返回的种子值，包括 0。上游省略时也省略。"
+            "description": "JD 与第三方标准兼容任务单查和列表保留上游返回的种子值，包括 0。上游省略时也省略。"
           },
           "tools": {
             "description": "JD 任务单查和列表原样返回上游的顶层 tools，包括空数组和 null。上游省略时也省略。"

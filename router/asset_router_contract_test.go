@@ -18,6 +18,8 @@ func TestAssetRouterPublishesOnlyAssetsAndAssetGroups(t *testing.T) {
 	}
 
 	for _, expected := range []string{
+		http.MethodGet + " /v1/assets",
+		http.MethodGet + " /v1/asset-groups",
 		http.MethodPost + " /v1/assets",
 		http.MethodGet + " /v1/assets/:asset_id",
 		http.MethodPatch + " /v1/assets/:asset_id",
@@ -30,8 +32,6 @@ func TestAssetRouterPublishesOnlyAssetsAndAssetGroups(t *testing.T) {
 	}
 
 	for _, removed := range []string{
-		http.MethodGet + " /v1/assets",
-		http.MethodGet + " /v1/asset-groups",
 		http.MethodDelete + " /v1/asset-groups/:group_id",
 		http.MethodGet + " /v1/api-service-rules/current",
 		http.MethodPost + " /v1/api-service-rules/acceptance",

@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -36,7 +37,7 @@ func setupAssetTenantControllerTestDB(t *testing.T) *gorm.DB {
 		&model.Channel{},
 		&model.Ability{},
 		&model.ChannelAssetCredential{},
-		&model.ChannelAssetScopeIdentity{},
+		&model.ChannelAssetScopeIdentity{}, &model.ChannelDefaultAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{},
 		&model.Log{}, &model.AuditLog{},
 	))
 	model.DB = db
@@ -121,6 +122,7 @@ func TestConfirmedAssetTenantCredentialRotationIsAuditedWithoutSecrets(t *testin
 	})
 	require.NoError(t, channel.ValidateSettings())
 	require.NoError(t, channel.Insert())
+	require.NoError(t, db.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "previous"}).Error)
 
 	update := func(confirm bool) *httptest.ResponseRecorder {
 		t.Helper()
@@ -230,6 +232,22 @@ func testConfirmedAssetProjectReplacement(t *testing.T, protocol dto.AssetUpstre
 		settings.AssetProviderProject = ""
 		settings.AssetRegion = ""
 		credential = nil
+	}
+	channel.BaseURL = common.GetPointer(seedanceGroupTestServer(t))
+	if credential != nil {
+		client, err := service.GetHttpClientWithProxy("")
+		require.NoError(t, err)
+		original := client.Transport
+		t.Cleanup(func() { client.Transport = original })
+		client.Transport = fetchModelsRoundTripper(func(r *http.Request) (*http.Response, error) {
+			recorder := httptest.NewRecorder()
+			if strings.Contains(r.URL.Query().Get("Action"), "List") {
+				fmt.Fprint(recorder, `{"Result":{"Items":[],"TotalCount":0}}`)
+			} else {
+				fmt.Fprint(recorder, `{"Result":{"Id":"prepared-group"}}`)
+			}
+			return recorder.Result(), nil
+		})
 	}
 	channel.SetOtherSettings(settings)
 	require.NoError(t, channel.ValidateSettings())
@@ -347,6 +365,7 @@ func TestPartialChannelUpdateWithoutPersistedBoundaryChangeDoesNotAuditReplaceme
 	originalScope, err := model.ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
 
+	require.NoError(t, db.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "existing"}).Error)
 	// 请求省略 base_url：零值不会落库，即使携带替换确认也不构成实际边界变化。
 	payload := map[string]any{
 		"seedance_plugin_version": pluginVersion, "id": channel.Id, "type": channel.Type, "name": channel.Name,
@@ -395,4 +414,17 @@ func mustMarshalAuditOther(t *testing.T, other model.AuditOther) []byte {
 	data, err := common.Marshal(other)
 	require.NoError(t, err)
 	return data
+}
+
+func seedanceGroupTestServer(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("Action"), "List") {
+			fmt.Fprint(w, `{"Result":{"Items":[],"TotalCount":0}}`)
+			return
+		}
+		fmt.Fprint(w, `{"Result":{"Id":"prepared-group"}}`)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }

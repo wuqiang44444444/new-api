@@ -227,15 +227,23 @@ func seedancePublicAssetAPIWithDeclaration(modelName string, protocol dto.AssetU
 		Media:             media,
 		Operations: []dto.PublicAPIOperation{
 			publicAPIOperation("create_asset", http.MethodPost, "/v1/assets", assetCreate),
-			publicAPIOperation("list_assets", http.MethodGet, "/v1/assets", false),
+			publicAPIOperation("list_assets", http.MethodGet, "/v1/assets?model={model}", assetCreate),
 			publicAPIOperation("get_asset", http.MethodGet, "/v1/assets/{asset_id}?model={model}", assetRead),
 			publicAPIOperation("update_asset", http.MethodPatch, "/v1/assets/{asset_id}", assetUpdate),
 			publicAPIOperation("delete_asset", http.MethodDelete, "/v1/assets/{asset_id}?model={model}", assetDelete),
 			publicAPIOperation("create_asset_group", http.MethodPost, "/v1/asset-groups", groupCreate),
-			publicAPIOperation("list_asset_groups", http.MethodGet, "/v1/asset-groups", false),
+			publicAPIOperation("list_asset_groups", http.MethodGet, "/v1/asset-groups?model={model}", groupCreate),
 			publicAPIOperation("get_asset_group", http.MethodGet, "/v1/asset-groups/{group_id}?model={model}", groupRead),
 			publicAPIOperation("get_asset_group_verification", http.MethodGet, "/v1/asset-groups/{session_id}?model={model}&verification_session=true", realPerson),
 		},
+	}
+	if assetCreate || groupCreate {
+		api.ListScope = "creating_api_key"
+		api.ListCompleteness = "best_effort"
+		if managementMode == "platform_hosted" {
+			api.ListCompleteness = "recorded_creators"
+		}
+		api.ObservedAt = "last_observation_unix_seconds"
 	}
 	if realPerson && declaration.Verification != nil && declaration.Verification.Redirect != "" {
 		api.Verification = &dto.PublicAssetVerification{Redirect: declaration.Verification.Redirect}

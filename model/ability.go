@@ -318,7 +318,7 @@ func (channel *Channel) AddAbilitiesWithActor(tx *gorm.DB, actorID int) error {
 		if err := ensureChannelAssetScopeIdentityTx(tx, channel); err != nil {
 			return err
 		}
-		return nil
+		return channel.commitSeedanceSave(tx)
 	}
 	if channelSkipsGenericAbilities(channel.Type) {
 		return nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,12 +30,15 @@ func TestVideoImagePollingAndDeadline(t *testing.T) {
 		name                     string
 		budget                   time.Duration
 		inputs, creates, queries int
+		readyAfter               time.Duration
 	}{
-		{"processing", 10 * time.Second, 1, 1, 3},
-		{"earlier deadline", 750 * time.Millisecond, 1, 1, 2},
-		{"queued", 10 * time.Second, 4, 3, 3},
-		{"cancel", 10 * time.Second, 1, 1, 1},
-		{"unknown create", 10 * time.Second, 1, 1, 0},
+		{"processing", 10 * time.Second, 1, 1, 3, 0},
+		{"earlier deadline", 750 * time.Millisecond, 1, 1, 2, 0},
+		{"queued", 10 * time.Second, 4, 3, 3, 0},
+		{"four sources", videoImagePreparationBudget(4), 4, 4, 4, 18 * time.Second},
+		{"deadline in second wave", 30 * time.Second, 4, 4, 4, 18 * time.Second},
+		{"cancel", 10 * time.Second, 1, 1, 1, 0},
+		{"unknown create", 10 * time.Second, 1, 1, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -58,6 +62,15 @@ func TestVideoImagePollingAndDeadline(t *testing.T) {
 					case "/v1/asset/GetAsset":
 						assert.Equal(t, " id ", body["Id"])
 						n := queries.Add(1)
+						if tc.readyAfter > 0 {
+							select {
+							case <-req.Context().Done():
+								return nil, req.Context().Err()
+							case <-time.After(tc.readyAfter):
+							}
+							response = `{"Result":{"Id":" id ","Status":"Active"}}`
+							break
+						}
 						if tc.name == "queued" {
 							<-req.Context().Done()
 							return nil, req.Context().Err()
@@ -82,13 +95,15 @@ func TestVideoImagePollingAndDeadline(t *testing.T) {
 				require.NoError(t, err)
 				images := make([]*videoImage, tc.inputs)
 				for i := range images {
-					images[i] = &videoImage{source: "https://1.1.1.1/image"}
+					images[i] = &videoImage{source: "https://1.1.1.1/image/" + strconv.Itoa(i)}
 				}
 				err = prepareVideoImageBatch(ctx, images, adapter, "group", 3600)
 				switch tc.name {
-				case "processing":
+				case "processing", "four sources":
 					require.NoError(t, err)
-					assert.Equal(t, "asset:// id ", images[0].reference)
+					for _, image := range images {
+						assert.Equal(t, "asset:// id ", image.reference)
+					}
 				case "cancel":
 					require.ErrorIs(t, err, context.Canceled)
 				case "unknown create":
@@ -103,6 +118,12 @@ func TestVideoImagePollingAndDeadline(t *testing.T) {
 	}
 }
 
+func TestVideoImagePreparationBudgetCapsWaitingTime(t *testing.T) {
+	assert.Equal(t, 30*time.Second, videoImagePreparationBudget(3))
+	assert.Equal(t, 55*time.Second, videoImagePreparationBudget(4))
+	assert.Equal(t, 80*time.Second, videoImagePreparationBudget(100))
+}
+
 func TestVideoImagePluginDeclaration(t *testing.T) {
 	for name, change := range map[string]string{
 		"empty":          `video.videoImageAssetProtocol = ""`,
@@ -114,7 +135,8 @@ func TestVideoImagePluginDeclaration(t *testing.T) {
 		"missing create": `asset.operations=asset.operations.filter(op=>op!=="create_asset")`,
 		"missing get":    `asset.operations=asset.operations.filter(op=>op!=="get_asset")`,
 		"missing image":  `asset.media=asset.media.filter(m=>m.mediaType!=="image")`,
-		"omitted":        `delete video.videoImageAssetProtocol`,
+		"orphan pair":    `delete video.videoImageAssetProtocol`,
+		"omitted":        `delete video.videoImageAssetProtocol;delete video.directJDReferencePair`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := plugins.SeedanceSource() + `

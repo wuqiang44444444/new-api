@@ -34,21 +34,8 @@ import {
 import { SeedanceProtocolFields } from '../seedance-protocol-fields'
 
 beforeAll(async () => {
-  // No translation resources: unregistered keys pass through, so option text
-  // equals the declared label from the repository artifact.
   await i18next.init({ lng: 'en', fallbackLng: 'en' })
 })
-
-// Selector labels are asserted against the published repository artifact, not
-// a hand-copied provider list: a declaration change that drops a protocol or
-// renames a label must fail here.
-function declaredVideoLabel(protocol: string): string {
-  const video = publishedSeedanceConfiguration.videos.find(
-    (video) => video.protocol === protocol
-  )
-  if (!video) throw new Error(`missing declared video protocol: ${protocol}`)
-  return video.label
-}
 
 function declaredAsset(protocol: string) {
   const asset = publishedSeedanceConfiguration.assets.find(
@@ -62,6 +49,7 @@ function SeedanceProtocolFieldsHarness(
   props: {
     pendingUpgrade?: boolean
     verifiedJD?: boolean
+    existingFeicai?: boolean
     models?: string
     modelMapping?: string
     boundaryChanges?: AssetTenantBoundaryChange[]
@@ -92,6 +80,10 @@ function SeedanceProtocolFieldsHarness(
       asset_upstream_protocol: props.pendingUpgrade
         ? 'none'
         : 'volcengine_assets_action_v2024_01_01',
+      ...(props.existingFeicai && {
+        video_upstream_protocol: 'feicai_videos_v1',
+        asset_upstream_protocol: 'none',
+      }),
       ...(props.verifiedJD && {
         video_upstream_protocol: 'jdcloud_modelark_v3',
         asset_upstream_protocol: 'jdcloud_assets_v1',
@@ -192,30 +184,23 @@ describe('Seedance protocol fields', () => {
     expect(screen.getByText(/Before activating version 1\.10\.1/)).toBeTruthy()
     expect(screen.getByRole('textbox', { name: /Asset Provider/ })).toBeTruthy()
     expect(screen.getByText(/receives image URLs directly/)).toBeTruthy()
-    expect(
-      screen.queryByText(/gateway creates upstream image assets/)
-    ).toBeNull()
+    expect(screen.queryByText(/verified image inputs/)).toBeNull()
   })
 
   test('keeps JD video image processing and routing independent of the selected library', async () => {
     const user = userEvent.setup()
     render(<SeedanceProtocolFieldsHarness />)
+    await user.click(screen.getByRole('combobox', { name: 'Channel provider' }))
     await user.click(
-      screen.getByRole('combobox', { name: 'Seedance Video Protocol' })
+      await screen.findByRole('option', { name: 'JD Cloud' })
     )
-    await user.click(
-      await screen.findByRole('option', { name: 'JD Cloud ModelArk V3' })
-    )
-    const assets = screen.getByRole('combobox', {
+    const assets = screen.getByRole('radiogroup', {
       name: 'Asset library management',
     })
-    expect(
-      screen.getByText(/gateway creates upstream image assets/)
-    ).toBeTruthy()
+    expect(screen.getByText(/verified image inputs/)).toBeTruthy()
     expect(screen.getByRole('textbox', { name: /Asset Provider/ })).toBeTruthy()
-    await user.click(assets)
     await user.click(
-      await screen.findByRole('option', { name: 'JD Cloud Asset Library' })
+      within(assets).getByRole('radio', { name: 'Upstream Asset Library' })
     )
     const provider = screen.getByRole('textbox', { name: /Asset Provider/ })
     expect(provider.getAttribute('aria-required')).toBe('true')
@@ -238,16 +223,16 @@ describe('Seedance protocol fields', () => {
     expect(verification.hasAttribute('disabled')).toBe(true)
     await user.clear(provider)
     await user.type(provider, 'tdapi')
+    await user.click(screen.getByRole('button', { name: 'Advanced Settings' }))
     expect(
       screen.getByRole('textbox', { name: 'Provider Project' })
     ).toBeTruthy()
-    await user.click(assets)
     await user.click(
-      await screen.findByRole('option', { name: declaredAsset('none').label })
+      within(assets).getByRole('radio', {
+        name: 'Platform Hosted Asset Library',
+      })
     )
-    expect(
-      screen.getByText(/gateway creates upstream image assets/)
-    ).toBeTruthy()
+    expect(screen.getByText(/verified image inputs/)).toBeTruthy()
     expect(
       screen.queryByRole('combobox', { name: 'Real-person verification' })
     ).toBeNull()
@@ -257,98 +242,95 @@ describe('Seedance protocol fields', () => {
     ).toBeTruthy()
   })
 
-  test('uses wide selectors and links the selected video provider to its asset library', async () => {
+  test('offers the same two management modes when the video provider changes', async () => {
     const user = userEvent.setup()
     render(<SeedanceProtocolFieldsHarness />)
 
-    const volcengineAssetLabel = declaredAsset(
-      'volcengine_assets_action_v2024_01_01'
-    ).label
     const videoTrigger = screen.getByRole('combobox', {
-      name: 'Seedance Video Protocol',
+      name: 'Channel provider',
     })
-    const assetTrigger = screen.getByRole('combobox', {
+    const assets = screen.getByRole('radiogroup', {
       name: 'Asset library management',
     })
-    expect(videoTrigger.className).toContain('max-w-2xl')
-    expect(assetTrigger.className).toContain('max-w-2xl')
-    expect(assetTrigger.textContent).toContain(volcengineAssetLabel)
+    const hosted = within(assets).getByRole('radio', {
+      name: 'Platform Hosted Asset Library',
+    })
+    const upstream = within(assets).getByRole('radio', {
+      name: 'Upstream Asset Library',
+    })
+    expect(within(assets).getAllByRole('radio')).toHaveLength(2)
+    expect(upstream).toBeChecked()
 
-    await user.click(assetTrigger)
-    const initialListbox = await screen.findByRole('listbox')
-    const assetPopup = document.querySelector<HTMLElement>(
-      '[data-slot="select-content"]'
+    await user.click(videoTrigger)
+    await user.click(
+      await screen.findByRole('option', { name: 'Moxing' })
     )
-    expect(assetPopup?.className).toContain('sm:min-w-[36rem]')
+
+    expect(hosted).toBeChecked()
+    expect(upstream).not.toBeChecked()
+    await user.click(hosted)
+    await user.keyboard('{ArrowDown}')
+    expect(upstream).toBeChecked()
+  })
+
+  test('excludes Feicai and Ark Proxy from provider selection', async () => {
+    const user = userEvent.setup()
+    render(<SeedanceProtocolFieldsHarness />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Channel provider' }))
+    await screen.findByRole('option', { name: 'JD Cloud' })
     expect(
-      within(initialListbox).getByRole('option', {
-        name: volcengineAssetLabel,
-      })
-    ).toBeTruthy()
-    expect(
-      within(initialListbox).queryByRole('option', {
-        name: declaredAsset('byteplus_assets_action_v2024_01_01').label,
-      })
+      screen.queryByRole('option', { name: /Feicai|Ark (Media|Proxy)/ })
     ).toBeNull()
-    await user.keyboard('{Escape}')
-
-    await user.click(videoTrigger)
-    await user.click(
-      await screen.findByRole('option', {
-        name: declaredVideoLabel('moxing_modelark_media_v1'),
-      })
-    )
-
-    expect(assetTrigger.textContent).toContain(
-      declaredAsset('moxing_volc_assets_v1').label
-    )
   })
 
-  test('labels the URL-only protocol and selects no asset library', async () => {
-    const user = userEvent.setup()
-    render(<SeedanceProtocolFieldsHarness />)
+  test('shows the saved Feicai provider and hosted library on existing channels', () => {
+    render(<SeedanceProtocolFieldsHarness existingFeicai />)
 
-    const feicaiLabel = declaredVideoLabel('feicai_videos_v1')
     const videoTrigger = screen.getByRole('combobox', {
-      name: 'Seedance Video Protocol',
+      name: 'Channel provider',
     })
-    const assetTrigger = screen.getByRole('combobox', {
+    const assets = screen.getByRole('radiogroup', {
       name: 'Asset library management',
     })
 
-    await user.click(videoTrigger)
-    await user.click(await screen.findByRole('option', { name: feicaiLabel }))
-
-    expect(videoTrigger.textContent).toContain(feicaiLabel)
-    expect(assetTrigger.textContent).toContain(declaredAsset('none').label)
-  })
-
-  test('pairs FunCloud ModelArk V3 with the FunCloud material library', async () => {
-    const user = userEvent.setup()
-    render(<SeedanceProtocolFieldsHarness />)
-
-    const videoTrigger = screen.getByRole('combobox', {
-      name: 'Seedance Video Protocol',
-    })
-    const assetTrigger = screen.getByRole('combobox', {
-      name: 'Asset library management',
-    })
-    await user.click(videoTrigger)
-    await user.click(
-      await screen.findByRole('option', {
-        name: declaredVideoLabel('funcloud_modelark_v3'),
-      })
-    )
-
-    expect(assetTrigger.textContent).toContain(
-      declaredAsset('funcloud_material').label
-    )
-    await user.click(assetTrigger)
-    const listbox = await screen.findByRole('listbox')
+    expect(videoTrigger).toHaveTextContent('Feicai')
+    expect(within(assets).getAllByRole('radio')).toHaveLength(1)
     expect(
-      within(listbox).getByRole('option', {
-        name: declaredAsset('funcloud_material').label,
+      within(assets).getByRole('radio', {
+        name: 'Platform Hosted Asset Library',
       })
+    ).toBeChecked()
+  })
+
+  test('pairs FunCloud with the FunCloud material library', async () => {
+    const user = userEvent.setup()
+    render(<SeedanceProtocolFieldsHarness />)
+
+    const videoTrigger = screen.getByRole('combobox', {
+      name: 'Channel provider',
+    })
+    const assets = screen.getByRole('radiogroup', {
+      name: 'Asset library management',
+    })
+    await user.click(videoTrigger)
+    await user.click(
+      await screen.findByRole('option', { name: 'FunCloud' })
+    )
+
+    expect(within(assets).getAllByRole('radio')).toHaveLength(2)
+    expect(
+      within(assets).getByRole('radio', {
+        name: 'Platform Hosted Asset Library',
+      })
+    ).toBeChecked()
+    await user.click(
+      within(assets).getByRole('radio', { name: 'Upstream Asset Library' })
+    )
+    expect(
+      screen.getByText(
+        'Saving creates or reuses the default group. If preparation fails, no changes are saved.'
+      )
     ).toBeTruthy()
   })
 })

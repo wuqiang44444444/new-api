@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-19
+last-reviewed: 2026-12-21
 ---
 
 # FunCloud 模型与素材能力元数据
@@ -17,6 +17,8 @@ FunCloud 新配置与新提交只接受 V3。V2 的 `funcloud_seedance` 不再�
 | --- | --- | --- | --- |
 | `seedance-2-0` / `seedance-2-0-fast` / `seedance-2-0-mini` | 480/720p | 4–15 秒 | 30/10/10 |
 | `seedance-2-5` | 480/720/1080p | 4–30 秒或 -1 | 30/10/10 |
+
+[素材与组列表](../../Link素材库管理架构.md#23-按创建-key-列表)按当前 Key 读取本地创建记录，不透传上游列表。
 
 四模型均可配对既有 `funcloud_material`，公开创建/查询组、创建/查询/删除单素材；更新素材继续不支持。
 同一 Channel 的四模型具有相同非空 `reuse_scope`，其含义仅为可尝试复用。视频协议替换确认后作用域会变化。

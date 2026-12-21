@@ -63,6 +63,8 @@ func verifyHostedVideoGroupTenant(t *testing.T) {
 	original, err := GetChannelById(ch.Id, true)
 	require.NoError(t, err)
 	assert.Equal(t, "ry", original.GetOtherSettings().AssetProvider)
+	initialScope, err := ChannelAssetReuseScope(ch.Id)
+	require.NoError(t, err)
 	unexpected := func() (string, error) { t.Fatal("unexpected duplicate group creation"); return "", nil }
 	require.NoError(t, original.ConfigureDefaultAssetGroup(t.Context(), func() (string, error) {
 		require.ErrorIs(t, original.ConfigureDefaultAssetGroup(t.Context(), unexpected), ErrDefaultAssetGroupBusy)
@@ -84,9 +86,10 @@ func verifyHostedVideoGroupTenant(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, group)
 	assert.Equal(t, " new ", group.ProviderGroupID)
-	var identities int64
-	require.NoError(t, DB.Model(&ChannelAssetScopeIdentity{}).Where("channel_id = ?", ch.Id).Count(&identities).Error)
-	assert.Zero(t, identities)
+	replacementScope, err := ChannelAssetReuseScope(ch.Id)
+	require.NoError(t, err)
+	assert.NotEqual(t, initialScope, replacementScope)
+	assert.NotEqual(t, hostedPlatformReuseScope, replacementScope)
 }
 
 func TestVideoImageFundingDoesNotReserveOrReset(t *testing.T) {

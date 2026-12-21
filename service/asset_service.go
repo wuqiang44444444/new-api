@@ -77,7 +77,14 @@ func CreateRemoteAsset(ctx context.Context, group string, userID int, req dto.Cr
 	if err != nil {
 		return dto.AssetResponse{}, err
 	}
-	assetGroupID, err := resolveAssetGroupID(channel, req.AssetKind, req.AssetGroupID, groupPolicy)
+	providedGroupID := req.AssetGroupID
+	if caller, ok := ctx.Value(assetCallerKey{}).(*assetCaller); ok && !hosted && groupPolicy == dto.GeneralAssetGroupPolicyDefaultFallback && strings.TrimSpace(providedGroupID) == "" && req.AssetKind == model.AssetKindGeneral {
+		if caller.internal == "" {
+			return dto.AssetResponse{}, ErrDefaultAssetGroupNotConfigured
+		}
+		providedGroupID = assetProtocolID(settings.AssetUpstreamProtocol, caller.internal)
+	}
+	assetGroupID, err := resolveAssetGroupID(channel, req.AssetKind, providedGroupID, groupPolicy)
 	if err != nil {
 		AttachAssetClientError(ctx, err, clienterrlog.Report{})
 		return dto.AssetResponse{}, err
@@ -115,7 +122,7 @@ func CreateRemoteAsset(ctx context.Context, group string, userID int, req dto.Cr
 		return dto.AssetResponse{}, ErrAssetUpstreamError
 	}
 	observeAssetChannelAlert(ctx, "asset_create", req.Model, channel, nil)
-	return assetResponse(settings.AssetUpstreamProtocol, req.Model, result.ResourceID, result), nil
+	return observedAsset(ctx, userID, "", settings.AssetUpstreamProtocol, assetResponse(settings.AssetUpstreamProtocol, req.Model, result.ResourceID, result)), nil
 }
 
 func GetRemoteAsset(ctx context.Context, group string, userID int, modelName, resourceID string) (dto.AssetResponse, error) {
@@ -137,7 +144,7 @@ func GetRemoteAsset(ctx context.Context, group string, userID int, modelName, re
 		return dto.AssetResponse{}, normalizeAssetAdapterError(ctx, "get", modelName, channel, time.Since(startedAt), err)
 	}
 	observeAssetChannelAlert(ctx, "asset_get", modelName, channel, nil)
-	return assetResponse(protocol, modelName, resourceID, result), nil
+	return observedAsset(ctx, userID, resourceID, protocol, assetResponse(protocol, modelName, resourceID, result)), nil
 }
 
 func UpdateRemoteAsset(ctx context.Context, group string, userID int, resourceID string, req dto.UpdateAssetRequest) (dto.AssetResponse, error) {
@@ -162,7 +169,8 @@ func UpdateRemoteAsset(ctx context.Context, group string, userID int, resourceID
 		return dto.AssetResponse{}, normalizeAssetAdapterError(ctx, "update", modelName, channel, time.Since(startedAt), err)
 	}
 	observeAssetChannelAlert(ctx, "asset_update", modelName, channel, nil)
-	return assetResponse(channel.GetOtherSettings().AssetUpstreamProtocol, modelName, resourceID, result), nil
+	protocol := channel.GetOtherSettings().AssetUpstreamProtocol
+	return observedAsset(ctx, userID, resourceID, protocol, assetResponse(protocol, modelName, resourceID, result)), nil
 }
 
 func DeleteRemoteAsset(ctx context.Context, group string, userID int, modelName, resourceID string) error {
@@ -174,6 +182,24 @@ func DeleteRemoteAsset(ctx context.Context, group string, userID int, modelName,
 	channel, adapter, err := assetAdapterForModel(ctx, group, modelName, userID, false)
 	if err != nil {
 		return err
+	}
+	if remote, ok := adapter.(*assetadapter.PluginAssetAdapter); ok {
+		if !remote.SupportsDeletion() {
+			return ErrUnsupportedAssetOperation
+		}
+		if caller, ok := ctx.Value(assetCallerKey{}).(*assetCaller); ok {
+			if caller.domain == "" {
+				return ErrAssetLibraryUnavailable
+			}
+			scope := model.AssetListScope{User: userID, App: caller.app, Kind: "asset", Domain: caller.domain}
+			id := assetProtocolID(channel.GetOtherSettings().AssetUpstreamProtocol, resourceID)
+			// Hide existing discovery records before the remote mutation. A failed
+			// delete may leave a missing list entry. Direct lookups remain authoritative.
+			if err := scope.Observe(ctx, id, model.AssetListItem{}, true); err != nil {
+				common.SysError("asset deletion could not hide creation records")
+				return ErrAssetLibraryUnavailable
+			}
+		}
 	}
 	startedAt := time.Now()
 	err = adapter.DeleteAsset(ctx, resourceID)
@@ -254,7 +280,12 @@ func CreateAssetGroup(ctx context.Context, group string, userID int, req dto.Cre
 		return dto.AssetGroupResponse{}, ErrAssetUpstreamError
 	}
 	observeAssetChannelAlert(ctx, "asset_group_create", req.Model, channel, nil)
-	return assetGroupResponse(channel.GetOtherSettings().AssetUpstreamProtocol, req.Model, result.ResourceID, result), nil
+	response := assetGroupResponse(channel.GetOtherSettings().AssetUpstreamProtocol, req.Model, result.ResourceID, result)
+	if isInternalGroup(ctx, response.ID) {
+		return dto.AssetGroupResponse{}, ErrAssetUpstreamError
+	}
+	observeAsset(ctx, userID, "", model.AssetListItem{Object: "asset_group", ID: response.ID, Status: response.Status})
+	return response, nil
 }
 
 func GetRemoteAssetGroup(ctx context.Context, group string, userID int, modelName, resourceID string, verificationSession bool) (dto.AssetGroupResponse, error) {
@@ -280,6 +311,9 @@ func GetRemoteAssetGroup(ctx context.Context, group string, userID int, modelNam
 			observeAssetChannelAlert(ctx, "asset_verification_get", modelName, channel, err)
 			return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "verification_get", modelName, channel, time.Since(startedAt), err)
 		}
+		if isInternalGroup(ctx, assetProtocolID(protocol, result.GroupID)) {
+			return dto.AssetGroupResponse{}, ErrAssetUpstreamError
+		}
 		status, err := verificationStatus(result, resourceID)
 		if err != nil {
 			return dto.AssetGroupResponse{}, err
@@ -304,7 +338,14 @@ func GetRemoteAssetGroup(ctx context.Context, group string, userID int, modelNam
 		return dto.AssetGroupResponse{}, normalizeAssetAdapterError(ctx, "asset_group", modelName, channel, time.Since(startedAt), err)
 	}
 	observeAssetChannelAlert(ctx, "asset_group_get", modelName, channel, nil)
-	return assetGroupResponse(protocol, modelName, resourceID, result), nil
+	response := assetGroupResponse(protocol, modelName, resourceID, result)
+	if isInternalGroup(ctx, response.ID) || isInternalGroup(ctx, resourceID) {
+		return dto.AssetGroupResponse{}, ErrAssetNotFound
+	}
+	if resourceID == response.ID {
+		observeAsset(ctx, userID, resourceID, model.AssetListItem{Object: "asset_group", ID: response.ID, Status: response.Status})
+	}
+	return response, nil
 }
 
 func CheckAssetChannelConnectivity(ctx context.Context, channel *model.Channel) error {
@@ -375,6 +416,9 @@ func assetAdapterForModel(ctx context.Context, group, modelName string, userID i
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := freezeAssetCaller(ctx, channel); err != nil {
+		return nil, nil, err
+	}
 	return channel, adapter, nil
 }
 
@@ -398,6 +442,9 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 		return nil, ErrAssetUpstreamUnavailable
 	}
 	if defaultGroup {
+		if channel.SeedanceSave != nil && channel.SeedanceSave.Version != entry.Plugin.Meta.Version {
+			return nil, model.ErrSeedanceSaveConflict
+		}
 		if protocol := entry.Info.Configuration.VideoImageAssetProtocol(string(settings.VideoUpstreamProtocol)); protocol != "" {
 			settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocol(protocol)
 		}
@@ -405,6 +452,11 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 			return nil, ErrAssetLibraryUnsupported
 		}
 	}
+	return seedanceAssetAdapterForEntry(channel, settings, entry, userID, modelName, revision)
+}
+
+func seedanceAssetAdapterForEntry(channel *model.Channel, settings dto.ChannelOtherSettings, entry *seedanceplugin.CompiledVersion, userID int, modelName string, revision *string) (assetadapter.Adapter, error) {
+	var err error
 	declaration := entry.Info.Configuration.Asset(string(settings.AssetUpstreamProtocol))
 	if declaration == nil {
 		return nil, ErrAssetLibraryUnavailable
@@ -418,7 +470,13 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 	var key, assetKey string
 	switch declaration.Credential {
 	case "asset_key_pair":
-		credential, err := model.GetChannelAssetCredential(channel.Id)
+		var credential *model.ChannelAssetCredential
+		if channel.SeedanceSave != nil {
+			credential = channel.SeedanceSave.ResolvedCredential
+		}
+		if credential == nil {
+			credential, err = model.GetChannelAssetCredential(channel.Id)
+		}
 		if err != nil || credential == nil || strings.TrimSpace(credential.AccessKeyID) == "" || strings.TrimSpace(credential.SecretAccessKey) == "" {
 			return nil, ErrAssetUpstreamUnavailable
 		}
@@ -445,7 +503,9 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 	}
 	if revision != nil {
 		*revision = model.ChannelAlertRevisionWithAssetKey(channel, assetKey)
-		adapter.SetResponseObserver(assetBalanceObserver(channel.Id, *revision, modelName))
+		if channelAlerts.enabled.Load() {
+			adapter.SetResponseObserver(assetBalanceObserver(channel.Id, *revision, modelName))
+		}
 	}
 	return adapter, nil
 }

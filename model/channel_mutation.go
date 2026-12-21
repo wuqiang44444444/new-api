@@ -47,6 +47,9 @@ func updateChannelWithCredentialActor(
 			return err
 		}
 		original := *current
+		if err := channel.SeedanceSave.check(tx, &original); err != nil {
+			return err
+		}
 		if original.ReviewBlocksActivation() && (channel.Status != 0 && channel.Status != common.ChannelStatusManuallyDisabled ||
 			channel.Type != 0 && channel.Type != original.Type || channel.ChannelInfo.IsMultiKey) {
 			return ErrChannelReviewRequired
@@ -118,7 +121,7 @@ func updateChannelWithCredentialActor(
 		if err != nil {
 			return err
 		}
-		if boundaryEstablished && len(boundaryChanges) > 0 && assetTenantReplacementConfirmed {
+		if boundaryEstablished && (len(boundaryChanges) > 0 || credential != nil || original.Key != channel.Key) && assetTenantReplacementConfirmed {
 			if settings := channel.GetOtherSettings(); settings.AssetVerificationMode.Enabled() {
 				settings.AssetVerificationMode = ""
 				channel.SetOtherSettings(settings)
@@ -139,7 +142,10 @@ func updateChannelWithCredentialActor(
 			}
 		}
 		afterStatus = channel.Status
-		return channel.UpdateAbilitiesWithActor(tx, actorID)
+		if err := channel.UpdateAbilitiesWithActor(tx, actorID); err != nil {
+			return err
+		}
+		return channel.commitSeedanceSave(tx)
 	})
 	if err == nil {
 		recordChannelStatusTransition(channel.Id, beforeStatus, afterStatus, ChannelStatusSourceManual, actorID, audit...)

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-19
+last-reviewed: 2026-12-21
 ---
 
 # 10-product — 产品行为
@@ -24,7 +24,7 @@ last-reviewed: 2026-12-19
 
 | 场景 | 专题 |
 | --- | --- |
-| 视频、素材和真人认证 | [Seedance 视频与素材产品设计](Seedance视频与素材产品设计.md)、[ModelArk 视频任务用量设计](ModelArk视频任务用量设计.md) |
+| 视频、素材、真人认证与渠道保存目标 | [Seedance 视频与素材产品设计](Seedance视频与素材产品设计.md)、[ModelArk 视频任务用量设计](ModelArk视频任务用量设计.md) |
 | 合同模型权限与折扣 | [用户模型合同定价](用户模型合同定价.md) |
 | 使用日志 | [列表、筛选、速率和使用记录导出](使用日志与报表产品设计.md) |
 | 账单与用量 | [消费、报表覆盖、上游回执和文件交付](客户与上游对账单产品说明.md) |

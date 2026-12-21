@@ -91,7 +91,7 @@ func validateChannelAssetTenantMutation(
 
 	credentialChanged := credential != nil ||
 		(strings.TrimSpace(updated.Key) != "" && updated.Key != current.Key)
-	if credentialChanged && !assetTenantUnchanged {
+	if credentialChanged && !assetTenantUnchanged && !assetTenantReplacementConfirmed {
 		return ErrAssetTenantRotationUnconfirmed
 	}
 	return nil

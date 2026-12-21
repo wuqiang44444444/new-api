@@ -47,6 +47,8 @@ func TestAssetUpstreamDiagnosticPersistsThroughHandler(t *testing.T) {
 			channel := model.Channel{Type: constant.ChannelTypeSeedanceLink, Status: common.ChannelStatusEnabled, Models: "customer-model", Group: "default", Key: "fixture", BaseURL: common.GetPointer(upstream.URL)}
 			channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolMoxingModelArkV1, AssetUpstreamProtocol: dto.AssetUpstreamProtocolMoxingVolcAssetsV1})
 			require.NoError(t, db.Create(&channel).Error)
+			require.NoError(t, db.AutoMigrate(&model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}))
+			require.NoError(t, db.Create(&model.ChannelAssetScopeIdentity{ChannelID: channel.Id, Identity: "fixture"}).Error)
 			sink := logtest.New(t)
 			engine := gin.New()
 			engine.Use(sink.Middleware(), func(c *gin.Context) {

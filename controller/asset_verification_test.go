@@ -143,10 +143,14 @@ func TestCopyChannelClearsAssetVerification(t *testing.T) {
 	seedPublishedSeedanceControllerArtifact(t)
 	ch := model.Channel{Type: constant.ChannelTypeSeedanceLink, Name: "portrait", Models: "customer", Key: "fixture", BaseURL: common.GetPointer("https://fixture.example"), Group: "default"}
 	ch.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloud, AssetProvider: "new", AssetMinURLTTLSeconds: 3600, AssetVerificationMode: dto.AssetVerificationH5Redirect})
+	ch.BaseURL = common.GetPointer(seedanceGroupTestServer(t))
 	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, db.Create(&model.ChannelDefaultAssetGroup{ChannelID: ch.Id, ProviderGroupID: "source-binding"}).Error)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(ch.Id)}}
+	c.Set("id", 1)
+	c.Set("role", common.RoleRootUser)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/channel/copy", nil)
 	CopyChannel(c)
 	var clone model.Channel
@@ -154,6 +158,14 @@ func TestCopyChannelClearsAssetVerification(t *testing.T) {
 	assert.Empty(t, clone.GetOtherSettings().AssetVerificationMode)
 	assert.Equal(t, "new", clone.GetOtherSettings().AssetProvider)
 	assert.Equal(t, common.ChannelStatusManuallyDisabled, clone.Status)
+	source, err := ch.DefaultAssetGroup(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, source)
+	assert.Equal(t, "source-binding", source.ProviderGroupID)
+	copied, err := clone.DefaultAssetGroup(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, copied)
+	assert.Equal(t, "prepared-group", copied.ProviderGroupID)
 }
 
 func TestVerificationPublicErrors(t *testing.T) {

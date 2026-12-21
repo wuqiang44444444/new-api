@@ -10,7 +10,7 @@ import (
 )
 
 func assetAdapterWithAlert(channel *model.Channel, userID int, modelName string) (*model.Channel, assetadapter.Adapter, error) {
-	if !channelAlerts.enabled.Load() || channel == nil {
+	if channel == nil {
 		adapter, err := seedanceAssetAdapter(channel, userID, modelName)
 		return channel, adapter, err
 	}

@@ -10,6 +10,8 @@ func SetAssetRouter(router *gin.Engine) {
 	assets := router.Group("/v1")
 	assets.Use(middleware.RouteTag("asset"), middleware.ModelTokenAuth(), middleware.CustomerContractAssetAccess())
 	{
+		assets.GET("/assets", middleware.TokenModelAccessFromQuery(), controller.ListAssets)
+		assets.GET("/asset-groups", middleware.TokenModelAccessFromQuery(), controller.ListAssetGroups)
 		assets.POST("/assets", middleware.TokenModelAccess(), controller.CreateAsset)
 		assets.GET("/assets/:asset_id", middleware.TokenModelAccessFromQuery(), controller.GetAsset)
 		assets.PATCH("/assets/:asset_id", middleware.TokenModelAccess(), controller.UpdateAsset)

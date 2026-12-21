@@ -1,14 +1,16 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-20
+last-reviewed: 2026-12-21
 ---
 
 # 80-dev — 开发记录
 
 ## 当前文档
 
-当前没有开发记录。后续待办见[路线图](../50-planning/路线图.md)及[目标环境验收清单](../40-operations/目标环境验收清单.md)。
+- [Seedance 渠道配置与素材库重构方案](seedance.md)（代码与验收范围）
+
+后续待办见[路线图](../50-planning/路线图.md)及[目标环境验收清单](../40-operations/目标环境验收清单.md)。
 
 ## 目标
 

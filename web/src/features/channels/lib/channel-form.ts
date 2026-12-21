@@ -367,6 +367,7 @@ export const channelFormSchema = z
         'nexhina_modelark_v3',
         'jdcloud_modelark_v3',
         'modelark_v3_volcengine',
+        'modelark_v3_compatible',
         'modelark_v3_byteplus',
         'modelark_v3_cmcc',
         'tokensave_media_task_v1',
@@ -651,7 +652,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   confirm_asset_tenant_replacement: false,
   image_upstream_protocol: 'funcloud_aigc_v2',
   video_upstream_protocol: 'modelark_v3_volcengine',
-  asset_upstream_protocol: 'volcengine_assets_action_v2024_01_01',
+  asset_upstream_protocol: 'none',
   azure_responses_version: '',
   // Field passthrough controls
   allow_service_tier: false,

@@ -1,9 +1,11 @@
 ---
 page-id: assets-lifecycle
 kind: api-reference
-last-verified: 2026-12-20
+last-verified: 2026-12-21
 operations:
   - createAsset
+  - listAssets
+  - listAssetGroups
   - getAsset
   - updateAsset
   - deleteAsset
@@ -348,7 +350,32 @@ curl --get "{{OPENAI_BASE_URL}}/asset-groups/example-group-id" \
 
 查询或删除素材时，`model` 同样应进行 URL 查询参数编码；可以用 `--get --data-urlencode` 构造查询。
 
-素材组支持创建和单项查询。素材与素材组均无列表接口。
+## 查看当前 API Key 创建的记录
+
+先检查 `api.assets.operations` 中 `list_assets` 或 `list_asset_groups` 的 `supported`。两个接口都要求有权访问的客户模型。
+
+```http
+GET /v1/assets?model=example-model&limit=20
+GET /v1/asset-groups?model=example-model&limit=20
+```
+
+默认每页 20 条，最多 100 条，按创建时间倒序。下一页将 `next_cursor` 原值作为 `cursor` 参数传回，保持相同的 API Key、模型和接口。返回 `null` 表示没有下一页。
+
+```json
+{
+  "object": "list",
+  "data": [
+    {"object":"asset","model":"example-model","id":"img-demo","status":"ready","reference":"asset://img-demo","observed_at":1797811200}
+  ],
+  "next_cursor": null
+}
+```
+
+`observed_at` 是最近一次观察到该状态的 Unix 秒数。查询列表不会刷新上游状态。请保留创建时的模型、ID 和引用，需要确认状态时单查。
+
+列表只展示当前账号、当前 Key 在可访问素材域内登记的记录。历史缺少创建 Key 的记录、认证会话、系统组、视频准备的临时素材均不展示。新建 Key 不继承旧 Key 的列表。上游登记可能缺项，状态可能滞后。删除请求会先从列表隐藏已登记的素材。上游删除未确认时，列表可能缺这一条，仍可用已保存的 ID 单查。
+
+**列表范围不代表访问权限。** 本站托管素材按账号共享。上游单项操作由上游账号裁决，持有 ID 的其他 Key 可能查询或删除素材。需要强隔离时请分开使用上游账号或项目。
 
 ## 在视频请求中引用素材
 

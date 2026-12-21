@@ -35,6 +35,7 @@ type SeedanceVideoConfiguration struct {
 	ModelPolicy             string                                `json:"modelPolicy,omitempty"`
 	Models                  []string                              `json:"models"`
 	AssetProtocols          []string                              `json:"assetProtocols"`
+	DirectJDReferencePair   bool                                  `json:"directJDReferencePair,omitempty"`
 	VideoImageAssetProtocol string                                `json:"videoImageAssetProtocol,omitempty"`
 	DefaultAssetProtocol    string                                `json:"defaultAssetProtocol"`
 }
@@ -163,7 +164,7 @@ func decodeSeedanceChannelConfiguration(value any, apiVersion int, protocols, ho
 		return nil, fmt.Errorf("channelConfiguration assets must be a non-empty array")
 	}
 	for _, rawVideo := range videos {
-		if _, err = seedanceConfigurationObject(rawVideo, "video configuration", "protocol", "label", "models", "modelPolicy", "modelMetadata", "defaultModelMetadata", "assetProtocols", "defaultAssetProtocol", "videoImageAssetProtocol"); err != nil {
+		if _, err = seedanceConfigurationObject(rawVideo, "video configuration", "protocol", "label", "models", "modelPolicy", "modelMetadata", "defaultModelMetadata", "assetProtocols", "defaultAssetProtocol", "videoImageAssetProtocol", "directJDReferencePair"); err != nil {
 			return nil, err
 		}
 
@@ -368,6 +369,9 @@ func (configuration *SeedanceChannelConfiguration) validate(protocols, hostAsset
 			pairs[asset] = true
 			usedAssets[asset] = true
 		}
+		if video.DirectJDReferencePair && video.VideoImageAssetProtocol != "jdcloud_assets_v1" {
+			return fmt.Errorf("direct reference pair requires JD Cloud image preparation")
+		}
 		if protocol := video.VideoImageAssetProtocol; protocol != "" {
 			asset := configuration.Asset(protocol)
 			if !pairs[protocol] || !supportsVideoImageAssets(video.Protocol, protocol) ||
@@ -415,4 +419,15 @@ func (configuration *SeedanceChannelConfiguration) VideoImageAssetProtocol(video
 		}
 	}
 	return ""
+}
+
+func (configuration *SeedanceChannelConfiguration) AllowsJDReferencePair(protocol string) bool {
+	if configuration != nil {
+		for _, video := range configuration.Videos {
+			if video.Protocol == protocol {
+				return video.DirectJDReferencePair
+			}
+		}
+	}
+	return false
 }

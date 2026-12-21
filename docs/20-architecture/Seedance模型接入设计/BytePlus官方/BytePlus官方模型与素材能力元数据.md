@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-21
 ---
 
 # BytePlus 官方模型与素材能力元数据
@@ -22,7 +22,9 @@ last-reviewed: 2026-12-12
 | `asset_group_requirement` | optional |
 | `reuse_scope` | 由 Channel 随机稳定 identity 与统一格式版本生成；同 Channel 模型相同、跨 Channel 不同 |
 
-列表操作仍为 `supported=false`；真人认证仅代理会话与结果，不返回 AK/SK、Provider、Region/Project 或原始 ID。
+[素材与组列表](../../Link素材库管理架构.md#23-按创建-key-列表)按当前 Key 读取本地创建记录，不透传上游列表。
+
+本地列表按创建 Key 过滤。真人认证仅代理会话与结果，不返回 AK/SK、Provider、Region/Project 或原始 ID。
 
 ## 2. 逐模型能力
 

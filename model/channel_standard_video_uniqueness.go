@@ -47,3 +47,54 @@ func validateTypedStandardVideoModelConflict(tx *gorm.DB, channel *Channel, labe
 	}
 	return nil
 }
+
+func ValidateStandardVideoActivation(channels []Channel, ids []int, tag string) error {
+	var review []Channel
+	query := DB.Select("id", "review_status")
+	if tag != "" {
+		query = query.Where("tag = ?", tag)
+	} else {
+		query = query.Where("id IN ?", ids)
+	}
+	if err := query.Find(&review).Error; err != nil {
+		return err
+	}
+	if tag == "" {
+		requested := make(map[int]struct{}, len(ids))
+		for _, id := range ids {
+			requested[id] = struct{}{}
+		}
+		if len(review) != len(requested) {
+			return gorm.ErrRecordNotFound
+		}
+	}
+	for _, ch := range review {
+		if ch.ReviewBlocksActivation() {
+			return ErrChannelReviewRequired
+		}
+	}
+
+	owners := make(map[string]int)
+	for i := range channels {
+		ch := &channels[i]
+		for _, name := range ch.GetModels() {
+			name = strings.TrimSpace(name)
+			if other, ok := owners[name]; ok && other != ch.Id {
+				return fmt.Errorf("standard video model %q appears on multiple channels in this activation", name)
+			}
+			if name != "" {
+				owners[name] = ch.Id
+			}
+		}
+	}
+	for _, ch := range channels {
+		if ch.Status == common.ChannelStatusEnabled {
+			continue
+		}
+		ch.Status = common.ChannelStatusEnabled
+		if err := ValidateSeedanceChannelModelUniqueness(DB, &ch); err != nil {
+			return err
+		}
+	}
+	return nil
+}

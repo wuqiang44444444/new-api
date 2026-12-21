@@ -417,6 +417,8 @@ func migrateDB() error {
 		&ChannelAssetCredential{},
 		&ChannelAssetScopeIdentity{},
 		&ChannelDefaultAssetGroup{},
+		&AssetCreationRecord{},
+		&SeedanceGroupDispatch{}, &SeedanceSaveReceipt{},
 		&FunCloudHostedAssetGroup{},
 		&FunCloudHostedAsset{},
 		&CasbinRule{},

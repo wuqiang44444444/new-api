@@ -65,7 +65,7 @@ func modelArkWireDisplayUsage(profile dto.VideoUpstreamProfile, raw []byte, expe
 	var outerUsage json.RawMessage
 	switch profile {
 	case "", dto.VideoUpstreamProfileOfficial, dto.VideoUpstreamProfileThirdPartyViduModelArkV3,
-		dto.VideoUpstreamProfileThirdPartyFunCloudModelArkV3:
+		dto.VideoUpstreamProfileThirdPartyCompatible, dto.VideoUpstreamProfileThirdPartyFunCloudModelArkV3:
 	case dto.VideoUpstreamProfileThirdPartySynlinkVideoV1:
 		var task map[string]json.RawMessage
 		if common.Unmarshal(wire["task"], &task) != nil || task == nil {

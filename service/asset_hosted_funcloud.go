@@ -74,11 +74,12 @@ func (a *funCloudHostedMaterialAdapter) CreateGroup(ctx context.Context, req ass
 		return assetadapter.GroupResult{}, err
 	}
 	record := &model.FunCloudHostedAssetGroup{
-		ID:          groupID,
-		UserID:      a.userID,
-		Model:       a.modelName,
-		Name:        strings.TrimSpace(req.Name),
-		Description: strings.TrimSpace(req.Description),
+		CreatorAppID: assetCreator(ctx),
+		ID:           groupID,
+		UserID:       a.userID,
+		Model:        a.modelName,
+		Name:         strings.TrimSpace(req.Name),
+		Description:  strings.TrimSpace(req.Description),
 	}
 	if err := model.CreateFunCloudHostedAssetGroup(record); err != nil {
 		return assetadapter.GroupResult{}, err
@@ -153,6 +154,7 @@ func (a *funCloudHostedMaterialAdapter) CreateAsset(ctx context.Context, req ass
 		return assetadapter.AssetResult{}, err
 	}
 	record := &model.FunCloudHostedAsset{
+		CreatorAppID:    assetCreator(ctx),
 		ID:              assetID,
 		UserID:          a.userID,
 		GroupID:         groupID,

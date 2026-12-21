@@ -9,7 +9,6 @@ import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 
 import {
-  createOrReuseChannelDefaultAssetGroup,
   deleteChannelAssetCredential,
   getChannelDefaultAssetGroup,
   testChannelAssetAction,
@@ -21,6 +20,7 @@ import {
   getOfficialConnectivityAvailability,
   getOfficialConnectivityMessage,
 } from '../../lib/official-channel-connectivity'
+import { seedanceAssetSettings } from '../../lib/seedance-protocol-pairing'
 
 type TestStatus = 'idle' | 'testing' | 'success' | 'error'
 
@@ -78,9 +78,7 @@ function DefaultAssetGroupStatusBadge(props: {
     )
   }
   if (props.configured) {
-    return (
-      <StatusBadge label={t('Configured')} variant='success' copyable={false} />
-    )
+    return <StatusBadge label={t('Ready')} variant='success' copyable={false} />
   }
   return (
     <StatusBadge
@@ -156,8 +154,6 @@ export function OfficialChannelConnectivityPanel(
   })
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
   const [isClearing, setIsClearing] = useState(false)
-  const [isConfiguringDefaultGroup, setIsConfiguringDefaultGroup] =
-    useState(false)
   const [clearedChannelId, setClearedChannelId] = useState<number | null>(null)
   const [
     assetProtocol,
@@ -180,15 +176,15 @@ export function OfficialChannelConnectivityPanel(
 
   const credentialConfigured =
     props.credentialConfigured && clearedChannelId !== props.channelId
-  const videoAssetProtocol = configuration?.videos.find(
-    (video) => video.protocol === props.savedVideoProtocol
-  )?.videoImageAssetProtocol
-  const isRelevant =
-    Boolean(videoAssetProtocol) ||
-    (assetProtocol !== undefined && assetProtocol !== 'none') ||
-    (props.savedAssetProtocol !== undefined &&
-      props.savedAssetProtocol !== 'none') ||
-    credentialConfigured
+  const needsGroup =
+    seedanceAssetSettings(configuration, videoProtocol, assetProtocol)
+      ?.groupPolicy === 'default_fallback'
+  const hasSavedGroupDependency =
+    seedanceAssetSettings(
+      configuration,
+      props.savedVideoProtocol,
+      props.savedAssetProtocol
+    )?.groupPolicy === 'default_fallback'
   const defaultGroupQuery = useQuery({
     queryKey: channelsQueryKeys.defaultAssetGroup(props.channelId),
     queryFn: async () => {
@@ -200,15 +196,9 @@ export function OfficialChannelConnectivityPanel(
       }
       return response.data
     },
-    enabled: isRelevant && props.channelId > 0,
+    enabled: needsGroup && hasSavedGroupDependency && props.channelId > 0,
     refetchOnMount: 'always',
   })
-  const showDefaultGroupManagement =
-    defaultGroupQuery.isLoading ||
-    defaultGroupQuery.isError ||
-    defaultGroupQuery.data?.supported === true
-  if (!isRelevant) return null
-
   const hasPendingVideoKey = Boolean(pendingVideoKey?.trim())
   const hasPendingAssetCredential = Boolean(
     pendingAccessKeyID?.trim() || pendingSecretAccessKey?.trim()
@@ -238,6 +228,14 @@ export function OfficialChannelConnectivityPanel(
     assetProtocol === 'byteplus_assets_action_v2024_01_01' ||
     props.savedAssetProtocol === 'volcengine_assets_action_v2024_01_01' ||
     props.savedAssetProtocol === 'byteplus_assets_action_v2024_01_01'
+
+  const showAssetTest = availability.assetProtocolSupportsTest
+  const showConnectivityTests = showVideoTest || showAssetTest
+  const showUnsupportedAssetNote =
+    needsGroup && !showAssetTest && assetProtocol !== 'none'
+  if (!needsGroup && !credentialConfigured && !showConnectivityTests) {
+    return null
+  }
 
   const testVideo = async () => {
     setVideoResult({ status: 'testing' })
@@ -343,170 +341,106 @@ export function OfficialChannelConnectivityPanel(
     }
   }
 
-  const configureDefaultGroup = async () => {
-    setIsConfiguringDefaultGroup(true)
-    try {
-      const response = await createOrReuseChannelDefaultAssetGroup(
-        props.channelId
-      )
-      if (!response.success || !response.data) {
-        toast.error(t('Failed to configure default asset group'), {
-          description: response.message
-            ? t(response.message)
-            : t('Try again after checking the channel configuration.'),
-        })
-        return
-      }
-      queryClient.setQueryData(
-        channelsQueryKeys.defaultAssetGroup(props.channelId),
-        response.data
-      )
-      toast.success(t('Default asset group configured'))
-    } catch (error) {
-      let description = t('Try again after checking the channel configuration.')
-      if (error && typeof error === 'object' && 'response' in error) {
-        const message = (
-          error as { response?: { data?: { message?: unknown } } }
-        ).response?.data?.message
-        if (typeof message === 'string' && message.trim()) {
-          description = t(message)
-        }
-      }
-      toast.error(t('Failed to configure default asset group'), {
-        description,
-      })
-    } finally {
-      setIsConfiguringDefaultGroup(false)
-    }
-  }
-
   return (
     <>
       <div className='border-border/60 bg-muted/10 space-y-3 rounded-lg border p-4'>
-        <div>
-          <h4 className='text-sm font-medium'>{t('Connectivity tests')}</h4>
-          {(showVideoTest || availability.assetProtocolSupportsTest) && (
-            <p className='text-muted-foreground mt-1 text-xs'>
-              {showVideoTest
-                ? t(
-                    'Video and asset credentials are tested separately with read-only requests.'
-                  )
-                : t(
-                    'The saved asset channel is tested with a read-only list request.'
+        {showConnectivityTests && (
+          <>
+            <div>
+              <h4 className='text-sm font-medium'>{t('Connectivity tests')}</h4>
+              <p className='text-muted-foreground mt-1 text-xs'>
+                {showVideoTest && showAssetTest
+                  ? t(
+                      'Video and asset credentials are tested separately with read-only requests.'
+                    )
+                  : t('Connectivity tests use read-only requests.')}
+              </p>
+            </div>
+            {pendingGroupChanges && (
+              <p className='text-warning text-xs'>
+                {t('Save the pending channel changes before testing.')}
+              </p>
+            )}
+            <div className='grid gap-3 sm:grid-cols-2'>
+              {showVideoTest && (
+                <ConnectivityTestCard
+                  title={t('Video API')}
+                  description={t(
+                    'Lists at most one existing video task and never creates or deletes a task.'
                   )}
-            </p>
-          )}
-        </div>
-        {availability.hasUnsavedTestChanges ? (
-          <p className='text-warning text-xs'>
-            {t('Save the pending channel changes before testing.')}
-          </p>
-        ) : null}
-        <div className='grid gap-3 sm:grid-cols-2'>
-          {showVideoTest ? (
-            <ConnectivityTestCard
-              title={t('Video API')}
-              description={t(
-                'Lists at most one existing video task and never creates or deletes a task.'
+                  buttonLabel={t('Test Video API')}
+                  pendingLabel={t('Testing Video API...')}
+                  disabled={
+                    !availability.videoCanTest ||
+                    pendingGroupChanges ||
+                    props.sensitiveLocked
+                  }
+                  result={videoResult}
+                  onTest={testVideo}
+                />
               )}
-              buttonLabel={t('Test Video API')}
-              pendingLabel={t('Testing Video API...')}
-              disabled={!availability.videoCanTest}
-              result={videoResult}
-              onTest={testVideo}
-            />
-          ) : null}
-          <ConnectivityTestCard
-            title={officialAssetAction ? t('Asset Action') : t('Asset Library')}
-            description={
-              availability.assetProtocolSupportsTest
-                ? t(
+              {showAssetTest && (
+                <ConnectivityTestCard
+                  title={
+                    officialAssetAction ? t('Asset Action') : t('Asset Library')
+                  }
+                  description={t(
                     'Lists at most one asset and never creates or deletes an upstream resource.'
-                  )
-                : t(
-                    'Read-only connectivity testing is not supported for this asset protocol.'
-                  )
-            }
-            buttonLabel={
-              officialAssetAction
-                ? t('Test Asset Action')
-                : t('Test Asset Library')
-            }
-            pendingLabel={
-              officialAssetAction
-                ? t('Testing Asset Action...')
-                : t('Testing Asset Library...')
-            }
-            disabled={!availability.assetCanTest}
-            result={assetResult}
-            onTest={testAsset}
-          />
-        </div>
-        {showDefaultGroupManagement ? (
-          <div className='border-border/60 flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between'>
-            <div className='min-w-0'>
-              <div className='flex flex-wrap items-center gap-2'>
-                <p className='text-sm font-medium'>
-                  {t('Default asset group')}
-                </p>
+                  )}
+                  buttonLabel={
+                    officialAssetAction
+                      ? t('Test Asset Action')
+                      : t('Test Asset Library')
+                  }
+                  pendingLabel={
+                    officialAssetAction
+                      ? t('Testing Asset Action...')
+                      : t('Testing Asset Library...')
+                  }
+                  disabled={
+                    !availability.assetCanTest ||
+                    pendingGroupChanges ||
+                    props.sensitiveLocked
+                  }
+                  result={assetResult}
+                  onTest={testAsset}
+                />
+              )}
+            </div>
+          </>
+        )}
+        {needsGroup && (
+          <div>
+            <div className='flex flex-wrap items-center gap-2'>
+              <p className='text-sm font-medium'>{t('Default asset group')}</p>
+              {pendingGroupChanges || !hasSavedGroupDependency ? (
+                <StatusBadge
+                  label={t('Prepared on save')}
+                  variant='info'
+                  copyable={false}
+                />
+              ) : (
                 <DefaultAssetGroupStatusBadge
                   loading={defaultGroupQuery.isLoading}
                   error={defaultGroupQuery.isError}
                   configured={defaultGroupQuery.data?.configured === true}
                 />
-              </div>
-              <p className='text-muted-foreground mt-1 text-xs'>
-                {t(
-                  'Creates or reuses the system group {{name}} for this channel.',
-                  {
-                    name: defaultGroupQuery.data?.name || 'aigctokenaigeneral',
-                  }
-                )}
-              </p>
-              {pendingGroupChanges ? (
-                <p className='text-warning mt-1 text-xs'>
-                  {t(
-                    'Save the pending channel changes before configuring the default asset group.'
-                  )}
-                </p>
-              ) : null}
-              {!pendingGroupChanges && defaultGroupQuery.isError ? (
-                <p className='text-destructive mt-1 text-xs'>
-                  {t('Unable to load default asset group status.')}
-                </p>
-              ) : null}
+              )}
             </div>
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              className='w-full sm:w-auto sm:shrink-0'
-              aria-busy={isConfiguringDefaultGroup}
-              disabled={
-                isConfiguringDefaultGroup ||
-                defaultGroupQuery.isFetching ||
-                defaultGroupQuery.isError ||
-                pendingGroupChanges ||
-                defaultGroupQuery.data?.configured === true ||
-                defaultGroupQuery.data?.supported !== true
-              }
-              onClick={configureDefaultGroup}
-            >
-              {isConfiguringDefaultGroup
-                ? t('Creating or reusing...')
-                : t('Create or reuse default asset group')}
-            </Button>
+            {!pendingGroupChanges && defaultGroupQuery.isError && (
+              <p className='text-destructive mt-1 text-xs'>
+                {t('Unable to load default asset group status.')}
+              </p>
+            )}
           </div>
-        ) : null}
-        {defaultGroupQuery.isSuccess &&
-        defaultGroupQuery.data.supported === false ? (
-          <div className='border-border/60 border-t pt-3'>
-            <p className='text-sm font-medium'>{t('Default asset group')}</p>
-            <p className='text-muted-foreground mt-1 text-xs'>
-              {t('No system asset group required')}
-            </p>
-          </div>
-        ) : null}
+        )}
+        {showUnsupportedAssetNote && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Read-only connectivity testing is not supported for this asset protocol.'
+            )}
+          </p>
+        )}
         {credentialConfigured ? (
           <div className='border-border/60 flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between'>
             <div>

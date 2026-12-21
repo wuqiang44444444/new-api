@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { QueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
@@ -366,19 +367,28 @@ export async function handleCopyChannel(
   id: number,
   params: CopyChannelParams,
   queryClient?: QueryClient,
-  onSuccess?: (newId: number) => void
-): Promise<void> {
+  onSuccess?: (newId: number) => void,
+  saveId?: string
+): Promise<boolean> {
   try {
-    const response = await copyChannel(id, params)
+    const response = await copyChannel(id, params, saveId)
     if (response.success) {
       toast.success(i18next.t(SUCCESS_MESSAGES.COPIED))
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
       onSuccess?.(response.data?.id ?? 0)
+      return true
     } else {
       handleServerError(response, i18next.t('Failed to copy channel'))
+      return true
     }
   } catch (error) {
     handleServerError(error, i18next.t('Failed to copy channel'))
+    return (
+      isAxiosError<{ error_code?: string }>(error) &&
+      !!error.response &&
+      error.response.status < 500 &&
+      error.response.data?.error_code !== 'save_unconfirmed'
+    )
   }
 }
 

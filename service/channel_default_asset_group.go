@@ -11,24 +11,17 @@ import (
 	assetadapter "github.com/QuantumNous/new-api/relay/channel/task/seedance/assets"
 )
 
-const DefaultAssetGroupName = "aigctokenaigeneral"
+const DefaultAssetGroupName = "aigctokenaigeneraltokenai"
 
 const (
-	DefaultAssetGroupActionCreated = "created"
-	DefaultAssetGroupActionReused  = "reused"
-	defaultAssetGroupPageSize      = 100
-	defaultAssetGroupMaxPages      = 100
+	defaultAssetGroupPageSize = 100
+	defaultAssetGroupMaxPages = 100
 )
 
 type ChannelDefaultAssetGroupStatus struct {
 	Supported  bool   `json:"supported"`
 	Configured bool   `json:"configured"`
 	Name       string `json:"name"`
-}
-
-type ChannelDefaultAssetGroupResult struct {
-	ChannelDefaultAssetGroupStatus
-	Action string `json:"action"`
 }
 
 func GetChannelDefaultAssetGroupStatus(channel *model.Channel) (ChannelDefaultAssetGroupStatus, error) {
@@ -62,43 +55,13 @@ func GetChannelDefaultAssetGroupStatus(channel *model.Channel) (ChannelDefaultAs
 	return status, nil
 }
 
-func CreateOrReuseChannelDefaultAssetGroup(ctx context.Context, channel *model.Channel) (ChannelDefaultAssetGroupResult, error) {
-	status := ChannelDefaultAssetGroupStatus{Name: DefaultAssetGroupName}
-	adapter, err := seedanceAssetAdapterWithRevision(channel, 0, "", nil, true)
-	if err != nil {
-		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, err
-	}
-	policy, err := seedanceAssetGroupPolicy(adapter)
-	if err != nil {
-		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, err
-	}
-	if policy != dto.GeneralAssetGroupPolicyDefaultFallback {
-		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, ErrUnsupportedAssetOperation
-	}
-	groupAdapter, ok := adapter.(assetadapter.GroupAdapter)
-	if !ok {
-		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, ErrUnsupportedAssetOperation
-	}
-	status.Supported = true
-	action := DefaultAssetGroupActionReused
-	err = channel.ConfigureDefaultAssetGroup(ctx, func() (string, error) {
-		id, decision, err := createOrReuseDefaultAssetGroup(ctx, channel, groupAdapter)
-		action = decision
-		return id, err
-	})
-	if err != nil {
-		return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status}, err
-	}
-	status.Configured = true
-	return ChannelDefaultAssetGroupResult{ChannelDefaultAssetGroupStatus: status, Action: action}, nil
-}
-
-func createOrReuseDefaultAssetGroup(ctx context.Context, channel *model.Channel, adapter assetadapter.GroupAdapter) (string, string, error) {
+func findDefaultAssetGroup(ctx context.Context, channel *model.Channel, adapter assetadapter.GroupAdapter) (string, error) {
 	startedAt := time.Now()
 	search, canSearch := adapter.(assetadapter.GroupSearchAdapter)
 	if declared, ok := adapter.(interface{ CanSearchGroups() bool }); ok {
 		canSearch = canSearch && declared.CanSearchGroups()
 	}
+	match := ""
 	if canSearch {
 		seen := 0
 		for page := 1; page <= defaultAssetGroupMaxPages; page++ {
@@ -109,45 +72,40 @@ func createOrReuseDefaultAssetGroup(ctx context.Context, channel *model.Channel,
 				PageSize:  defaultAssetGroupPageSize,
 			})
 			if err != nil {
-				return "", "", normalizeAssetAdapterError(ctx, "default_asset_group", "", channel, time.Since(startedAt), err)
+				return "", normalizeAssetAdapterError(ctx, "default_asset_group", "", channel, time.Since(startedAt), err)
 			}
 			for _, item := range items {
-				name := strings.TrimSpace(item.Name)
-				if name == "" {
-					return "", "", ErrAssetUpstreamError
+				name := item.Name
+				if strings.TrimSpace(name) == "" {
+					return "", ErrAssetUpstreamError
 				}
 				if name == DefaultAssetGroupName {
 					if strings.TrimSpace(item.ResourceID) == "" {
-						return "", "", ErrAssetUpstreamError
+						return "", ErrAssetUpstreamError
 					}
-					return item.ResourceID, DefaultAssetGroupActionReused, nil
+					if match == "" {
+						match = item.ResourceID
+					}
 				}
 			}
 			seen += len(items)
 			if total < seen {
-				return "", "", ErrAssetUpstreamError
+				return "", ErrAssetUpstreamError
 			}
 			if seen >= total {
 				break
 			}
 			if len(items) == 0 || len(items) < defaultAssetGroupPageSize {
-				return "", "", ErrAssetUpstreamError
+				return "", ErrAssetUpstreamError
 			}
 			if page == defaultAssetGroupMaxPages {
-				return "", "", ErrAssetUpstreamError
+				return "", ErrAssetUpstreamError
 			}
 		}
 	}
 
-	result, err := adapter.CreateGroup(ctx, assetadapter.GroupRequest{
-		Name:      DefaultAssetGroupName,
-		GroupType: "AIGC",
-	})
-	if err != nil {
-		return "", "", normalizeAssetAdapterError(ctx, "default_asset_group", "", channel, time.Since(startedAt), err)
+	if match != "" {
+		return match, nil
 	}
-	if strings.TrimSpace(result.ResourceID) == "" {
-		return "", "", ErrAssetUpstreamError
-	}
-	return result.ResourceID, DefaultAssetGroupActionCreated, nil
+	return "", nil
 }

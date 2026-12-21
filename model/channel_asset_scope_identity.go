@@ -34,7 +34,7 @@ func ensureChannelAssetScopeIdentityTx(tx *gorm.DB, channel *Channel) error {
 	if err != nil {
 		return err
 	}
-	if settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone {
+	if (settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone) && strings.TrimSpace(settings.AssetProvider) == "" {
 		return nil
 	}
 	if tx == nil {
@@ -70,7 +70,7 @@ func replaceChannelAssetScopeIdentityTx(tx *gorm.DB, channel *Channel) error {
 		return err
 	}
 	if channel.Type != constant.ChannelTypeSeedanceLink ||
-		settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone {
+		(settings.AssetUpstreamProtocol == "" || settings.AssetUpstreamProtocol == dto.AssetUpstreamProtocolNone) && strings.TrimSpace(settings.AssetProvider) == "" {
 		return deleteChannelAssetScopeIdentitiesTx(tx, []int{channel.Id})
 	}
 	identity, err := newChannelAssetScopeIdentity()

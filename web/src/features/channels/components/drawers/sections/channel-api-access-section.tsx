@@ -27,6 +27,7 @@ import {
 
 type ChannelApiAccessSectionProps = {
   children: ReactNode
+  title?: string
 }
 
 export function ChannelApiAccessSection(props: ChannelApiAccessSectionProps) {
@@ -35,8 +36,8 @@ export function ChannelApiAccessSection(props: ChannelApiAccessSectionProps) {
   return (
     <SideDrawerSection>
       <SideDrawerSectionHeader
-        title={t('Credentials')}
-        description={t('Authentication')}
+        title={props.title ?? t('Credentials')}
+        description={props.title ? undefined : t('Authentication')}
         icon={<KeyRound className='h-4 w-4' aria-hidden='true' />}
         iconTone='success'
       />
