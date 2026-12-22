@@ -16,7 +16,7 @@ var ErrSynchronousLogRejected = errors.New("synchronous consumption log rejected
 // RecordSynchronousConsume writes the final funding delta, user totals and the
 // actual consumption together. A true return on error means COMMIT was attempted:
 // neither the adjustment nor a substitute log can safely be retried.
-func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged int, hasUsage bool, params RecordConsumeLogParams) (commitAttempted bool, err error) {
+func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged int, hasUsage bool, params RecordConsumeLogParams, recordSubscription func(int64)) (commitAttempted bool, err error) {
 	if DB == nil || DB != LOG_DB || userID <= 0 || params.Quota < 0 || precharged < 0 || subscriptionID < 0 {
 		return false, errors.New("invalid synchronous consumption")
 	}
@@ -34,13 +34,20 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 			common.SysError("wallet cache settlement unavailable")
 		}
 	}
-	var attemptedLog, inserted bool
+	var uncovered int64
+	var attemptedLog bool
 	var sample common.ReportForegroundSample
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if subscriptionID != 0 {
-			if err := postSubscriptionDeltaTx(tx, subscriptionID, userID, int64(delta)); err != nil {
+			applied, err := settleSubscriptionDeltaTx(tx, subscriptionID, userID, int64(delta))
+			if err != nil {
 				return err
 			}
+			if recordSubscription != nil {
+				recordSubscription(applied)
+				log.Other = params.Other.JSONString()
+			}
+			uncovered = int64(delta) - applied
 		}
 		updates := map[string]any{}
 		user := tx.Model(&User{}).Where("id = ?", userID)
@@ -66,7 +73,6 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 		if result := tx.Create(log); result.Error != nil || result.RowsAffected != 1 {
 			return errors.Join(ErrSynchronousLogRejected, result.Error)
 		}
-		inserted = true
 		if len(updates) > 0 {
 			result := user.Updates(updates)
 			if result.Error != nil {
@@ -79,8 +85,14 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 		commitAttempted = true
 		return nil
 	})
+	if err == nil && uncovered > 0 {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", subscriptionID, uncovered))
+	}
 	if attemptedLog {
 		sample.Finish(err != nil)
+		if errors.Is(err, ErrSynchronousLogRejected) || err != nil && commitAttempted {
+			logSettlementWriteError(log, err)
+		}
 	}
 	if subscriptionID == 0 && delta != 0 && common.RedisEnabled {
 		switch {
@@ -99,9 +111,6 @@ func RecordSynchronousConsume(c *gin.Context, userID, subscriptionID, precharged
 		}
 	}
 	if err != nil {
-		if attemptedLog && (!inserted || commitAttempted) {
-			trackBillingStatementLogWriteFailure(log, err)
-		}
 		return commitAttempted, err
 	}
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)

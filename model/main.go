@@ -145,7 +145,8 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 				return nil, "", fmt.Errorf("%s does not support ClickHouse; use SQLite, MySQL, or PostgreSQL for the primary database and LOG_SQL_DSN for ClickHouse logs", envName)
 			}
 			common.SysLog(common.LogText("using ClickHouse as log database"))
-			db, err := gorm.Open(clickhouse.Open(normalizeClickHouseDSN(dsn)), newGormConfig(false))
+			dialect := clickHouseDialector{&clickhouse.Dialector{Config: &clickhouse.Config{DSN: normalizeClickHouseDSN(dsn)}}}
+			db, err := openDatabase(dialect, false)
 			return db, common.DatabaseTypeClickHouse, err
 		}
 		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
@@ -153,15 +154,15 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			common.SysLog(common.LogText("using PostgreSQL as database"))
 			// 同时关闭 pgx 隐式与 GORM 显式预处理语句:命名 prepared statement 与
 			// 事务池代理(PgBouncer/Neon/Supabase)不兼容,会触发 FATAL 08P01/42P05。
-			db, err := gorm.Open(postgresMigrationDialector{postgres.Dialector{Config: &postgres.Config{
+			db, err := openDatabase(postgresMigrationDialector{postgres.Dialector{Config: &postgres.Config{
 				DSN:                  dsn,
 				PreferSimpleProtocol: true,
-			}}}, newGormConfig(false))
+			}}}, false)
 			return db, common.DatabaseTypePostgreSQL, err
 		}
 		if strings.HasPrefix(dsn, "local") {
 			common.SysLog(common.LogText("SQL_DSN not set, using SQLite as database"))
-			db, err := gorm.Open(sqlite.Open(common.SQLitePath), newGormConfig(true))
+			db, err := openDatabase(sqliteDialector{sqlite.Dialector{DSN: common.SQLitePath}}, true)
 			return db, common.DatabaseTypeSQLite, err
 		}
 		// Use MySQL
@@ -174,12 +175,12 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 				dsn += "?parseTime=true"
 			}
 		}
-		db, err := gorm.Open(mysqlMigrationDialector{mysql.Dialector{Config: &mysql.Config{DSN: dsn}}}, newGormConfig(true))
+		db, err := openDatabase(mysqlMigrationDialector{mysql.Dialector{Config: &mysql.Config{DSN: dsn}}}, true)
 		return db, common.DatabaseTypeMySQL, err
 	}
 	// Use SQLite
 	common.SysLog(common.LogText("SQL_DSN not set, using SQLite as database"))
-	db, err := gorm.Open(sqlite.Open(common.SQLitePath), newGormConfig(true))
+	db, err := openDatabase(sqliteDialector{sqlite.Dialector{DSN: common.SQLitePath}}, true)
 	return db, common.DatabaseTypeSQLite, err
 }
 
@@ -247,10 +248,7 @@ func InitLogDB() (err error) {
 			if err := MigrateErrorEvents(); err != nil {
 				return err
 			}
-			if err := migrateBillingStatementLogIndex(LOG_DB); err != nil {
-				return err
-			}
-			return prepareLocalReportMonths()
+			return initializeLogStore()
 		}
 		return
 	}
@@ -343,6 +341,9 @@ func is64BitIntegerType(dbType common.DatabaseType, dataType string) bool {
 }
 
 func migrateDB() error {
+	if err := checkConsumptionEvidenceTables(DB); err != nil {
+		return err
+	}
 	if err := migrateTokenKeyUniqueness(DB); err != nil {
 		return err
 	}
@@ -378,7 +379,6 @@ func migrateDB() error {
 		&LoginEncryptionKey{},
 		&Redemption{},
 		&Ability{},
-		&Log{},
 		&Midjourney{},
 		&TopUp{},
 		&QuotaData{}, &quotaDataFlushReceipt{},
@@ -419,6 +419,7 @@ func migrateDB() error {
 		&UpstreamAsset{},
 		&UpstreamAssetGroup{},
 		&ChannelDefaultAssetGroup{},
+		&SeedanceGroupDispatch{}, &SeedanceSaveReceipt{},
 		&FunCloudHostedAssetGroup{},
 		&FunCloudHostedAsset{},
 		&CasbinRule{},
@@ -460,7 +461,7 @@ func migrateDB() error {
 	if err := backfillChannelAssetScopeIdentities(); err != nil {
 		return err
 	}
-	if err := MigrateDailyReports(DB); err != nil {
+	if err := DB.AutoMigrate(&UpstreamUsageReceipt{}, &UpstreamUsageBinding{}); err != nil {
 		return err
 	}
 	if err := migrateBillingReconciliationDB(); err != nil {
@@ -469,7 +470,7 @@ func migrateDB() error {
 	if err := migrateCustomerExportDB(); err != nil {
 		return err
 	}
-	if err := migrateBillingStatementVersionDB(); err != nil {
+	if err := migrateBillingEvidenceDB(); err != nil {
 		return err
 	}
 	if err := migrateFunCloudProtocolNames(); err != nil {
@@ -521,10 +522,7 @@ func migrateLOGDB() error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return migrateClickHouseLogDB()
 	}
-	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
-		return err
-	}
-	return migrateBillingStatementLogIndex(LOG_DB)
+	return initializeLogStore()
 }
 
 func migrateClickHouseLogDB() error {
@@ -940,13 +938,13 @@ func PingDB() error {
 	sqlDB, err := DB.DB()
 	if err != nil {
 		log.Print(common.LogText("Error getting sql.DB from GORM: %v", err))
-		return err
+		return protectDatabaseError(err)
 	}
 
 	err = sqlDB.Ping()
 	if err != nil {
 		log.Print(common.LogText("Error pinging DB: %v", err))
-		return err
+		return protectDatabaseError(err)
 	}
 
 	lastPingTime = time.Now()

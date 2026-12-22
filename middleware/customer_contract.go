@@ -70,11 +70,11 @@ func applyTokenRoutingScope(c *gin.Context, token *model.Token, userGroup string
 	}
 	if token.Group != "" && !skipNativeGroup {
 		if _, ok := service.GetUserUsableGroups(userGroup)[token.Group]; !ok {
-			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupForbidden, map[string]any{"Group": token.Group}))
+			abortTokenAuthMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupForbidden, map[string]any{"Group": token.Group}))
 			return false
 		}
 		if token.Group != "auto" && !ratio_setting.ContainsGroupRatio(token.Group) {
-			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupDeprecated, map[string]any{"Group": token.Group}))
+			abortTokenAuthMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupDeprecated, map[string]any{"Group": token.Group}))
 			return false
 		}
 		userGroup = token.Group

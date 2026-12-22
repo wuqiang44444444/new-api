@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -63,16 +62,10 @@ func TestSynchronousBillingStatementUsesBookedFunds(t *testing.T) {
 				Admin map[string]any `json:"admin_info"`
 			}
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-			statement, err := model.GetBillingCustomerStatement(context.Background(), id, log.CreatedAt-1, log.CreatedAt+1, "api_key", 0, "", "")
-			require.NoError(t, err)
-			assert.EqualValues(t, tc.booked, statement.Summary.NetQuota)
 			if tc.wantOriginal {
 				assert.EqualValues(t, 300, other.Admin[model.StatementOriginalQuotaLogKey])
-				require.NotNil(t, statement.OriginalQuota)
-				assert.EqualValues(t, 300, *statement.OriginalQuota)
 			} else {
 				assert.Equal(t, true, other.Admin[model.StatementFundingAdjustmentFailedKey])
-				assert.Nil(t, statement.OriginalQuota)
 			}
 		})
 	}

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -176,9 +175,8 @@ func TestImageFullRefundRecoversUntieredTokenExpression(t *testing.T) {
 }
 
 func TestImageFullRefundReplayRejectsConflictingSourceEvidence(t *testing.T) {
-	db := setupVersionServiceTestDB(t)
+	db := setupBillingServiceTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}))
-	prepareDailyReportExportTest(t)
 	ctx := t.Context()
 	now := time.Now().In(model.UsageAnalyticsZone())
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -2)
@@ -232,30 +230,6 @@ func TestImageFullRefundReplayRejectsConflictingSourceEvidence(t *testing.T) {
 		log.Other = string(raw)
 		require.NoError(t, db.Create(log).Error)
 	}
-	require.NoError(t, model.BuildBillingReportDay(ctx, start, "export-fixture", "runner", nil, nil))
-	pinned, _, err := model.ResolveBillingReport(ctx, start, end, "")
-	require.NoError(t, err)
-	rows, _, err := model.ReadBillingReportCustomerExportBatch(pinned, 7, model.CustomerExportFilters{StartTimestamp: start, EndTimestamp: end + 1}, 0, 100)
-	require.NoError(t, err)
-	require.Len(t, rows, len(cases))
-	assert.True(t, rows[0].ImageTaskFullyRefunded)
-	last := rows[len(rows)-1]
-	for _, row := range rows[1 : len(rows)-1] {
-		assert.False(t, row.ImageTaskFullyRefunded)
-		assert.Empty(t, row.RecordedOriginal)
-		assert.Contains(t, row.EstimateReasons, "invalid_facts")
-	}
-	diagnostics, err := model.BillingReportDiagnosticLines(ctx, start, 0)
-	require.NoError(t, err)
-	require.Len(t, diagnostics, len(cases)-2)
-	for _, diagnostic := range diagnostics {
-		assert.Equal(t, model.BillingOriginalReplayUnverified, diagnostic.ReplayIssue)
-		assert.Empty(t, diagnostic.CurrentOriginal)
-	}
-	assert.False(t, last.ImageTaskFullyRefunded)
-	require.NotNil(t, last.ContractSettlement)
-	assert.EqualValues(t, 1, last.ContractSettlement.ExpectedQuota)
-	assert.Zero(t, last.ContractSettlement.ActualQuota)
 	page, err := model.GetLogCursorPage(ctx, 7, model.LogFilter{StartTimestamp: start, EndTimestamp: end}, "start", 1, 20, 0, common.RoleCommonUser)
 	require.NoError(t, err)
 	require.Len(t, page.DetailRefs, len(cases))
@@ -276,187 +250,4 @@ func TestImageFullRefundReplayRejectsConflictingSourceEvidence(t *testing.T) {
 			assert.Nil(t, row.ImagePrecharge)
 		}
 	}
-}
-
-func TestImageFullRefundRebuildPublishesSameVersion(t *testing.T) {
-	db := setupVersionServiceTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.TaskBillingDelivery{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.Token{}))
-	prepareDailyReportExportTest(t)
-	ctx := t.Context()
-	now := time.Now().In(model.UsageAnalyticsZone())
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -2)
-	start, end := day.Unix(), day.AddDate(0, 0, 1).Unix()-1
-	require.NoError(t, db.Create(&model.User{Id: 7, Username: "fixture", Quota: 100000}).Error)
-
-	var deliveries []model.TaskBillingDelivery
-	var oldLogs []model.Log
-	for i, mode := range []string{model.BillingReconciliationModePerImage, model.BillingReconciliationModePerCall} {
-		task, delivery := imageStatementRefundFixture(t, mode, start+int64(i)+10)
-		if mode == model.BillingReconciliationModePerImage {
-			task.PrivateData.BillingContext.InitialCalculation.BillingUnit = ""
-		} else {
-			task.SubmitTime, task.FinishTime = start-2, start-1
-		}
-		require.NoError(t, db.Create(task).Error)
-		delivery.TaskRowID = task.ID
-		deliveries = append(deliveries, delivery)
-		log, err := BuildTaskBillingDeliveryLog(task, delivery)
-		require.NoError(t, err)
-		log.CreatedAt = delivery.CreatedAt
-		log.RequestId = fmt.Sprintf("task-billing:%d:complete", task.ID)
-		// Generate pre-fix source logs and keep them byte-identical through publication.
-		var metadata map[string]any
-		require.NoError(t, common.UnmarshalJsonStr(log.Other, &metadata))
-		admin, ok := metadata["admin_info"].(map[string]any)
-		require.True(t, ok)
-		delete(admin, model.StatementOriginalQuotaLogKey)
-		delete(admin, model.StatementImageRefundModeLogKey)
-		delete(admin, model.StatementImagePrechargeLogKey)
-		raw, err := common.Marshal(metadata)
-		require.NoError(t, err)
-		log.Other = string(raw)
-		require.NoError(t, db.Create(log).Error)
-		oldLogs = append(oldLogs, *log)
-	}
-	charged := model.Log{UserId: 7, TokenId: 7, ChannelId: 42, ModelName: "paid", Type: model.LogTypeConsume,
-		CreatedAt: start + 20, RequestId: "ordinary-paid", Quota: 80,
-		Other: `{"group_ratio":0.8,"contract_applicable":false,"model_ratio":1,"admin_info":{"statement_original_quota":100}}`}
-	require.NoError(t, db.Create(&charged).Error)
-
-	const taskID, runner = "export-fixture", "runner"
-	require.NoError(t, model.BuildBillingReportDay(ctx, start, taskID, runner, nil, nil))
-	pinned, oldReport, err := model.ResolveBillingReport(ctx, start, end, "")
-	require.NoError(t, err)
-	require.Equal(t, 1, oldReport.PublishedDays)
-	filters := model.CustomerExportFilters{StartTimestamp: start, EndTimestamp: end + 1}
-	oldRows, _, err := model.ReadBillingReportCustomerExportBatch(pinned, 7, filters, 0, 100)
-	require.NoError(t, err)
-	require.Len(t, oldRows, 3)
-	require.Empty(t, oldRows[0].RecordedOriginal)
-	require.Contains(t, oldRows[0].EstimateReasons, model.BillingOriginalReplayUnverified)
-
-	require.NoError(t, db.Create(&deliveries).Error)
-	inventory, err := model.InspectCustomerOriginalReplay(ctx, day, 7)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"per_image": 1, "per_call": 1}, inventory.ImageFullRefundsByMode)
-	assert.Equal(t, map[string]int64{day.Format(time.DateOnly): 1, day.AddDate(0, 0, -1).Format(time.DateOnly): 1}, inventory.ImageFullRefundUsageDates)
-	require.NoError(t, model.RequestBillingReportRebuild(ctx, day.Format(time.DateOnly)))
-	// The normal worker closes yesterday before processing an older request.
-	for range 2 {
-		require.NoError(t, runDailyReport(ctx, &model.SystemTask{TaskID: taskID}, runner, func(ctx context.Context) error { return ctx.Err() }))
-	}
-	pinned, report, err := model.ResolveBillingReport(ctx, start, end, "")
-	require.NoError(t, err)
-	assert.Equal(t, 1, report.PublishedDays)
-	require.NotEqual(t, oldReport.Version, report.Version)
-	var versions []int
-	require.NoError(t, db.Table("billing_report_generations").Distinct().Pluck("original_replay_version", &versions).Error)
-	assert.Equal(t, []int{model.CustomerOriginalReplayVersion}, versions)
-	diagnostics, err := model.BillingReportDiagnosticLines(ctx, start, 0)
-	require.NoError(t, err)
-	require.Len(t, diagnostics, len(oldLogs))
-	for i, diagnostic := range diagnostics {
-		assert.EqualValues(t, oldLogs[i].Id, diagnostic.SourceID)
-		assert.True(t, diagnostic.PreviousOriginalMissing)
-		assert.Equal(t, "0", diagnostic.CurrentOriginal)
-		assert.Empty(t, diagnostic.ReplayIssue)
-	}
-
-	statement, err := model.GetBillingCustomerStatement(pinned, 7, start, end, "api_key", 0, "", "")
-	require.NoError(t, err)
-	require.Len(t, statement.Groups, 1)
-	require.Len(t, statement.Groups[0].Models, 3)
-	assert.EqualValues(t, 80, statement.Summary.NetQuota)
-	require.NotNil(t, statement.OriginalQuota)
-	require.NotNil(t, statement.DiscountQuota)
-	assert.EqualValues(t, 100, *statement.OriginalQuota)
-	assert.EqualValues(t, 20, *statement.DiscountQuota)
-	assert.Empty(t, statement.EstimateReasons)
-	assert.EqualValues(t, 3, statement.Summary.Requests)
-	assert.Zero(t, statement.Summary.BillableCalls)
-	assert.EqualValues(t, 1, statement.Summary.RefundedCalls)
-	require.NotNil(t, statement.Summary.BillableImages)
-	assert.Zero(t, *statement.Summary.BillableImages)
-	assert.Zero(t, statement.Summary.BillableImageMissingRows)
-
-	period, err := model.ResolveUsageAnalyticsPeriod("day", day.Format(time.DateOnly), now.Unix())
-	require.NoError(t, err)
-	usage, manifest, err := model.GetPublishedUsageCustomerByBillingMode(ctx, period, 7, "image-per_image")
-	require.NoError(t, err)
-	require.NotEmpty(t, manifest.PublishedDays)
-	require.Len(t, usage.Keys, 1)
-	require.Len(t, usage.Keys[0].Models, 1)
-	imageUsage := usage.Keys[0].Models[0]
-	assert.Equal(t, model.BillingReconciliationModePerImage, imageUsage.BillingMode)
-	assert.True(t, imageUsage.Total.ImageCountKnown)
-	assert.Zero(t, imageUsage.Total.ImageCount)
-
-	filters.BillingMode = model.BillingReconciliationModePerImage
-	rows, _, err := model.ReadBillingReportCustomerExportBatch(pinned, 7, filters, 0, 100)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.NotNil(t, rows[0].BillableImageCount)
-	assert.Zero(t, *rows[0].BillableImageCount)
-	assert.Equal(t, "0", rows[0].RecordedOriginal)
-	assert.True(t, rows[0].ImageTaskFullyRefunded)
-	require.NotNil(t, rows[0].ImagePrecharge)
-	assert.Equal(t, 7508, rows[0].ImagePrecharge.Quota)
-	assert.Equal(t, common.GetPointer(1), rows[0].ImagePrecharge.ImageCount)
-	assert.Equal(t, common.GetPointer(0.15015015015015015), rows[0].ImagePrecharge.UnitPriceUSD)
-	assert.Empty(t, rows[0].EstimateReasons)
-	assert.Equal(t, "not_applicable", rows[0].ExplanationStatus)
-	record := customerStatementDetailRecord("zh", rows[0], customerExportScopeColumns{Currency: "TOKENS", CurrencyRate: 1, QuotaPerUnit: 500000}, false)
-	cells := reconciliationTestCells(t, customerStatementDetailColumns, record)
-	assert.Contains(t, cells["notes"], "已退还客户的任务预扣")
-	assert.Contains(t, cells["notes"], "预扣金额 7508")
-	assert.Contains(t, cells["notes"], "预算张数 1")
-	assert.Contains(t, cells["notes"], "预扣单张价格 0.15015015015015015 USD")
-	assert.Contains(t, cells["notes"], "核验复算")
-
-	page, err := model.GetLogCursorPage(ctx, 7, model.LogFilter{StartTimestamp: start, EndTimestamp: end}, "start", 1, 20, 0, common.RoleCommonUser)
-	require.NoError(t, err)
-	var detailRef string
-	for i, item := range page.Items {
-		if item.RequestId == oldLogs[0].RequestId {
-			detailRef = page.DetailRefs[i]
-			break
-		}
-	}
-	require.NotEmpty(t, detailRef)
-	cursorDetail, err := model.GetLogCursorDetail(ctx, 7, detailRef)
-	require.NoError(t, err)
-	projection := model.CustomerBillingLogRow(cursorDetail)
-	assert.True(t, projection.ImageTaskFullyRefunded)
-	assert.Equal(t, model.BillingReconciliationModePerImage, projection.BillingMode)
-	assert.Equal(t, common.GetPointer(int64(0)), projection.BillableImageCount)
-	assert.Equal(t, rows[0].ImagePrecharge, projection.ImagePrecharge)
-	assert.NotContains(t, cursorDetail.Other, "admin_info")
-
-	details, err := model.GetBillingStatementLogs(pinned, model.BillingStatementLogFilter{UserId: 7, Start: start, End: end, BillingMode: filters.BillingMode}, 1, 20, common.RoleCommonUser)
-	require.NoError(t, err)
-	require.Len(t, details.Items, 1)
-	assert.Equal(t, rows[0], model.CustomerBillingLogRow(details.Items[0]))
-	upstream, err := model.GetUpstreamBillingDetails(pinned, model.UpstreamBillingDetailFilter{Start: start, End: end, BillingMode: filters.BillingMode}, 1, 20, false)
-	require.NoError(t, err)
-	require.Len(t, upstream.Items, 1)
-	assert.Equal(t, "task_refunded_hold", upstream.Items[0].Event)
-	assert.Equal(t, "0", upstream.Items[0].OriginalExactQuota)
-	assert.False(t, upstream.Items[0].BillableImageMissing)
-
-	// Live export filters must be applied after the frozen task proves its meter.
-	source, err := model.NextCustomerExportLogBatch(ctx, model.CustomerExportBatchParams{UserId: 7, StartTimestamp: start, EndTimestamp: end + 1, UpperId: int64(charged.Id), Limit: 100})
-	require.NoError(t, err)
-	live, err := model.BuildCustomerExportRows(ctx, source, "", filters.BillingMode, nil)
-	require.NoError(t, err)
-	require.Len(t, live, 1)
-	assert.Equal(t, "0", live[0].RecordedOriginal)
-	for _, previous := range oldLogs {
-		var saved model.Log
-		require.NoError(t, db.First(&saved, previous.Id).Error)
-		assert.Equal(t, previous.Other, saved.Other)
-		assert.Zero(t, saved.Quota)
-	}
-	var user model.User
-	require.NoError(t, db.First(&user, 7).Error)
-	assert.Equal(t, 100000, user.Quota)
 }

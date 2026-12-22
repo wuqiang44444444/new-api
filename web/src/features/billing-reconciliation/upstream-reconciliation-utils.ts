@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
-import type { ProviderDiscount, UpstreamDetailEvent } from './types'
+import type { ProviderDiscount } from './types'
 
 // 折扣展示：0.8 → "0.8（八折）"；null → 待填写；1 → 明确无折扣。
 // 统一综合系数不区分协议折扣和充值折扣。
@@ -81,28 +81,4 @@ export function formatShanghaiTimestamp(timestamp: number): string {
     hour12: false,
   }).format(new Date(timestamp * 1000))
   return `${parts} +08:00`
-}
-
-export function upstreamDetailEventLabel(
-  event: UpstreamDetailEvent,
-  t: TFunction
-): string {
-  switch (event) {
-    case 'refund':
-      return t('Customer refund')
-    case 'call':
-      return t('Settled call')
-    case 'task_create':
-      return t('Task hold')
-    case 'task_adjustment':
-      return t('Task settlement adjustment')
-    case 'task_refunded_hold':
-      return t('Customer-refunded task hold')
-    case 'task_call':
-      return t('Task settlement row')
-    case 'channel_test':
-      return t('Channel test')
-    default:
-      return event
-  }
 }

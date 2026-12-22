@@ -122,6 +122,8 @@ last-reviewed: 2026-12-18
 
 页面中过滤器的每一行对应数组中的一项。参数和请求头覆盖规则可能被有渠道读取权限的人员查看，请勿在规则中写入明文密钥、令牌或 Cookie。
 
+响应头过滤按实际交付响应的渠道应用，头名匹配忽略大小写。上游的 `Access-Control-Expose-Headers` 同时移除匹配项。用量字段过滤在 JSON 或 SSE 写回客户时应用，内部追踪、用量解析和结算继续使用原始数据。空列表沿用各入口的响应行为。[响应头过滤](../../service/upstream_response_header_filters.go) · [用量过滤](../../common/response_usage_filters.go)
+
 `header_override` 可用 `{api_key}` 引用当前渠道的上游密钥，例如 `{"Authorization":"Bearer {api_key}"}`。用 `{client_header:X-Trace-Id}` 引用客户请求头时，占位符须占据整个值。认证头和 Cookie 不可作为客户请求头来源。自动拉取模型时没有客户请求头，静态覆盖值可能随模型列表请求发往上游。
 
 ### 请求处理

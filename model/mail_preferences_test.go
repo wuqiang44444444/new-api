@@ -2,10 +2,11 @@ package model
 
 import (
 	"context"
-	"github.com/QuantumNous/new-api/common"
-	"gorm.io/gorm"
 	"os"
 	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

@@ -44,10 +44,6 @@ const (
 
 var ErrUsageLogSnapshotExpired = errors.New("usage log snapshot expired")
 
-func GetNumberedUsageLogPage(ctx context.Context, userID int, filter LogFilter, token string, page, size int, maxRange int64, role int) (NumberedUsageLogPage, error) {
-	return GetUsageLogPage(ctx, userID, filter, token, page, size, maxRange, role, "")
-}
-
 func GetUsageLogPage(ctx context.Context, userID int, filter LogFilter, token string, page, size int, maxRange int64, role int, mode UsageLogTotalMode) (NumberedUsageLogPage, error) {
 	result := NumberedUsageLogPage{Items: []*Log{}, Page: page, PageSize: size}
 	if page < 1 || size < 1 || size > 100 || int64(page-1) > int64(^uint(0)>>1)/int64(size) ||

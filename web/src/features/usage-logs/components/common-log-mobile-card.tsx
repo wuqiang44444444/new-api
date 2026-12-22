@@ -38,7 +38,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { BillingUnitPriceValues } from './billing-unit-price-values'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
 import { StatementInputTokenSplit } from './statement-input-token-split'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
@@ -72,7 +71,7 @@ export function CommonLogMobileCard<TData>(props: {
   const displayable = isDisplayableLogType(log.type)
   const timing = isTimingLogType(log.type)
   const model = formatModelName(log)
-  const config = getLogTypeConfig(log.type)
+  const config = getLogTypeConfig(log.type, other)
   const group = log.group || other?.group || ''
   const groupRatio =
     other?.user_group_ratio != null && other.user_group_ratio !== -1
@@ -298,12 +297,6 @@ export function CommonLogMobileCard<TData>(props: {
                 {t('Group Ratio')}: {groupRatio}×
               </div>
             )}
-        </div>
-      )}
-      {props.cells.has('billing_unit_price') && (
-        <div className='text-muted-foreground text-xs'>
-          {t('Unit price')}
-          <BillingUnitPriceValues prices={other?.billing_unit_prices} />
         </div>
       )}
       {imageUsage && (

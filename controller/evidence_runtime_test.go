@@ -2,10 +2,11 @@ package controller
 
 import (
 	"context"
-	"github.com/QuantumNous/new-api/service"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/QuantumNous/new-api/service"
+	"github.com/stretchr/testify/require"
 )
 
 func flushControllerEvidence(t *testing.T) {

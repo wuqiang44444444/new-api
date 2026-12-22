@@ -82,7 +82,7 @@
       "get": {
         "operationId": "getUserBalance",
         "summary": "查询账户钱包余额",
-        "description": "使用 Bearer API Key 查询该 Key 所属账户的钱包余额。请求无需查询参数或请求体。余额以 USD 计，最低返回 0。",
+        "description": "使用已开启账户额度查询的 Bearer API Key 查询所属账户的钱包余额。额度已耗尽或已过期的 Key 仍可按权限查询。请求无需查询参数或请求体。余额以 USD 计，最低返回 0。",
         "tags": [
           "账户余额"
         ],
@@ -159,7 +159,7 @@
             }
           },
           "403": {
-            "description": "API Key 所属账户不可用。",
+            "description": "账户不可用、IP 不在 Key 的白名单内或 Key 未开启账户额度查询。未开启时返回 code: API_KEY_USER_QUOTA_QUERY_DISABLED。",
             "content": {
               "application/json": {
                 "schema": {
@@ -241,7 +241,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelsResponse"
+                  "oneOf": [
+                    {"$ref": "#/components/schemas/ModelsResponse"},
+                    {"$ref": "#/components/schemas/AnthropicModelsResponse"},
+                    {"$ref": "#/components/schemas/GeminiModelsResponse"},
+                    {"$ref": "#/components/schemas/ModelDiscoveryError"}
+                  ]
+                },
+                "examples": {
+                  "openai": {"value": {"success": true, "object": "list", "data": []}},
+                  "anthropic": {"value": {"data": [], "first_id": "", "last_id": "", "has_more": false}},
+                  "gemini": {"value": {"models": [{"name": "customer-model", "displayName": "customer-model", "version": null, "supportedGenerationMethods": null}], "nextPageToken": null}},
+                  "groupReadFailure": {"value": {"success": false, "message": "get user group failed"}}
                 }
               }
             },
@@ -294,7 +305,7 @@
       "get": {
         "summary": "获取单个模型元数据",
         "deprecated": false,
-        "description": "按客户模型 ID 查询可用状态、调用入口、参数和限制。使用发起请求的同一 API Key 查询。",
+        "description": "使用发起请求的同一 API Key 按客户模型 ID 查询。默认返回 OpenAI 格式；同时提供 x-api-key 和 anthropic-version 时返回 Anthropic 格式。含斜杠的模型 ID 请从列表按完整 ID 查找。",
         "operationId": "retrieveModel",
         "tags": [
           "获取模型列表"
@@ -304,10 +315,21 @@
             "name": "model",
             "in": "path",
             "required": true,
-            "description": "部署方定义的客户模型名。",
+            "description": "部署方定义的客户模型名。含斜杠的 ID 请在模型列表中查找。",
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "description": "网关 API Key，与 anthropic-version 一起用于 Anthropic 格式。",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "anthropic-version",
+            "in": "header",
+            "schema": {"type": "string", "example": "2023-06-01"}
           }
         ],
         "responses": {
@@ -321,9 +343,26 @@
                       "$ref": "#/components/schemas/Model"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorResponse"
+                      "$ref": "#/components/schemas/AnthropicDiscoveryModel"
+                    },
+                    {
+                      "allOf": [
+                        {"$ref": "#/components/schemas/ErrorResponse"},
+                        {"required": ["error"]}
+                      ]
                     }
                   ]
+                },
+                "examples": {
+                  "openai": {
+                    "value": {"id": "customer-model", "object": "model", "created": 1626777600, "owned_by": "custom", "supported_endpoint_types": null}
+                  },
+                  "anthropic": {
+                    "value": {"id": "customer-model", "type": "model", "display_name": "customer-model", "created_at": "2021-07-20T12:00:00Z"}
+                  },
+                  "nativeNotFound": {
+                    "value": {"error": {"type": "invalid_request_error", "code": "model_not_found", "message": "Model does not exist", "param": "model"}}
+                  }
                 }
               }
             }
@@ -363,7 +402,7 @@
             }
           },
           "404": {
-            "description": "启用合同的 Key 无法访问该模型；非合同路径保留既有 200 错误信封。",
+            "description": "Key 受合同要求限制，或目标模型不在其有效合同范围内；非合同路径保留既有 200 错误信封。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1279,7 +1318,7 @@
       "get": {
         "summary": "获取视频内容",
         "deprecated": false,
-        "description": "下载已成功任务的内容。Link 结果就绪后返回 302。本站托管地址自签发起有效 86400 秒，Seedance 已核验的官方成片原始地址沿用上游有效期。跟随跳转时请勿转发 API Key。原生视频返回媒体字节。同一路径支持 HEAD，本站托管结果跳转至专用 HEAD 签名地址，官方成片直传结果返回元数据。",
+        "description": "下载已成功任务的内容。Link 结果就绪后返回 302。本站托管地址自签发起有效 86400 秒，Seedance 已核验的官方成片原始地址沿用上游有效期。跟随跳转时请勿转发 API Key。原生视频返回媒体字节。",
         "operationId": "getVideoContent",
         "tags": [
           "视频生成/ModelArk格式"
@@ -1388,6 +1427,50 @@
             "BearerAuth": []
           }
         ]
+      },
+      "head": {
+        "summary": "读取视频内容元数据",
+        "description": "使用原任务的 API Key。已就绪的本站副本返回专用 HEAD 签名地址；官方直传部件由网关读取元数据，可能占用一次上游下载次数。HEAD 响应没有正文。",
+        "operationId": "headVideoContent",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "description": "省略时读取主视频；last_frame 读取末帧。",
+            "schema": {"type": "string", "enum": ["last_frame"]}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回部件元数据；可用的响应头取决于存储和原始地址。",
+            "headers": {
+              "Content-Type": {"schema": {"type": "string"}},
+              "Content-Length": {"schema": {"type": "integer", "format": "int64"}}
+            }
+          },
+          "302": {
+            "description": "本站托管部件已就绪，Location 为专用 HEAD 签名地址。",
+            "headers": {
+              "Location": {"schema": {"type": "string", "format": "uri"}}
+            }
+          },
+          "400": {"description": "任务尚未成功，或请求了不合法的部件。"},
+          "401": {"description": "鉴权失败。"},
+          "403": {"description": "内容地址不符合下载条件。"},
+          "404": {"description": "任务或部件不存在。"},
+          "409": {"description": "结果准备中。"},
+          "410": {"description": "结果交付不可用或官方直传地址已失效。"},
+          "500": {"description": "读取任务或交付记录失败。"},
+          "502": {"description": "无法读取上游部件元数据。"},
+          "503": {"description": "本站交付存储不可用。"}
+        },
+        "security": [{"BearerAuth": []}]
       }
     },
     "/kling/v1/videos/text2video": {
@@ -3571,6 +3654,95 @@
       }
     },
     "/v1/assets": {
+      "get": {
+        "tags": [
+          "素材"
+        ],
+        "operationId": "listAssets",
+        "summary": "列出当前账号的托管素材",
+        "description": "校验客户模型访问权限后，按账号分页返回本站托管素材。同账号的 API Key 共享列表。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssetModel"
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset_group_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "托管素材分页结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedAssetPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "模型、筛选条件或分页参数无效"
+          },
+          "403": {
+            "description": "无权访问该模型"
+          },
+          "422": {
+            "description": "模型不支持该操作"
+          },
+          "503": {
+            "description": "素材服务暂不可用"
+          }
+        }
+      },
       "post": {
         "summary": "创建素材",
         "deprecated": false,
@@ -3659,7 +3831,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "读取 api.assets 中由管理员选定的素材合同。普通素材可省略 asset_group_id。代理模式使用已配置的素材服务。托管库统一接受图片、MP3、WAV 和 MP4，model 用于访问校验。只有提交视频生成时才按目标模型校验媒体限制。保存返回的 model、id 和 reference；不提供列表或创建幂等保证。"
+        "description": "创建本站托管素材，支持图片、MP3、WAV 和 MP4。按 model 校验访问权限。上游素材使用独立的 CreateAsset Action。"
       }
     },
     "/v1/assets/{asset_id}": {
@@ -3698,7 +3870,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "携带有访问权限的客户 model 查询单项素材。托管素材按账号跨模型共享，代理模式按对应素材服务查询不透明 ID。不能凭单项素材 ready 保证视频生成一定成功。"
+        "description": "按账号查询托管素材。视频生成时另行校验目标模型的媒体合同。"
       },
       "patch": {
         "summary": "更新素材名称",
@@ -3742,7 +3914,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "更新素材名称。调用前检查所用素材合同的 update_asset.supported。"
+        "description": "本站托管素材暂不支持改名，返回 422。上游素材按模型能力使用 UpdateAsset Action。"
       },
       "delete": {
         "summary": "删除素材",
@@ -3776,6 +3948,81 @@
       }
     },
     "/v1/asset-groups": {
+      "get": {
+        "tags": [
+          "素材"
+        ],
+        "operationId": "listAssetGroups",
+        "summary": "列出当前账号的托管素材组",
+        "description": "校验客户模型访问权限后，按账号分页返回本站托管素材组。同账号的 API Key 共享列表。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AssetModel"
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "托管素材组分页结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedAssetGroupPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "模型、筛选条件或分页参数无效"
+          },
+          "403": {
+            "description": "无权访问该模型"
+          },
+          "422": {
+            "description": "模型不支持该操作"
+          },
+          "503": {
+            "description": "素材服务暂不可用"
+          }
+        }
+      },
       "post": {
         "summary": "创建素材组或真人认证会话",
         "deprecated": false,
@@ -3859,7 +4106,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "素材组可选，先确认该模型支持所需组类型及操作。普通素材不要求先创建组；真人素材使用认证生成的专用组。托管组按账号共享。"
+        "description": "创建按账号共享的本站托管普通素材组。"
       }
     },
     "/v1/asset-groups/{group_id}": {
@@ -3967,7 +4214,7 @@
             "BearerAuth": []
           }
         ],
-        "description": "携带客户 model 查询单项素材组或认证状态。素材组不提供列表、更新或删除 API。"
+        "description": "按账号查询托管组。上游真人认证状态使用 GetVisualValidateResult Action。"
       }
     },
     "/v1/tasks/{task_id}": {
@@ -4158,6 +4405,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "账户额度查询关闭时为 API_KEY_USER_QUOTA_QUERY_DISABLED。"
           }
         }
       },
@@ -4670,6 +4921,7 @@
       },
       "Model": {
         "type": "object",
+        "required": ["id", "object", "created", "owned_by"],
         "properties": {
           "id": {
             "type": "string",
@@ -4692,6 +4944,7 @@
           },
           "supported_endpoint_types": {
             "type": "array",
+            "nullable": true,
             "description": "客户可调用的入口类型；Seedance/H3 Link 固定为 modelark-video。",
             "items": {
               "type": "string"
@@ -4725,6 +4978,9 @@
           },
           "assets": {
             "$ref": "#/components/schemas/PublicAssetAPI"
+          },
+          "upstream_assets": {
+            "$ref": "#/components/schemas/PublicUpstreamAssetAPI"
           }
         }
       },
@@ -5022,11 +5278,13 @@
         "properties": {
           "type": {
             "type": "string",
+            "description": "draft_task 仅在支持样片转成片的模型中发布，使用时必须是唯一内容项；普通媒体的数量与必填条件不适用于该请求。",
             "enum": [
               "text",
               "image_url",
               "video_url",
-              "audio_url"
+              "audio_url",
+              "draft_task"
             ]
           },
           "roles": {
@@ -5048,6 +5306,202 @@
           "max_items": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "HostedAssetGroupPage": {
+        "type": "object",
+        "required": [
+          "object",
+          "data",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "list"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "group_kind",
+                "created_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "group_kind": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "integer"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "HostedAssetPage": {
+        "type": "object",
+        "required": [
+          "object",
+          "data",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "list"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "media_type",
+                "status",
+                "created_at",
+                "reference"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "media_type": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "integer"
+                },
+                "reference": {
+                  "type": "string"
+                },
+                "asset_group_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "PublicUpstreamAssetAPI": {
+        "type": "object",
+        "required": [
+          "supported",
+          "documentation_path",
+          "management_mode",
+          "requires_model",
+          "reference_format",
+          "media",
+          "operations"
+        ],
+        "properties": {
+          "supported": {
+            "type": "boolean",
+            "description": "当前素材合同是否可用。"
+          },
+          "documentation_path": {
+            "type": "string",
+            "example": "/docs/api-reference/assets"
+          },
+          "management_mode": {
+            "type": "string",
+            "enum": [
+              "upstream_user_scoped"
+            ]
+          },
+          "requires_model": {
+            "type": "boolean",
+            "description": "所有单项素材和素材组操作都必须携带客户模型名。"
+          },
+          "reference_format": {
+            "type": "string",
+            "example": "asset://<opaque-id>"
+          },
+          "reuse_scope": {
+            "type": "string",
+            "description": "匿名素材复用域。代理引用比较代理域，托管素材按账号跨模型共享。生成时遵循目标模型的输入合同。",
+            "example": "asset_scope_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          "media": {
+            "type": "array",
+            "description": "素材库的入库类型和素材组要求。托管库统一接受图片、MP3、WAV 和 MP4。仅提交视频生成时才按目标模型合同校验媒体类型、角色、数量、组合和规格。",
+            "items": {
+              "$ref": "#/components/schemas/PublicAssetMedia"
+            }
+          },
+          "operations": {
+            "type": "array",
+            "description": "素材操作、调用路径和可用状态。supported=false 表示当前素材合同不支持该操作。",
+            "items": {
+              "$ref": "#/components/schemas/PublicAPIOperation"
+            }
+          },
+          "creation": {
+            "type": "object",
+            "description": "上游 Action 创建合同。使用正文 Model、Name、AssetType 和 URL。"
+          },
+          "verification": {
+            "type": "object",
+            "description": "仅在模型支持真人认证且明确回跳规则时提供。支持情况以 operations 中的 get_asset_group_verification 为准。",
+            "required": [
+              "redirect"
+            ],
+            "properties": {
+              "redirect": {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "unsupported"
+                ],
+                "description": "required 要求 HTTPS 回跳地址。unsupported 表示无自动回跳，传入合法地址仍可创建。"
+              }
+            }
           }
         }
       },
@@ -5074,10 +5528,8 @@
           "management_mode": {
             "type": "string",
             "enum": [
-              "caller_managed_stateless",
               "platform_hosted"
-            ],
-            "description": "代理模式由调用方管理素材 ID。托管素材及素材组按账号共享。"
+            ]
           },
           "requires_model": {
             "type": "boolean",
@@ -5109,23 +5561,6 @@
           "creation": {
             "$ref": "#/components/schemas/PublicAssetCreation",
             "description": "create_asset 可用时返回，包含 POST /v1/assets 的请求字段和限制。"
-          },
-          "verification": {
-            "type": "object",
-            "description": "仅在模型支持真人认证且明确回跳规则时提供。支持情况以 operations 中的 get_asset_group_verification 为准。",
-            "required": [
-              "redirect"
-            ],
-            "properties": {
-              "redirect": {
-                "type": "string",
-                "enum": [
-                  "required",
-                  "unsupported"
-                ],
-                "description": "required 要求 HTTPS 回跳地址。unsupported 表示无自动回跳，传入合法地址仍可创建。"
-              }
-            }
           }
         }
       },
@@ -5399,7 +5834,9 @@
       },
       "ModelsResponse": {
         "type": "object",
+        "required": ["object", "data"],
         "properties": {
+          "success": {"type": "boolean", "enum": [true]},
           "object": {
             "type": "string",
             "example": "list"
@@ -5412,9 +5849,34 @@
           }
         }
       },
+      "AnthropicDiscoveryModel": {
+        "type": "object",
+        "required": ["id", "type", "display_name", "created_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "type": {"type": "string", "enum": ["model"]},
+          "display_name": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "available": {"$ref": "#/components/schemas/Model/properties/available"},
+          "availability": {"$ref": "#/components/schemas/Model/properties/availability"},
+          "api": {"$ref": "#/components/schemas/PublicModelAPI"}
+        }
+      },
+      "AnthropicModelsResponse": {
+        "type": "object",
+        "required": ["data", "first_id", "last_id", "has_more"],
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/AnthropicDiscoveryModel"}},
+          "first_id": {"type": "string"},
+          "last_id": {"type": "string"},
+          "has_more": {"type": "boolean"}
+        }
+      },
       "GeminiModelsResponse": {
         "type": "object",
+        "required": ["models"],
         "properties": {
+          "nextPageToken": {"type": "string", "nullable": true},
           "models": {
             "type": "array",
             "items": {
@@ -5422,25 +5884,30 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "example": "models/gemini-pro"
+                  "example": "customer-model"
                 },
                 "version": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "displayName": {
                   "type": "string"
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "inputTokenLimit": {
-                  "type": "integer"
+                  "type": "integer",
+                  "nullable": true
                 },
                 "outputTokenLimit": {
-                  "type": "integer"
+                  "type": "integer",
+                  "nullable": true
                 },
                 "supportedGenerationMethods": {
                   "type": "array",
+                  "nullable": true,
                   "items": {
                     "type": "string"
                   }
@@ -8077,7 +8544,7 @@
           "content": {
             "type": "array",
             "minItems": 1,
-            "description": "文本和媒体条目，或单项样片引用。引用样片时只提交同一客户模型、单个 draft_task 与明确的 resolution，draft 可省略或传 false。按目标模型的生成参数选择媒体类型、角色、数量和组合。托管引用须属于当前账号且可用，可按模型规则与直接 URL 混用。",
+            "description": "文本和媒体条目，或单项样片引用。仅在 api.video.creation.content_types 发布 draft_task 时可引用样片。请求只提交同一客户模型、单个 draft_task 与明确的 resolution，draft 可省略或传 false。按目标模型的生成参数选择媒体类型、角色、数量和组合。托管引用须属于当前账号且可用，可按模型规则与直接 URL 混用。",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -8380,7 +8847,7 @@
           "draft": {
             "type": "boolean",
             "default": false,
-            "description": "样片模式。true 请求生成样片，未指定分辨率时使用 480p。false 或省略沿用普通生成。样片与成片按独立任务和各自 Token 用量计费。"
+            "description": "仅当 api.video.creation.parameters 发布 draft 时可传 true 请求样片，省略分辨率时使用 480p。没有 draft_task 时，false 与省略均为普通生成。样片与成片按独立任务和各自 Token 用量计费。"
           },
           "tools": {
             "type": "array",
@@ -8477,7 +8944,7 @@
               },
               "video_url": {
                 "type": "string",
-                "description": "本站托管地址自签发起有效 86400 秒，已核验的 Seedance 官方成片地址沿用上游有效期。 Download direct results promptly. The gateway keeps no hosted copy and cannot renew an official URL."
+                "description": "本站托管地址自签发起有效 86400 秒。符合资格的部件在任务完成后 24 小时内可返回官方原地址，并同时后台转存。官方地址自身不能续签；窗口结束后重新查询原任务，可取得已就绪的本站托管地址。 Eligible parts can use the original official URL during the first 24 hours after completion while the gateway copies the result in the background. Query the original task after that window for a gateway-signed URL if the hosted copy is ready."
               },
               "last_frame_url": {
                 "type": "string",
@@ -8488,7 +8955,7 @@
           "seed": {
             "type": "integer",
             "format": "int64",
-            "description": "JD 任务单查和列表保留上游返回的种子值，包括 0。上游省略时也省略。"
+            "description": "JD 与第三方标准兼容任务单查和列表保留上游返回的种子值，包括 0。上游省略时也省略。"
           },
           "tools": {
             "description": "JD 任务单查和列表原样返回上游的顶层 tools，包括空数组和 null。上游省略时也省略。"
@@ -9594,7 +10061,7 @@
             "type": "string"
           }
         },
-        "description": "合同模型目录加载失败；不能将其解释为空目录或无权限。"
+        "description": "模型目录加载失败；响应不代表目录为空或调用者无权限。"
       }
     },
     "parameters": {

@@ -562,7 +562,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.11.4",
+  version: "1.12.0",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -571,6 +571,7 @@ export const meta = {
     "feicai_videos_v1",
     "nexhina_modelark_v3",
     "modelark_v3_volcengine",
+    "modelark_v3_compatible",
     "modelark_v3_byteplus",
     "ark_media_v1",
     "tokensave_media_task_v1",
@@ -589,6 +590,7 @@ export const meta = {
         defaultModelMetadata: JDCLOUD_DEFAULT_MODEL_METADATA,
         assetProtocols: ["none", "jdcloud_assets_v1"],
         videoImageAssetProtocol: "jdcloud_assets_v1",
+        directJDReferencePair: true,
         defaultAssetProtocol: "none",
       },
       {
@@ -672,6 +674,16 @@ export const meta = {
         },
         assetProtocols: ["nexhina_ark_assets_v1", "none"],
         defaultAssetProtocol: "nexhina_ark_assets_v1",
+      },
+      {
+        protocol: "modelark_v3_compatible",
+        label: "ModelArk V3 compatible (third party)",
+        models: [],
+        modelPolicy: "configured",
+        modelMetadata: {},
+        defaultModelMetadata: { ...OFFICIAL_DEFAULT_METADATA, deleteVideo: false },
+        assetProtocols: ["none"],
+        defaultAssetProtocol: "none",
       },
       {
         protocol: "modelark_v3_volcengine",
@@ -914,6 +926,27 @@ export const seedance = {
       return { ...result, createPath: "/seedance" + result.createPath, queryPath: "/seedance" + result.queryPath };
     },
     parseCreateResponse: parseOfficialVideoCreateResponse,
+    parseTaskObservation: parseOfficialVideoTask,
+  },
+  modelark_v3_compatible: {
+    buildCreate: buildOfficialVideoCreate,
+    parseCreateResponse(input) {
+      const response = JSON.parse(input.body);
+      if (
+        !response ||
+        typeof response.id !== "string" ||
+        !response.id ||
+        response.id !== response.id.trim() ||
+        response.error != null ||
+        response.data != null ||
+        response.result != null ||
+        response.task_id != null ||
+        (response.status != null && !["queued", "running"].includes(response.status))
+      ) {
+        throw new Error("invalid compatible task acceptance");
+      }
+      return { id: response.id };
+    },
     parseTaskObservation: parseOfficialVideoTask,
   },
   modelark_v3_volcengine: {

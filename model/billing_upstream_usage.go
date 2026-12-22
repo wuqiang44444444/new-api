@@ -33,25 +33,6 @@ func upstreamCacheMeterEvidence(other map[string]json.RawMessage, marker string,
 	return upstreamCacheLegacyUnknown
 }
 
-func accumulateUpstreamCacheQuality(target **BillingReconciliationDataQuality, parsed parsedBillingReconciliationLog) {
-	if parsed.billingMode != BillingReconciliationModeToken {
-		return
-	}
-	q := ensureBillingReconciliationQuality(target)
-	if parsed.cacheReadEvidence != upstreamCacheRecorded {
-		q.CacheReadUnavailableRequests++
-		if parsed.cacheReadEvidence == upstreamCacheNotReported {
-			q.CacheReadUnreportedRequests++
-		}
-	}
-	if parsed.cacheWriteEvidence != upstreamCacheRecorded {
-		q.CacheWriteUnavailableRequests++
-		if parsed.cacheWriteEvidence == upstreamCacheNotReported {
-			q.CacheWriteUnreportedRequests++
-		}
-	}
-}
-
 // Seconds are read only from a recorded meter with a frozen second unit.
 // Creation holds are estimates, and ordinary customer refunds are not usage.
 // Missing or ambiguous meter evidence remains unknown; no price back-solving.
@@ -107,82 +88,4 @@ func upstreamBillingSeconds(log billingReconciliationLog, parsed parsedBillingRe
 	}
 	seconds := decimal.NewFromFloat(value)
 	return &seconds, false, true
-}
-
-// upstreamTaskCreatePreHold reports a durable task creation hold row: an
-// estimate by construction, so it never carries final metering evidence.
-// Async image completion logs reuse the create event but carry image_count as
-// execution evidence, so they are metering rows, not pre-holds.
-func upstreamTaskCreatePreHold(parsed parsedBillingReconciliationLog) bool {
-	return parsed.isTask && parsed.taskBillingEvent == "create" && !parsed.hasImageCount
-}
-
-// upstreamTaskCacheTracker deduplicates cache-missing counts per task: rows of
-// one final usage merge their read/write meter evidence, and only a task whose
-// merged evidence is not recorded counts once. Rows without a task identity
-// keep the per-row counting.
-type upstreamTaskCacheTracker struct {
-	buckets map[billingTaskCacheKey]*upstreamTaskCacheBucket
-}
-
-type billingTaskCacheKey struct {
-	userID int
-	taskID string
-	item   providerBillingSummaryKey
-}
-
-type upstreamTaskCacheBucket struct {
-	item  providerBillingSummaryKey
-	read  upstreamCacheEvidence
-	write upstreamCacheEvidence
-}
-
-func newUpstreamTaskCacheTracker() *upstreamTaskCacheTracker {
-	return &upstreamTaskCacheTracker{buckets: make(map[billingTaskCacheKey]*upstreamTaskCacheBucket)}
-}
-
-func mergeUpstreamCacheEvidence(a, b upstreamCacheEvidence) upstreamCacheEvidence {
-	if b < a {
-		return b
-	}
-	return a
-}
-
-func (t *upstreamTaskCacheTracker) observe(item providerBillingSummaryKey, userID int, parsed parsedBillingReconciliationLog) {
-	if parsed.billingMode != BillingReconciliationModeToken || upstreamTaskCreatePreHold(parsed) {
-		return
-	}
-	key := billingTaskCacheKey{userID: userID, taskID: parsed.taskID, item: item}
-	bucket := t.buckets[key]
-	if bucket == nil {
-		// Min-merge identity: any recorded row wins, notReported only survives
-		// when every row explicitly lacked the meter.
-		bucket = &upstreamTaskCacheBucket{item: item, read: upstreamCacheNotReported, write: upstreamCacheNotReported}
-		t.buckets[key] = bucket
-	}
-	bucket.read = mergeUpstreamCacheEvidence(bucket.read, parsed.cacheReadEvidence)
-	bucket.write = mergeUpstreamCacheEvidence(bucket.write, parsed.cacheWriteEvidence)
-}
-
-// flushInto folds one deduplicated missing count per task into its item.
-func (t *upstreamTaskCacheTracker) flushInto(items map[providerBillingSummaryKey]*ProviderBillingPlatformSummary) {
-	for _, bucket := range t.buckets {
-		item := items[bucket.item]
-		if item == nil {
-			continue
-		}
-		quality := ensureBillingReconciliationQuality(&item.DataQuality)
-		if bucket.read != upstreamCacheRecorded {
-			quality.CacheReadUnavailableRequests++
-			if bucket.read == upstreamCacheNotReported {
-				quality.CacheReadUnreportedRequests++
-			}
-		}
-		if bucket.write != upstreamCacheRecorded {
-			quality.CacheWriteUnavailableRequests++
-			if bucket.write == upstreamCacheNotReported {
-				quality.CacheWriteUnreportedRequests++
-			}
-		}
-	}
 }

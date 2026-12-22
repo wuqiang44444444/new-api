@@ -25,13 +25,13 @@ type HistoricalUpstreamUsageBinding struct {
 
 var upstreamBindingEvidenceRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$`)
 
-func BindHistoricalUpstreamUsage(ctx context.Context, filter model.UpstreamBillingDetailFilter, actorID int, request HistoricalUpstreamUsageBindingRequest) (int, error) {
-	if len(filter.ChannelIds) != 1 || actorID <= 0 || len(request.Bindings) == 0 || len(request.Bindings) > 1000 ||
+func bindUpstreamCandidates(ctx context.Context, channelID int, actorID int, request HistoricalUpstreamUsageBindingRequest, scan func(func(model.UpstreamCancellationCandidate) error) error) (int, error) {
+	if channelID <= 0 || actorID <= 0 || len(request.Bindings) == 0 || len(request.Bindings) > 1000 ||
 		(request.Evidence != "supplier_mapping" && request.Evidence != "original_response_header") ||
 		!upstreamBindingEvidenceRef.MatchString(request.EvidenceRef) || strings.Contains(request.EvidenceRef, "://") {
 		return 0, common.NewMessage("Invalid historical upstream usage mapping")
 	}
-	channel, err := model.GetChannelById(filter.ChannelIds[0], true)
+	channel, err := model.GetChannelById(channelID, true)
 	if err != nil {
 		return 0, err
 	}
@@ -58,7 +58,7 @@ func BindHistoricalUpstreamUsage(ctx context.Context, filter model.UpstreamBilli
 	}
 
 	var bindings []model.UpstreamUsageBinding
-	err = model.ScanUpstreamCancellations(ctx, filter, func(candidate model.UpstreamCancellationCandidate) error {
+	err = scan(func(candidate model.UpstreamCancellationCandidate) error {
 		if id := callLogs[candidate.Call.ID]; id != 0 && id != candidate.LogID &&
 			(candidate.Call.Scope == scope || candidate.Call.Scope == legacy) {
 			return model.ErrUpstreamUsageBindingConflict
@@ -67,18 +67,16 @@ func BindHistoricalUpstreamUsage(ctx context.Context, filter model.UpstreamBilli
 		if !found {
 			return nil
 		}
-		if model.BillingReportFromContext(ctx) != nil && !model.UpstreamUsageAddressMatchesReport(base, candidate.ReportURL) {
+		if !model.UpstreamUsageAddressMatchesReport(base, candidate.ReportURL) {
 			return common.NewMessage("The original upstream address is unavailable")
 		}
-		if row.RequestID != candidate.RequestID || !candidate.SourceRetained || candidate.Detail.Source == "reported" {
+		if row.RequestID != candidate.RequestID {
 			return common.NewMessage("A mapping row does not match a retained interrupted request in this report")
 		}
 		if candidate.Call.ID != "" {
 			if candidate.Call.ID != row.CallID || (candidate.Call.Version >= 2 && candidate.Call.Scope != scope && candidate.Call.Scope != legacy) {
 				return model.ErrUpstreamUsageBindingConflict
 			}
-		} else if candidate.Detail.Confirmed != nil {
-			return model.ErrUpstreamUsageBindingConflict
 		}
 		bindings = append(bindings, model.UpstreamUsageBinding{
 			LogID: row.LogID, ChannelID: candidate.ChannelID, RequestID: row.RequestID, Scope: scope, CallID: row.CallID,

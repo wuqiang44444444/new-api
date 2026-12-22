@@ -56,7 +56,7 @@ func TestCreateCustomerExportJobPerUserQuotaAndSlots(t *testing.T) {
 	assert.Equal(t, first.JobID, same.JobID)
 
 	// 本人不同申请返回忙碌，不能绕过个人配额。
-	_, _, err = CreateCustomerExportJob(1, 1, CustomerExportJobTypeStatementSummary, customerExportTestFilters(1000))
+	_, _, err = CreateCustomerExportJob(1, 1, CustomerExportJobTypeConsumption, customerExportTestFilters(1000))
 	assert.ErrorIs(t, err, ErrCustomerExportUserBusy)
 
 	// 管理员更换目标客户也不能绕过按发起人计的配额。
@@ -91,23 +91,23 @@ func TestCreateCustomerExportJobPerUserQuotaAndSlots(t *testing.T) {
 func TestClaimAndFinishCustomerExportJob(t *testing.T) {
 	setupCustomerExportTestDB(t)
 
-	job, _, err := CreateCustomerExportJob(5, 5, CustomerExportJobTypeStatementDetails, customerExportTestFilters(2000))
+	job, _, err := CreateCustomerExportJob(5, 5, CustomerExportJobTypeUsageLogs, customerExportTestFilters(2000))
 	require.NoError(t, err)
 
-	claimed, err := ClaimNextQueuedCustomerExportJob("exec-1", common.GetTimestamp()+120, 1800)
+	claimed, err := ClaimConsumptionExport("exec-1", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.Equal(t, job.JobID, claimed.JobID)
 	assert.Equal(t, CustomerExportJobStatusRunning, claimed.Status)
 
 	// 认领后同用户相同申请仍返回原任务，不产生第二次扫描。
-	duplicate, created, err := CreateCustomerExportJob(5, 5, CustomerExportJobTypeStatementDetails, customerExportTestFilters(2000))
+	duplicate, created, err := CreateCustomerExportJob(5, 5, CustomerExportJobTypeUsageLogs, customerExportTestFilters(2000))
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.Equal(t, job.JobID, duplicate.JobID)
 
 	// 认领后同用户不同申请返回忙碌。
-	_, _, err = CreateCustomerExportJob(5, 6, CustomerExportJobTypeStatementDetails, customerExportTestFilters(2000))
+	_, _, err = CreateCustomerExportJob(5, 6, CustomerExportJobTypeUsageLogs, customerExportTestFilters(2000))
 	assert.ErrorIs(t, err, ErrCustomerExportUserBusy)
 
 	artifact := &CustomerExportArtifact{
@@ -129,7 +129,7 @@ func TestClaimAndFinishCustomerExportJob(t *testing.T) {
 	assert.EqualValues(t, claimed.SlotId, finished.SlotId, "slot reference is retained as a historical fact")
 
 	// 槽位已释放：新申请可受理。
-	_, created, err = CreateCustomerExportJob(5, 5, CustomerExportJobTypeStatementDetails, customerExportTestFilters(2000))
+	_, created, err = CreateCustomerExportJob(5, 5, CustomerExportJobTypeUsageLogs, customerExportTestFilters(2000))
 	require.NoError(t, err)
 	assert.True(t, created)
 }
@@ -142,7 +142,7 @@ func TestCustomerExportQueueWaitTimeout(t *testing.T) {
 	require.NoError(t, DB.Model(&CustomerExportJob{}).Where("job_id = ?", stale.JobID).
 		Update("created_at", common.GetTimestamp()-3600).Error)
 
-	claimed, err := ClaimNextQueuedCustomerExportJob("exec-1", common.GetTimestamp()+120, 1800)
+	claimed, err := ClaimConsumptionExport("exec-1", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	assert.Nil(t, claimed, "expired queue wait must not be claimed")
 
@@ -177,7 +177,7 @@ func TestExpireCustomerExportArtifactsKeepsObjectRefsForCleanup(t *testing.T) {
 
 	job, _, err := CreateCustomerExportJob(9, 9, CustomerExportJobTypeUsageLogs, customerExportTestFilters(5000))
 	require.NoError(t, err)
-	claimed, err := ClaimNextQueuedCustomerExportJob("exec-1", common.GetTimestamp()+120, 1800)
+	claimed, err := ClaimConsumptionExport("exec-1", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	require.NoError(t, FinishCustomerExportJob(job.JobID, "exec-1", CustomerExportJobStatusSucceeded, "", "", &CustomerExportArtifact{
@@ -194,7 +194,7 @@ func TestExpireCustomerExportArtifactsKeepsObjectRefsForCleanup(t *testing.T) {
 	assert.Equal(t, CustomerExportJobStatusExpired, after.Status)
 	assert.NotNil(t, after.DecodeArtifact(), "artifact refs must survive until physical cleanup")
 
-	require.NoError(t, DeleteCustomerExportArtifactRecord(job.JobID))
+	require.NoError(t, SaveCustomerExportCleanupRemainder(t.Context(), job.JobID, nil))
 	after, err = GetCustomerExportJob(job.JobID)
 	require.NoError(t, err)
 	assert.Nil(t, after.DecodeArtifact())
@@ -213,7 +213,7 @@ func TestLostExportReservationDoesNotBlockOtherCustomers(t *testing.T) {
 			} else {
 				require.NoError(t, DB.Model(&CustomerExportSlot{}).Where("job_id = ?", first.JobID).Update("job_id", "").Error)
 			}
-			claimed, err := ClaimNextQueuedCustomerExportJob("executor", common.GetTimestamp()+120, 1800)
+			claimed, err := ClaimConsumptionExport("executor", common.GetTimestamp()+120, 1800)
 			require.NoError(t, err)
 			require.NotNil(t, claimed)
 			assert.Equal(t, second.JobID, claimed.JobID)

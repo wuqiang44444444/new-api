@@ -154,6 +154,7 @@ func TestMiniMaxStandardEntryFundingAndContent(t *testing.T) {
 	api := catalog[0].API.Video
 	request := map[string]any{"model": "customer-video", "content": []any{map[string]any{"type": "text", "text": "A landscape"}}}
 	for _, p := range api.Creation.Parameters {
+		assert.NotEqual(t, "draft", p.Name)
 		if p.DefaultValue != nil {
 			request[p.Name] = p.DefaultValue
 		}
@@ -161,6 +162,7 @@ func TestMiniMaxStandardEntryFundingAndContent(t *testing.T) {
 	assert.Equal(t, 6, request["duration"])
 	assert.Equal(t, "768p", request["resolution"])
 	assert.Equal(t, "16:9", request["ratio"])
+	request["draft"] = false // Explicit false keeps the ordinary create and funding behavior.
 	require.Len(t, api.Creation.ContentTypes, 4)
 	assert.Equal(t, "/docs/api-reference/videos/h3", api.DocumentationPath)
 	assert.Equal(t, []string{"type", "text"}, api.Creation.ContentTypes[0].RequiredFields)

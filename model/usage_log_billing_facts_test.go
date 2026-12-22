@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUsageLogDetailShowsRecordedAndPublishedBillingAmounts(t *testing.T) {
+func TestUsageLogDetailOnlyShowsRecordedBillingAmounts(t *testing.T) {
 	db, start, end := setupBillingReportTest(t)
 	ctx := context.Background()
 	expr := base64.StdEncoding.EncodeToString([]byte(`tier("base", p * 2 + c * 10)`))
@@ -49,25 +49,13 @@ func TestUsageLogDetailShowsRecordedAndPublishedBillingAmounts(t *testing.T) {
 	assert.Equal(t, "0", recorded.RecordedOriginal)
 	assert.NotContains(t, detail.Other, "admin_info")
 	assert.NotContains(t, detail.Other, "private")
-	_, unpublished := readDetail("replay")
-	assert.Empty(t, unpublished.RecordedOriginal)
-
-	require.NoError(t, BuildBillingReportDay(ctx, start, "billing-test", "runner", nil, nil))
 	detail, replayed := readDetail("replay")
-	assert.Equal(t, "119774", replayed.RecordedOriginal)
-	assert.Equal(t, "replayed", replayed.OriginalSource)
+	assert.Empty(t, replayed.RecordedOriginal)
+	assert.False(t, replayed.OriginalExact)
 	assert.Equal(t, 89831, detail.Quota)
 	_, missing := readDetail("missing")
 	assert.Empty(t, missing.RecordedOriginal)
 	assert.NotEmpty(t, missing.EstimateReasons)
-	require.NoError(t, db.Model(&billingReportGeneration{}).Where("start = ?", start).
-		Update("original_replay_version", CustomerOriginalReplayVersion-1).Error)
-	_, stale := readDetail("replay")
-	assert.False(t, stale.OriginalExact)
-	assert.Empty(t, stale.RecordedOriginal)
-	_, stillRecorded := readDetail("recorded-zero")
-	assert.True(t, stillRecorded.OriginalExact)
-	assert.Equal(t, "0", stillRecorded.RecordedOriginal)
 	_, err = GetLogCursorDetail(ctx, 8, refs["replay"])
 	require.Error(t, err)
 }

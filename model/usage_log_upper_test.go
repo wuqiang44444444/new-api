@@ -23,20 +23,22 @@ func TestUsageLogPostgresLatestSnapshot(t *testing.T) {
 	pool, err := db.DB()
 	require.NoError(t, err)
 	defer pool.Close()
+	partitioned, err := consumptionPartitioned(db)
+	require.NoError(t, err)
+	if !partitioned {
+		t.Skip("requires PostgreSQL partitioning")
+	}
 	require.False(t, db.Migrator().HasTable(&Log{}))
 	require.NoError(t, db.AutoMigrate(&Log{}))
-	defer db.Migrator().DropTable(&Log{})
 	now := time.Now().Unix()
 	month := time.Unix(naturalMonthStartAt(now), 0).In(UsageAnalyticsZone())
 	ctx := t.Context()
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		if err := prepareLogMonthCandidate(ctx, tx, month.AddDate(0, -1, 0), 3); err != nil {
+		source, err := inspectLogMonthSource(tx)
+		if err != nil {
 			return err
 		}
-		if err := tx.Exec("DROP TABLE logs").Error; err != nil {
-			return err
-		}
-		return tx.Exec("ALTER TABLE logs_month_candidate RENAME TO logs").Error
+		return buildOfflineLogMonths(ctx, tx, logMonthRange{}, source.Indexes, func(string, any) {}, false)
 	}))
 	prior := LOG_DB
 	LOG_DB = db

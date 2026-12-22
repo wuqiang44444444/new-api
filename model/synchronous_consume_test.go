@@ -4,7 +4,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,12 +22,12 @@ func TestSynchronousFundingRollbackAndStatementGap(t *testing.T) {
 
 	// An unrelated account cannot use the subscription, even at zero delta.
 	for _, hold := range []int{50, 120} {
-		attempted, err := RecordSynchronousConsume(ctx, 8, sub.Id, hold, true, params)
+		attempted, err := RecordSynchronousConsume(ctx, 8, sub.Id, hold, true, params, nil)
 		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 		require.False(t, attempted)
 	}
 	// A failed wallet update after a successful insert cannot leak the log.
-	attempted, err := RecordSynchronousConsume(ctx, 8, 0, 0, true, params)
+	attempted, err := RecordSynchronousConsume(ctx, 8, 0, 0, true, params, nil)
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	require.False(t, attempted)
 	switch db.Dialector.Name() {
@@ -47,7 +46,7 @@ func TestSynchronousFundingRollbackAndStatementGap(t *testing.T) {
 		t.Fatal("unsupported test database")
 	}
 	for _, id := range []int{0, sub.Id} {
-		attempted, err = RecordSynchronousConsume(ctx, 7, id, 50, true, params)
+		attempted, err = RecordSynchronousConsume(ctx, 7, id, 50, true, params, nil)
 		require.ErrorIs(t, err, ErrSynchronousLogRejected)
 		require.False(t, attempted)
 	}
@@ -61,5 +60,4 @@ func TestSynchronousFundingRollbackAndStatementGap(t *testing.T) {
 	var logs int64
 	require.NoError(t, db.Model(&Log{}).Count(&logs).Error)
 	assert.Zero(t, logs)
-	require.ErrorIs(t, checkStatementGaps(db, 7, naturalMonthStartAt(common.GetTimestamp())), ErrBillingStatementSourceIncomplete)
 }

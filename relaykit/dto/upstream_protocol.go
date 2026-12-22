@@ -14,6 +14,7 @@ const (
 	VideoUpstreamProtocolNexhinaModelArkV3    VideoUpstreamProtocol = "nexhina_modelark_v3"
 	VideoUpstreamProtocolJDCloudModelArkV3    VideoUpstreamProtocol = "jdcloud_modelark_v3"
 	VideoUpstreamProtocolModelArkV3Volcengine VideoUpstreamProtocol = "modelark_v3_volcengine"
+	VideoUpstreamProtocolModelArkV3Compatible VideoUpstreamProtocol = "modelark_v3_compatible"
 	VideoUpstreamProtocolModelArkV3BytePlus   VideoUpstreamProtocol = "modelark_v3_byteplus"
 	VideoUpstreamProtocolModelArkV3CMCC       VideoUpstreamProtocol = "modelark_v3_cmcc"
 	VideoUpstreamProtocolTokenSaveMediaTaskV1 VideoUpstreamProtocol = "tokensave_media_task_v1"
@@ -28,7 +29,7 @@ const (
 
 func (p VideoUpstreamProtocol) IsValid() bool {
 	switch p {
-	case VideoUpstreamProtocolViduModelArkV3, VideoUpstreamProtocolSynlinkVideoV1, VideoUpstreamProtocolModelArkV3Volcengine,
+	case VideoUpstreamProtocolModelArkV3Compatible, VideoUpstreamProtocolViduModelArkV3, VideoUpstreamProtocolSynlinkVideoV1, VideoUpstreamProtocolModelArkV3Volcengine,
 		VideoUpstreamProtocolNexhinaModelArkV3, VideoUpstreamProtocolJDCloudModelArkV3,
 		VideoUpstreamProtocolModelArkV3BytePlus,
 		VideoUpstreamProtocolModelArkV3CMCC,
@@ -60,6 +61,8 @@ func ValidateVideoUpstreamProtocol(p VideoUpstreamProtocol) error {
 // code-backed Seedance adapter. It is not persisted as Seedance configuration.
 func (p VideoUpstreamProtocol) TransportProfile() VideoUpstreamProfile {
 	switch p {
+	case VideoUpstreamProtocolModelArkV3Compatible:
+		return VideoUpstreamProfileThirdPartyCompatible
 	case VideoUpstreamProtocolViduModelArkV3:
 		return VideoUpstreamProfileThirdPartyViduModelArkV3
 	case VideoUpstreamProtocolSynlinkVideoV1:
@@ -102,7 +105,7 @@ func (p VideoUpstreamProtocol) TransportPaths(providerModel string) (string, str
 		return "/v1/ark/media/generations", "/v1/ark/media/tasks/{task_id}"
 	case VideoUpstreamProtocolFeicaiVideosV1:
 		return "/v1/videos", "/v1/videos/{task_id}"
-	case VideoUpstreamProtocolViduModelArkV3, VideoUpstreamProtocolFunCloudModelArkV3:
+	case VideoUpstreamProtocolModelArkV3Compatible, VideoUpstreamProtocolViduModelArkV3, VideoUpstreamProtocolFunCloudModelArkV3:
 		return "/api/v3/contents/generations/tasks", "/api/v3/contents/generations/tasks/{task_id}"
 	case VideoUpstreamProtocolFunCloudSeedance:
 		// Query only: an already-created V2 task must retain its original path.

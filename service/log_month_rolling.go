@@ -17,7 +17,7 @@ func (logMonthHandler) Type() string            { return "log_month_maintenance"
 func (logMonthHandler) Interval() time.Duration { return 6 * time.Hour }
 func (logMonthHandler) NewPayload() any         { return nil }
 func (logMonthHandler) Enabled() bool {
-	return model.DB != nil && model.DB == model.LOG_DB && common.UsingLogDatabase(common.DatabaseTypePostgreSQL)
+	return model.DB != nil && (common.UsingLogDatabase(common.DatabaseTypePostgreSQL) || common.UsingMainDatabase(common.DatabaseTypePostgreSQL))
 }
 
 func (h logMonthHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
@@ -29,8 +29,10 @@ func (h logMonthHandler) Run(ctx context.Context, task *model.SystemTask, runner
 		coverage, err = prebuildLogMonths(work, time.Now())
 	}
 	status, message := model.SystemTaskStatusSucceeded, ""
-	if err != nil {
-		status, message = model.SystemTaskStatusFailed, "monthly partition coverage requires retry or offline review"
+	if errors.Is(err, model.ErrDailyReportResourcePressure) || errors.Is(err, model.ErrDailyReportDeferred) {
+		coverage.Deferred = true
+	} else if err != nil {
+		status, message = model.SystemTaskStatusFailed, "monthly partition maintenance failed: "+coverage.Stage
 		logger.LogWarn(ctx, message)
 	}
 	if err := model.FinishSystemTask(task.TaskID, runnerID, status, coverage, message); err != nil {
@@ -41,17 +43,17 @@ func (h logMonthHandler) Run(ctx context.Context, task *model.SystemTask, runner
 func prebuildLogMonths(ctx context.Context, now time.Time) (model.LogMonthCoverage, error) {
 	source, closeSource, err := model.OpenUsageReportSource(ctx)
 	if err != nil {
-		return model.LogMonthCoverage{}, err
+		return model.LogMonthCoverage{Stage: "admission"}, err
 	}
 	defer closeSource()
 	budget, err := newDailyReportBudget(source)
 	if err != nil {
-		return model.LogMonthCoverage{}, err
+		return model.LogMonthCoverage{Stage: "admission"}, err
 	}
 	defer budget.finish()
 	work := model.WithLowPriorityDailyReport(budget.withWorkerContext(source))
 	if err := budget.gate(work); err != nil {
-		return model.LogMonthCoverage{}, err
+		return model.LogMonthCoverage{Stage: "admission"}, err
 	}
 	// A steady stream of requests is normal. Give a stale or reduced
 	// sample a fresh observation outside the slot, never require zero QPS.
@@ -61,7 +63,7 @@ func prebuildLogMonths(ctx context.Context, now time.Time) (model.LogMonthCovera
 			return model.LogMonthCoverage{}, model.ErrDailyReportResourcePressure
 		}
 		if err := waitDailyReportBudget(work, reportObservationInterval); err != nil {
-			return model.LogMonthCoverage{}, err
+			return model.LogMonthCoverage{Stage: "admission"}, err
 		}
 		observed = budget.admission(work)
 	}
@@ -79,16 +81,21 @@ func prebuildLogMonths(ctx context.Context, now time.Time) (model.LogMonthCovera
 		return true
 	}
 	logs, err := model.PrebuildLogMonths(work, now, admit)
-	if err != nil && !errors.Is(err, model.ErrLogMonthGate) {
+	if err != nil {
+		logs.Stage = "log coverage"
 		return logs, err
 	}
-	if billingErr := model.PrebuildBillingMonths(work, now, admit); billingErr != nil {
-		return logs, billingErr
+	if err = model.PrebuildConsumptionMonths(work, now, admit); err != nil {
+		logs.Stage = "consumption partitions"
+		return logs, err
 	}
-	if err == nil && logs.Managed {
+	if logs.Managed {
 		sample, stop := context.WithTimeout(work, 2*time.Second)
 		defer stop()
 		logs.Storage, err = model.InspectMonthStorage(sample, nil)
+		if err != nil {
+			logs.Stage = "storage inspection"
+		}
 	}
 	return logs, err
 }

@@ -19,6 +19,7 @@ const (
 	VideoUpstreamProtocolNexhinaModelArkV3    = kitdto.VideoUpstreamProtocolNexhinaModelArkV3
 	VideoUpstreamProtocolJDCloudModelArkV3    = kitdto.VideoUpstreamProtocolJDCloudModelArkV3
 	VideoUpstreamProtocolModelArkV3Volcengine = kitdto.VideoUpstreamProtocolModelArkV3Volcengine
+	VideoUpstreamProtocolModelArkV3Compatible = kitdto.VideoUpstreamProtocolModelArkV3Compatible
 	VideoUpstreamProtocolModelArkV3BytePlus   = kitdto.VideoUpstreamProtocolModelArkV3BytePlus
 	VideoUpstreamProtocolModelArkV3CMCC       = kitdto.VideoUpstreamProtocolModelArkV3CMCC
 	VideoUpstreamProtocolTokenSaveMediaTaskV1 = kitdto.VideoUpstreamProtocolTokenSaveMediaTaskV1

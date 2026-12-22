@@ -85,6 +85,7 @@ import {
   type PricingConversionPreview,
 } from '@/features/model-pricing/pricing-conversion-dialog'
 import { PricingCurrencySelector } from '@/features/model-pricing/pricing-currency-selector'
+import { ENDPOINT_TYPES } from '@/features/pricing/constants'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 import { pluginExpressionsEqual } from '@/features/pricing/lib/plugin-pricing'
@@ -347,37 +348,22 @@ const ModelPricingEditorPanelContent = forwardRef<
   })
   const effectivePreview =
     previewRequest === debouncedPreviewRequest ? pricePreview.data : undefined
-  const usageSchemaByModel = useMemo(
-    () =>
-      new Map(
-        pricingModels.map((model) => [
-          model.model_name,
-          model.billing_usage_schema,
-        ])
-      ),
-    [pricingModels]
-  )
-  const usageExamplesByModel = useMemo(
-    () =>
-      new Map(
-        pricingModels.map((model) => [
-          model.model_name,
-          model.billing_usage_examples,
-        ])
-      ),
+  const modelsByName = useMemo(
+    () => new Map(pricingModels.map((model) => [model.model_name, model])),
     [pricingModels]
   )
   const showTaskBudget =
     preconsumeTokenBudget ??
     (pricingEntry?.preconsume_token_budget === true ||
       editData?.taskPreConsumeTokens !== undefined)
+  const pricingModel = modelsByName.get(watchedValues.name.trim())
   const taskUsageSchema =
     usageSchema ??
     pricingEntry?.usage_schema ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_schema ??
-    usageSchemaByModel.get(modelName)
+    pricingModel?.billing_usage_schema
   const taskUsageExamples =
-    usageExamplesByModel.get(modelName) ??
+    pricingModel?.billing_usage_examples ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_examples
   const usesTaskPricing =
     ordinaryPricingModel !== watchedValues.name &&
@@ -934,6 +920,9 @@ const ModelPricingEditorPanelContent = forwardRef<
       <TieredPricingEditor
         currency={currency}
         modelName={watchedValues.name}
+        supportsImages={pricingModel?.supported_endpoint_types?.includes(
+          ENDPOINT_TYPES.IMAGE_GENERATION
+        )}
         billingExpr={billingExpr}
         requestRuleExpr={requestRuleExpr}
         onBillingExprChange={setBillingExpr}

@@ -20,6 +20,8 @@ const (
 	MsgAuthChannelSelectForbidden = "auth.channel_select_forbidden"
 	MsgAPIKeyContractRequired     = "auth.api_key_contract_required"
 
+	MsgAPIKeyUserQuotaQueryDisabled = "auth.api_key_user_quota_query_disabled"
+
 	MsgRateLimitReached      = "rate_limit.reached"
 	MsgRateLimitTotalReached = "rate_limit.total_reached"
 
@@ -55,6 +57,7 @@ const (
 	MsgRelayRequestRejected              = "relay.request_rejected"
 	MsgRelayRequestPluginFailed          = "relay.request_plugin_failed"
 	MsgRelayResponseRejected             = "relay.response_rejected"
+	MsgRelayUpstreamNoOutput             = "relay.upstream_no_output"
 )
 
 // Emails and the name of the token created at registration, in the

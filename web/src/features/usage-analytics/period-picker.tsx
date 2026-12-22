@@ -2,100 +2,80 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 
-import type { UsageAnalyticsPeriod, UsagePeriodKind } from './types'
-import { formatPeriodRange, shiftDate, shiftMonth } from './utils'
+import type { UsagePeriodKind } from './types'
+import { shiftMonth, shiftDate } from './utils'
 
-interface UsagePeriodPickerProps {
+export function UsagePeriodPicker(props: {
   period: UsagePeriodKind
   date: string
-  resolved: UsageAnalyticsPeriod | undefined
-  hideDailyRange?: boolean
-  onPeriodChange: (period: 'day' | 'week') => void
-  onMonthSelect?: () => void
+  rolling?: boolean
+  onPeriodChange: (period: UsagePeriodKind) => void
   onDateChange: (date: string) => void
-}
-
-export function UsagePeriodPicker(props: UsagePeriodPickerProps) {
+}) {
   const { t } = useTranslation()
   const monthly = props.period === 'month'
-  const step = props.period === 'week' ? 7 : 1
-  const previousDate = monthly
-    ? shiftMonth(props.date, -1)
-    : shiftDate(props.date, -step)
-  const nextDate = monthly
-    ? shiftMonth(props.date, 1)
-    : shiftDate(props.date, step)
-  let range = props.date
-  if (props.resolved) {
-    range = formatPeriodRange(props.resolved)
-  } else if (props.period === 'week') {
-    const start = new Date(`${props.date}T00:00:00Z`)
-    const monday = shiftDate(props.date, -((start.getUTCDay() + 6) % 7))
-    range = `${monday} ~ ${shiftDate(monday, 6)}`
-  } else if (monthly) {
-    range = `${shiftMonth(props.date, 0)} ~ ${shiftDate(nextDate, -1)}`
-  }
-
+  const rolling = props.period === 'last7' || props.period === 'last30'
+  const move = (step: number) =>
+    props.onDateChange(
+      monthly
+        ? shiftMonth(props.date, step)
+        : shiftDate(props.date, step * (props.period === 'week' ? 7 : 1))
+    )
   return (
-    <div className='flex flex-wrap items-center gap-2'>
-      <div className='flex overflow-hidden rounded-md border'>
-        <button
-          type='button'
-          aria-pressed={props.period === 'day'}
-          className={`px-3 py-1.5 text-sm ${props.period === 'day' ? 'bg-primary text-primary-foreground' : ''}`}
-          onClick={() => props.onPeriodChange('day')}
-        >
-          {t('Daily')}
-        </button>
-        <button
-          type='button'
-          aria-pressed={props.period === 'week'}
-          className={`px-3 py-1.5 text-sm ${props.period === 'week' ? 'bg-primary text-primary-foreground' : ''}`}
-          onClick={() => props.onPeriodChange('week')}
-        >
-          {t('Weekly')}
-        </button>
-        {props.onMonthSelect && (
-          <button
-            type='button'
-            aria-pressed={monthly}
-            className={`px-3 py-1.5 text-sm ${monthly ? 'bg-primary text-primary-foreground' : ''}`}
-            onClick={props.onMonthSelect}
-          >
-            {t('Monthly')}
-          </button>
+    <div className='flex flex-wrap items-center gap-1.5'>
+      <NativeSelect
+        aria-label={t('Reporting period')}
+        value={props.period}
+        onChange={(e) =>
+          props.onPeriodChange(e.target.value as UsagePeriodKind)
+        }
+      >
+        {props.rolling && (
+          <NativeSelectOption value='last30'>
+            {t('Last 30 days')}
+          </NativeSelectOption>
         )}
-      </div>
-      <Button
-        variant='outline'
-        size='sm'
-        onClick={() => props.onDateChange(previousDate)}
-      >
-        {t('Previous period')}
-      </Button>
-      <Input
-        aria-label={monthly ? t('Monthly') : t('Day')}
-        type={monthly ? 'month' : 'date'}
-        value={monthly ? props.date.slice(0, 7) : props.date}
-        className='w-40'
-        onChange={(event) => {
-          if (event.target.value) {
-            props.onDateChange(
-              monthly ? `${event.target.value}-01` : event.target.value
-            )
-          }
-        }}
-      />
-      <Button
-        variant='outline'
-        size='sm'
-        onClick={() => props.onDateChange(nextDate)}
-      >
-        {t('Next period')}
-      </Button>
-      {range && !(props.hideDailyRange && props.period === 'day') && (
-        <span className='text-muted-foreground text-sm'>{range}</span>
+        {props.rolling && (
+          <NativeSelectOption value='last7'>
+            {t('Last 7 days')}
+          </NativeSelectOption>
+        )}
+        <NativeSelectOption value='month'>{t('Monthly')}</NativeSelectOption>
+        <NativeSelectOption value='week'>{t('Weekly')}</NativeSelectOption>
+        <NativeSelectOption value='day'>{t('Daily')}</NativeSelectOption>
+      </NativeSelect>
+      {!rolling && (
+        <>
+          <Button
+            size='icon'
+            variant='ghost'
+            aria-label={t('Previous period')}
+            onClick={() => move(-1)}
+          >
+            ‹
+          </Button>
+          <Input
+            aria-label={monthly ? t('Monthly') : t('Day')}
+            type={monthly ? 'month' : 'date'}
+            className='w-40'
+            value={monthly ? props.date.slice(0, 7) : props.date}
+            onChange={(e) => {
+              if (e.target.value) {
+                props.onDateChange(e.target.value + (monthly ? '-01' : ''))
+              }
+            }}
+          />
+          <Button
+            size='icon'
+            variant='ghost'
+            aria-label={t('Next period')}
+            onClick={() => move(1)}
+          >
+            ›
+          </Button>
+        </>
       )}
     </div>
   )

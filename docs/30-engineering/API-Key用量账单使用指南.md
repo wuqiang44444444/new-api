@@ -1,56 +1,69 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-20
 ---
 
 # API Key 用量账单使用指南
 
-## 1. 选择账单或用量
+## 1. 控制台
 
-| 要核对什么 | 入口 |
+查看本人已完成消费时进入 `/billing` 或 `/usage`。选择北京时间日期、Key 和模型后，先核对已发布范围、读取缺口和待结算数，再读取金额和计量。月报只合并已发布日报。查看当日入库事件或退款请转到[使用日志](../10-product/使用日志与报表产品设计.md)。管理员的个人视图同样只返回本人数据。
+
+## 2. 查询与分页
+
+使用已认证的控制台身份或具有 `usage:read` 作用域的控制台访问令牌。`token_id` 只用于按 API Key 数字编号筛选明细。以下示例查询北京时间 2026 年 1 月 1 日，调用前替换为有权读取的 Key ID。
+
+```http
+GET /api/billing/consumption?start=1767196800&end=1767283200&group=detail&token_id=42&page=1&page_size=25
+Authorization: Bearer <控制台访问令牌>
+```
+
+- `start` 与 `end` 是北京时间零点对应的 Unix 秒，包含起点、不含终点，最长 366 天。`group` 可用 `total`、`day`、`key`、`model` 或 `detail`。使用 `model` 过滤客户模型。个人路径禁止 `user_id`，不得传渠道或上游筛选。
+- 默认第一页、每页 25 行，页大小 1 至 1,000。第二页开始原样传回第一页的 `version` 并保持页大小及筛选条件。HTTP 409 时从第一页重读。请求参数错误、权限不足或服务读取失败分别检查参数、授权和可用性，不能当作空页。
+- 查询只返回已发布的消费。金额读取 `charge.amounts[]` 中的币种及十进制字符串。明确零与未知分开，折前缺项按[账单口径](../00-context/硬约束.md#41-在线资金日志写入与事后账单)展示。
+
+## 3. 导出
+
+```http
+POST /api/billing/consumption/exports?start=1767196800&end=1767283200&group=detail&token_id=42
+Authorization: Bearer <控制台访问令牌>
+Accept-Language: zh
+```
+
+接受任务返回 HTTP 202。通过 `GET /api/billing/exports` 查询本人任务，使用 `GET /api/billing/exports/:job_id` 查进度、`POST /api/billing/exports/:job_id/cancel` 取消。常规 CSV 通过 `GET /api/billing/exports/:job_id/download` 下载。下载地址限当次授权使用。`POST /api/billing/exports` 用于提交使用日志任务。
+
+### 3.1 导出客户账单分片
+
+先用同一筛选、`group=total` 预览，再把返回的 `data.snapshot` 作为 `snapshot` 传入账单请求。
+以下请求为同一 Key 选择两项附加列。
+
+```http
+POST /api/billing/consumption/exports?start=1767196800&end=1767283200&group=detail&token_id=42&format=statement&snapshot=preview_snapshot
+Authorization: Bearer <控制台访问令牌>
+Content-Type: application/json
+Accept-Language: zh
+
+{"summary_columns":["included_days"],"detail_columns":["price_expression"],"coverage":"complete"}
+```
+
+`coverage` 默认为 `complete`。确认只导出已发布范围时传 `published`。快照失效返回 HTTP 409，重新
+预览后提交。生成期间版本变化时，任务显示 `failed` 和 `error_code=report_changed`，同样需要重新预览。传 `summary_only:true` 只生成汇总，须省略 `detail_columns` 或传空数组。
+
+等任务成功后，按 `data.artifact.files` 的索引使用
+`GET /api/billing/exports/:job_id/download?part=0` 下载汇总 CSV，从 `part=1` 起逐个下载 gzip 明细。
+每次从 `data.files[0]` 读签名地址及 `expires_at`；地址过期时为同一分片重新取签。产物过期需重新预览和提交。
+管理查询、选列和完整下载响应见[管理员 API 手册](管理员消费报表API使用手册.md#41-下载客户账单分片)。
+另可查阅同一手册的 [PDF 版](../../output/pdf/ADMIN-客户账单日报与用量-API使用手册.pdf)。
+
+## 4. 使用模型 API Key 查询额度
+
+以下入口在 `Authorization` 中使用 `Bearer <API Key>`。是否允许读取账户额度取决于该 Key 的 `allow_user_quota_query` 设置。
+
+| 入口 | 开关关闭时 |
 | --- | --- |
-| 哪个月实际扣款、退回多少 | 控制台「我的账单」 `/billing` |
-| 按日、周或月核对调用次数、Token 和净费用 | 控制台「我的用量」 `/usage` |
-| 查看已入库的单次调用、请求状态或计费解释 | 控制台「使用日志」 |
+| `GET /api/usage/token/` | 仍返回 Key 本身的用量及额度，省略 `data.user_quota`。开启时该对象含账户的 `total_available`、`total_used` |
+| `GET /api/user/balance` | HTTP `403`，`code=API_KEY_USER_QUOTA_QUERY_DISABLED` |
+| `GET /dashboard/billing/subscription`、`GET /dashboard/billing/usage` 及 `/v1` 前缀别名 | 站点采用账户统计时返回 HTTP `403`，机器码位于 `error.code`。站点采用 Key 统计时仍返回该 Key 的数据 |
 
-三者均按当前登录身份授权。产品口径见[使用日志与报表产品设计](../10-product/使用日志与报表产品设计.md)。
-
-## 2. 核对月账单
-
-1. 登录控制台，打开「我的账单」，选择北京时间自然月，默认是当月。
-2. 查看扣款、退款、净额和数据覆盖提示。已确认月份读取正式版本，其余月份读取已发布日报。
-3. 按 API Key 和客户模型定位差异，打开对应费用明细。默认按发生日与可核实的请求或任务归并，
-   展开后可查看逐笔扣款或退款。退款记入实际入账日，净退回可以显示为负数。
-4. 需要离线复核时提交 CSV 导出，完成后从导出记录下载。下载权限在服务端重新校验。
-   正式月账单可从版本历史查看已确认版本和确认说明。
-
-已发布的无调用日、未发布和数据覆盖不完整分别显示。日报更新可能改变未确认账期的结果。
-需要复现差异时记录账期、版本、API Key ID、客户模型、平台 Request ID 或任务 ID。
-
-## 3. 调用账单接口
-
-使用控制台登录访问令牌。服务端从鉴权身份取得当前用户，无需传入用户 ID。
-
-| 方法与路径 | 用途 |
-| --- | --- |
-| `GET /api/billing/statement/self` | 读取自然月账单 |
-| `GET /api/billing/statement/self/logs` | 查看账单费用明细 |
-| `GET /api/billing/statement/self/logs/stat` | 读取同范围金额统计 |
-| `POST /api/billing/exports` | 提交本人账单的异步导出 |
-
-月账单接口使用 `start_timestamp` 和 `end_timestamp`（Unix 秒），表示北京时间自然月的开始
-及月末最后一秒，两端都包含。可用 `token_id` 和 `model_name` 缩小查询范围。日报下钻和导出保留页面所用版本，正式版本按相应版本入口读取。
-筛选、版本及导出合同见[客户账单与月结架构](../20-architecture/账单计费-客户账单与月结架构.md)。
-
-## 4. 已接入旧用量接口的调用方
-
-`GET /api/billing/self` 和 `GET /api/billing/self/breakdown` 保留周期查询。二者使用
-`start_timestamp`、`end_timestamp`（Unix 秒，跨度最长 31 天），可按 `token_id` 和
-`model_name` 筛选。显式传入的 `token_id` 必须为正。该接口的基础金额口径和日志构成适用于原调用方，详见
-[旧自助接口合同](../20-architecture/账单计费-客户账单与月结架构.md#8-旧自助接口合同)。
-
-## 5. 数据边界
-
-当前余额、已入账费用和供应商对账是独立事实。尚未结算、历史日志缺失或日报覆盖不足时，按页面
-提供的状态核对。CSV 不包含 API Key 密钥、请求正文或 Provider 凭据。
+旧 `dashboard/billing/usage` 返回累计用量。额度已耗尽或已过期的 Key 仍可使用 `/api/usage/token/` 及有权访问的 `/api/user/balance`。既有 Key 沿用保存的开关值，需要查账户额度时可在 Key 设置中开启。

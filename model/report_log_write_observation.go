@@ -1,6 +1,10 @@
 package model
 
-import "github.com/QuantumNous/new-api/common"
+import (
+	"crypto/sha256"
+	"fmt"
+	"github.com/QuantumNous/new-api/common"
+)
 
 func writeObservedLog(log *Log) error {
 	sample := common.BeginReportForeground(common.ReportForegroundLog)
@@ -12,5 +16,13 @@ func writeObservedLog(log *Log) error {
 		err = ErrSynchronousLogRejected
 	}
 	failed = err != nil
+	if failed && (log.Type == LogTypeConsume || log.Type == LogTypeRefund) {
+		logSettlementWriteError(log, err)
+	}
 	return err
+}
+
+func logSettlementWriteError(log *Log, err error) {
+	key := sha256.Sum256([]byte(log.RequestId))
+	common.SysError(fmt.Sprintf("settlement log write failed: occurred_at=%d type=%d request_hash=%x cause=%T", log.CreatedAt, log.Type, key[:12], err))
 }

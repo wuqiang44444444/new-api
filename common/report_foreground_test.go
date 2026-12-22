@@ -4,19 +4,19 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestReportForegroundOverlappingWrites(t *testing.T) {
-	require.False(t, ReportWriteActive())
-	request := BeginReportForeground(ReportForegroundRequest)
-	defer request.Finish(false)
-	assert.False(t, ReportWriteActive())
+	before := CurrentReportForeground()
 	settlement := BeginReportForeground(ReportForegroundSettlement)
 	write := BeginReportForeground(ReportForegroundLog)
-	assert.True(t, ReportWriteActive())
 	settlement.Finish(false)
-	assert.True(t, ReportWriteActive())
 	write.Finish(true)
-	assert.False(t, ReportWriteActive())
+	after := CurrentReportForeground()
+	assert.Equal(t, before.Active, after.Active)
+	for _, op := range []ReportForegroundOperation{ReportForegroundSettlement, ReportForegroundLog} {
+		assert.Equal(t, before.Operations[op].Completed+1, after.Operations[op].Completed)
+	}
+	assert.Equal(t, before.Operations[ReportForegroundSettlement].Failed, after.Operations[ReportForegroundSettlement].Failed)
+	assert.Equal(t, before.Operations[ReportForegroundLog].Failed+1, after.Operations[ReportForegroundLog].Failed)
 }

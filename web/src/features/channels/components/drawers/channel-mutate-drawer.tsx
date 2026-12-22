@@ -336,6 +336,7 @@ const SENSITIVE_FORM_FIELDS = [
   'http_protocol',
   'http2_connection_shards',
   'tls_insecure_skip_verify',
+  'no_charge_empty_failure',
   'pass_through_body_enabled',
   'responses_websocket_enabled',
   'system_prompt',
@@ -647,7 +648,8 @@ export function ChannelMutateDrawer({
   const keyMode = formValues.key_mode
   const currentGroups = formValues.group
   const currentType = formValues.type
-  const independentModelMapping = currentType === CHANNEL_TYPE_MINIMAX_LINK
+  const isSeedance = currentType === CHANNEL_TYPE_SEEDANCE_LINK
+  const independentModelMapping = currentType === CHANNEL_TYPE_MINIMAX_LINK || isSeedance
   const baseUrlPlaceholder = [CHANNEL_TYPE_VLLM, CHANNEL_TYPE_SGLANG].includes(
     currentType
   )
@@ -1563,7 +1565,7 @@ export function ChannelMutateDrawer({
   // only its own additions and removals are undone.
   const syncModelsWithMapping = useCallback(
     (mapping: string) => {
-      if (form.getValues('type') === CHANNEL_TYPE_MINIMAX_LINK) return
+      if ([CHANNEL_TYPE_MINIMAX_LINK, CHANNEL_TYPE_SEEDANCE_LINK].includes(form.getValues('type'))) return
       const aliasSet = new Set<string>()
       const targetSet = new Set<string>()
       let parsed: unknown
@@ -1617,8 +1619,8 @@ export function ChannelMutateDrawer({
 
   const handleBatchMappingApply = useCallback(
     (result: ModelMappingBatchResult) =>
-      applyMappingPairs(result.pairs, result.syncModels),
-    [applyMappingPairs]
+      applyMappingPairs(result.pairs, !independentModelMapping && result.syncModels),
+    [applyMappingPairs, independentModelMapping]
   )
 
   const handlePanelMappingChange = useCallback(
@@ -1630,9 +1632,9 @@ export function ChannelMutateDrawer({
 
   const handlePanelMappingCommit = useCallback(
     (value: string) => {
-      if (redirectSyncModels) syncModelsWithMapping(value)
+      if (!independentModelMapping && redirectSyncModels) syncModelsWithMapping(value)
     },
-    [redirectSyncModels, syncModelsWithMapping]
+    [independentModelMapping, redirectSyncModels, syncModelsWithMapping]
   )
 
   const openRedirectPanel = useCallback(() => {
@@ -1757,6 +1759,7 @@ export function ChannelMutateDrawer({
   const channelMutation = useChannelMutateForm({
     currentRow,
     isEditing,
+    editorSnapshot: channelData?.data,
     isMultiKeyChannel,
     onSuccess: handleSuccess,
   })
@@ -1818,6 +1821,9 @@ const currentAssetTenantBoundaryChanges = useMemo(() => {
     isEditing,
     savedAssetTenantBoundary,
   ])
+  const seedanceNeedsNewKey = currentAssetTenantBoundaryChanges.some(
+    ({ field }) => field === 'base_url' || field === 'video_upstream_protocol'
+  )
 const confirmAssetTenantMutation = useCallback(
     (
       mode: 'rotation' | 'replacement',
@@ -1846,11 +1852,12 @@ const handleAssetTenantConfirmationAction = useCallback(
     async (data: ChannelFormValues) => {
       if (isEditing && !channelData?.data) return
       if (!isEditing && (!providerTarget || !canEditSensitive)) return
-      // Validate key is required when creating
-      if (!isEditing && !pluginLogin && !data.key?.trim()) {
+      if (((!isEditing && !pluginLogin) || seedanceNeedsNewKey) && !data.key?.trim()) {
         form.setError('key', {
           type: 'manual',
-          message: ERROR_MESSAGES.REQUIRED_KEY,
+          message: seedanceNeedsNewKey
+            ? t('Enter the API key for the new upstream target.')
+            : ERROR_MESSAGES.REQUIRED_KEY,
         })
         setConfigurationSection('connection')
         setPendingErrorFocus('key')
@@ -1948,7 +1955,7 @@ const handleAssetTenantConfirmationAction = useCallback(
       const normalizedModels = parseModelsString(data.models || '')
 
       // Check for missing models in model_mapping
-      if (hasModelMapping && data.type !== CHANNEL_TYPE_MINIMAX_LINK) {
+      if (hasModelMapping && data.type !== CHANNEL_TYPE_MINIMAX_LINK && data.type !== CHANNEL_TYPE_SEEDANCE_LINK) {
         const missingModels = findMissingModelsInMapping(
           modelMappingValue,
           normalizedModels
@@ -1984,6 +1991,10 @@ const handleAssetTenantConfirmationAction = useCallback(
       if (loginPlugin) data.key = ''
 
       let submissionData=data
+      if (isEditing && data.type === CHANNEL_TYPE_SEEDANCE_LINK && data.confirm_asset_tenant_replacement && !data.key?.trim() && !data.asset_access_key_id?.trim()) {
+        toast.error(t('Enter credentials for the new upstream account.'))
+        return
+      }
       const rotatesAssetCredential =
         Boolean(data.key?.trim()) ||
         Boolean(
@@ -1997,7 +2008,7 @@ const handleAssetTenantConfirmationAction = useCallback(
       if (
         isEditing &&
         data.type === CHANNEL_TYPE_SEEDANCE_LINK &&
-        assetTenantBoundaryChanges.length > 0
+        (assetTenantBoundaryChanges.length > 0 || data.confirm_asset_tenant_replacement)
       ) {
         const confirmed = await confirmAssetTenantMutation(
           'replacement',
@@ -2043,6 +2054,7 @@ const handleAssetTenantConfirmationAction = useCallback(
       pluginConfigSchema,
       providerTarget,
       canEditSensitive,
+      seedanceNeedsNewKey,
       sensitiveLocked,
       channelData,
       form,
@@ -2058,12 +2070,12 @@ const handleAssetTenantConfirmationAction = useCallback(
     (errors) => {
       const field = Object.keys(errors)[0]
       if (field) {
-        setConfigurationSection(getChannelConfigurationSection(field))
+        setConfigurationSection(currentType === CHANNEL_TYPE_SEEDANCE_LINK && ['models','group','model_mapping'].includes(field) ? 'routing' : getChannelConfigurationSection(field))
         setPendingErrorFocus(field)
       }
       toast.error(t('Please fix the highlighted fields before saving'))
     },
-    [t]
+    [t, currentType]
   )
 
   useEffect(() => {
@@ -3951,9 +3963,22 @@ const handleAssetTenantConfirmationAction = useCallback(
     </div>
   )
 
+  const renderConnectionInputs = (connection: ReactNode) =>
+    isSeedance ? (
+      <SeedanceConfiguredProtocolFields
+        editing={isEditing}
+        key={channelId ?? 'new'}
+        control={form.control}
+        sensitiveLocked={sensitiveLocked}
+        boundaryChanges={currentAssetTenantBoundaryChanges}
+        credentialStatus={channelData?.data?.asset_credential_status}
+        connection={connection}
+      />
+    ) : connection
+
   const connectionSection = (
     <div className='scroll-mt-4'>
-      <ChannelApiAccessSection>
+      <ChannelApiAccessSection title={isSeedance ? t('Connection and asset library') : undefined}>
         {CHANNEL_TYPE_WARNINGS[currentType] && (
           <Alert>
             <AlertDescription>
@@ -3984,28 +4009,15 @@ const handleAssetTenantConfirmationAction = useCallback(
               />
             )}
 
-                            {currentType === CHANNEL_TYPE_SEEDANCE_LINK && (
-                              <SeedanceConfiguredProtocolFields
-                                key={channelId ?? 'new'}
-                                control={form.control}
-                                sensitiveLocked={sensitiveLocked}
-                                boundaryChanges={
-                                  currentAssetTenantBoundaryChanges
-                                }
-                                credentialStatus={
-                                  channelData?.data?.asset_credential_status
-                                }
-                              />
-                            )}
+            {currentType === CHANNEL_TYPE_ASYNC_IMAGE && (
+              <ImageRelayProtocolFields
+                control={form.control}
+                sensitiveLocked={sensitiveLocked}
+              />
+            )}
 
-                            {currentType === CHANNEL_TYPE_ASYNC_IMAGE && (
-                              <ImageRelayProtocolFields
-                                control={form.control}
-                                sensitiveLocked={sensitiveLocked}
-                              />
-                            )}
-
-
+            {renderConnectionInputs(
+              <>
             {/* Azure (type 3) */}
             {(currentType === 3 || currentType === 70) && (
               <>
@@ -4868,7 +4880,9 @@ const handleAssetTenantConfirmationAction = useCallback(
                   name='key'
                   render={({ field }) => {
                     let keyPlaceholder = t(getKeyPromptForType(currentType))
-                    if (isEditing) {
+                    if (seedanceNeedsNewKey) {
+                      keyPlaceholder = t('Enter API Key')
+                    } else if (isEditing) {
                       keyPlaceholder = t('Leave empty to keep existing key')
                     } else if (pluginKeyHint && isBatchMode) {
                       keyPlaceholder = t(
@@ -4902,7 +4916,9 @@ const handleAssetTenantConfirmationAction = useCallback(
                     }
 
                     let keyDescription: ReactNode = t(FIELD_DESCRIPTIONS.KEY)
-                    if (isEditing) {
+                    if (seedanceNeedsNewKey) {
+                      keyDescription = t('Enter the API key for the new upstream target.')
+                    } else if (isEditing) {
                       let keyModeDescription = t(
                         'Append mode: New keys will be added to the end of the existing key list'
                       )
@@ -4930,13 +4946,24 @@ const handleAssetTenantConfirmationAction = useCallback(
                     }
                     return (
                       <FormItem>
-                        <FormLabel required>{t('API Key')}</FormLabel>
+                        <FormLabel required={!isSeedance || !isEditing || seedanceNeedsNewKey}>
+                          {t('API Key')}
+                        </FormLabel>
                         <FormControl>
-                          <Textarea
-                            placeholder={keyPlaceholder}
-                            rows={isBatchMode ? 8 : 4}
-                            {...field}
-                          />
+                          {isSeedance && !isMultiKeyChannel && !isBatchMode ? (
+                            <Input
+                              type='password'
+                              autoComplete='new-password'
+                              placeholder={keyPlaceholder}
+                              {...field}
+                            />
+                          ) : (
+                            <Textarea
+                              placeholder={keyPlaceholder}
+                              rows={isBatchMode ? 8 : 4}
+                              {...field}
+                            />
+                          )}
                         </FormControl>
                         <FormDescription>
                           <span className='flex flex-col gap-2'>
@@ -4963,7 +4990,7 @@ const handleAssetTenantConfirmationAction = useCallback(
                             )}
                           </span>
                         </FormDescription>
-                        {isEditing && canRevealChannelKey && (
+                        {isEditing && canRevealChannelKey && !seedanceNeedsNewKey && (
                           <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
                             <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
                               <div>
@@ -5177,6 +5204,8 @@ const handleAssetTenantConfirmationAction = useCallback(
                 />
               )}
             </ChannelAuthSection>
+              </>
+            )}
           </fieldset>
         </div>
 
@@ -5230,7 +5259,7 @@ const handleAssetTenantConfirmationAction = useCallback(
 
   let submitLabel = t('Create Channel')
   if (isEditing) {
-    submitLabel = t('Update Channel')
+    submitLabel = isSeedance ? t('Save configuration') : t('Update Channel')
   } else if (pluginLogin) {
     submitLabel = t('Save and log in')
   }
@@ -5256,6 +5285,7 @@ const handleAssetTenantConfirmationAction = useCallback(
   } else {
     formContent = (
       <ChannelConfiguration
+        seedance={isSeedance}
         section={configurationSection}
         onSectionChange={setConfigurationSection}
         statuses={configuration.sections}
@@ -5273,7 +5303,7 @@ const handleAssetTenantConfirmationAction = useCallback(
         }
         models={modelsSection}
         quickOptions={
-          viewportWide ? null : (
+          viewportWide || isSeedance ? null : (
             <ChannelQuickOptions
               channelType={currentType}
               modelFetchable={modelFetchable}
@@ -5334,6 +5364,16 @@ const handleAssetTenantConfirmationAction = useCallback(
         }
         other={
           <>
+            {isSeedance && (
+              <ChannelQuickOptions
+                channelType={currentType}
+                modelFetchable={modelFetchable}
+                responsesWebsocket={responsesWebsocketSupported}
+                sensitiveLocked={sensitiveLocked}
+                disabled={isSubmitting}
+                confirmEnablePassthrough={confirmEnablePassthrough}
+              />
+            )}
             <div
               role='group'
               aria-label={t('Channel Extra Settings')}
@@ -5414,6 +5454,9 @@ return (
                       {isEditing ? t('Edit Channel') : t('Create Channel')}
                     </span>
                   </SheetTitle>
+                  {isSeedance && !showProviderPicker && (
+                    <Badge variant='outline' className='shrink-0'>ModelArk V3</Badge>
+                  )}
                   {savedChannelType === MINIMAX_NATIVE_TYPE &&
                     channelData?.data &&
                     canEditSensitive && (
@@ -5514,6 +5557,7 @@ return (
                   </SheetDescription>
                 </div>
                 {viewportWide &&
+                  !isSeedance &&
                   !showProviderPicker &&
                   !channelError &&
                   !isChannelDetailLoading && (
@@ -5591,7 +5635,14 @@ return (
             <form
               id='channel-form'
               ref={channelFormRef}
-              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
+              onSubmit={(event) => {
+                if (!isEditing && isSeedance && configurationSection === 'connection') {
+                  event.preventDefault()
+                  setConfigurationSection('routing')
+                  return
+                }
+                void form.handleSubmit(onSubmit, onInvalid)(event)
+              }}
               className={sideDrawerFormClassName(
                 cn(
                   'gap-5',
@@ -5637,7 +5688,7 @@ return (
                 {isSubmitting && (
                   <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                 )}
-                {submitLabel}
+                {!isEditing && isSeedance && configurationSection === 'connection' ? t('Next: models and groups') : submitLabel}
               </Button>
             )}
           </SheetFooter>

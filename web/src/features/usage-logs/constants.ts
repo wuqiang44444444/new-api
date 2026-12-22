@@ -21,20 +21,11 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import type { StatusBadgeProps } from '@/components/status-badge'
 
-import type { LogStatistics, LogCategory } from './types'
+import type { LogCategory } from './types'
 
 // ============================================================================
 // Default Values
 // ============================================================================
-
-/**
- * Default log statistics when no data is available
- */
-export const DEFAULT_LOG_STATS: LogStatistics = {
-  quota: 0,
-  rpm: 0,
-  tpm: 0,
-}
 
 /**
  * Default empty logs data
@@ -99,6 +90,15 @@ export const LOG_TYPES = [
   { value: 6, label: 'Refund', color: 'blue' },
   { value: 7, label: 'Login', color: 'teal' },
 ] as const
+
+/**
+ * Display for a request the upstream failed without returning any output,
+ * whether the channel charged it (consume log) or waived it (error log).
+ */
+export const EMPTY_FAILURE_LOG_DISPLAY = {
+  label: 'No-output failure',
+  color: 'warning',
+} as const
 
 /**
  * Log types for DataTableToolbar filters (single select mode)
@@ -297,7 +297,10 @@ export const MJ_SUBMIT_RESULT_MAPPINGS: Record<string, StatusMapping> = {
 export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_ACTIONS.MUSIC]: { label: 'Generate Music', variant: 'neutral' },
   [TASK_ACTIONS.LYRICS]: { label: 'Generate Lyrics', variant: 'pink' },
-  [TASK_ACTIONS.IMAGE_GENERATION]: { label: 'Image Generation', variant: 'blue' },
+  [TASK_ACTIONS.IMAGE_GENERATION]: {
+    label: 'Image Generation',
+    variant: 'blue',
+  },
   [TASK_ACTIONS.IMAGE_EDIT]: { label: 'Image Editing', variant: 'blue' },
   [TASK_ACTIONS.GENERATE]: { label: 'Image to Video', variant: 'blue' },
   [TASK_ACTIONS.TEXT_GENERATE]: { label: 'Text to Video', variant: 'blue' },

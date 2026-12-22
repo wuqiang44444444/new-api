@@ -192,7 +192,7 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 	if a.protocol == dto.VideoUpstreamProtocolModelArkV3CMCC {
 		return nil
 	}
-	if a.profile == dto.VideoUpstreamProfileThirdPartyViduModelArkV3 || a.profile == dto.VideoUpstreamProfileThirdPartySynlinkVideoV1 || a.profile == dto.VideoUpstreamProfileThirdPartyFunCloudModelArkV3 {
+	if a.profile == dto.VideoUpstreamProfileThirdPartyCompatible || a.profile == dto.VideoUpstreamProfileThirdPartyViduModelArkV3 || a.profile == dto.VideoUpstreamProfileThirdPartySynlinkVideoV1 || a.profile == dto.VideoUpstreamProfileThirdPartyFunCloudModelArkV3 {
 		return nil
 	}
 	if a.profile == dto.VideoUpstreamProfileThirdPartyRelay &&
@@ -304,7 +304,7 @@ func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key str
 	if err == nil && resp != nil && (resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices) {
 		// Nexhina lists HTTP 404 without promising that an accepted task is permanently gone.
 		missing := resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone
-		if (missing && task.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolNexhinaModelArkV3) ||
+		if profile == dto.VideoUpstreamProfileThirdPartyCompatible || (missing && task.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolNexhinaModelArkV3) ||
 			task.PrivateData.VideoUpstreamProtocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 ||
 			profile == dto.VideoUpstreamProfileThirdPartySynlinkVideoV1 || profile == dto.VideoUpstreamProfileThirdPartyViduModelArkV3 {
 			_, _ = io.Copy(io.Discard, resp.Body) // Preserve the existing protected response evidence tee.

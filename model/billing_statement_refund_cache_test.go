@@ -12,7 +12,7 @@ import (
 )
 
 func TestStatementRefundReferenceCacheReusesCompleteHistoryAcrossBatches(t *testing.T) {
-	db := setupBillingStatementVersionTestDB(t)
+	db := setupBillingStatementTestDB(t)
 	logs := make([]Log, 0, 502)
 	for id := 1; id <= 501; id++ {
 		logs = append(logs, Log{UserId: 11, TokenId: 4, Type: LogTypeRefund, CreatedAt: 1000,
@@ -52,7 +52,7 @@ func TestStatementRefundReferenceCacheReusesCompleteHistoryAcrossBatches(t *test
 func TestStatementRefundReferenceCacheFailsClosed(t *testing.T) {
 	for _, scenario := range []string{"cancelled", "maintenance", "late duplicate without retention"} {
 		t.Run(scenario, func(t *testing.T) {
-			db := setupBillingStatementVersionTestDB(t)
+			db := setupBillingStatementTestDB(t)
 			log := Log{UserId: 11, TokenId: 4, Type: LogTypeRefund, Other: `{"admin_info":{"original_preauth_log_id":1}}`}
 			require.NoError(t, db.Create(&log).Error)
 			ctx, cancel := context.WithCancel(WithBillingStatementRefundReferenceCache(context.Background()))
@@ -78,7 +78,7 @@ func TestStatementRefundReferenceCacheFailsClosed(t *testing.T) {
 }
 
 func TestStatementRefundReferenceCacheCapacityDoesNotLimitEvidence(t *testing.T) {
-	db := setupBillingStatementVersionTestDB(t)
+	db := setupBillingStatementTestDB(t)
 	require.NoError(t, db.Create(&[]Log{
 		{UserId: 11, TokenId: 4, Type: LogTypeRefund, Other: `{"admin_info":{"original_preauth_log_id":1}}`},
 		{UserId: 11, TokenId: 4, Type: LogTypeRefund, Other: `{"admin_info":{"original_preauth_log_id":2}}`},

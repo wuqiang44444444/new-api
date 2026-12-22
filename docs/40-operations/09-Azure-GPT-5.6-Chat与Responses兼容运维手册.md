@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-05
+last-reviewed: 2026-12-19
 ---
 
 # 09 Azure GPT-5.6 Chat 与 Responses 兼容运维手册
@@ -163,7 +163,7 @@ OpenAI/Azure Chat 参数兼容由 adapter 能力表（`GetOpenAIChatCapabilities
 同步文本请求在网关等候上游响应头时收到客户端取消，应停止后续尝试并核对预扣释放。
 网关已取得有效上游响应后断开，即使客户端尚未收到正文，也按已有结算规则核对。
 断流且缺少最终用量时区分供应商实报和本地估算。以网关收头时序判断，客户端超时本身不足以判定退款。
-[传输边界](../../service/synchronous_text_transport.go) · [渠道验收待办](../50-planning/路线图.md)
+[传输边界](../../service/synchronous_text_transport.go) · [目标环境验收清单](目标环境验收清单.md)
 
 ## 5. 参考
 

@@ -13,10 +13,14 @@ import (
 // Rolling maintenance never replaces an existing relation. A business month
 // containing fallback rows must be repaired in a drained maintenance window.
 type LogMonthCoverage struct {
-	Storage  []MonthStorage `json:",omitempty"`
-	Managed  bool
-	Missing  []string
-	Fallback bool
+	Stage         string         `json:",omitempty"`
+	Deferred      bool           `json:",omitempty"`
+	Storage       []MonthStorage `json:",omitempty"`
+	Managed       bool
+	Missing       []string
+	Fallback      bool
+	latest        string
+	discontinuous bool
 }
 
 func InspectLogMonthCoverage(ctx context.Context, db *gorm.DB, now time.Time) (LogMonthCoverage, error) {
@@ -46,6 +50,7 @@ func InspectLogMonthCoverage(ctx context.Context, db *gorm.DB, now time.Time) (L
 		return report, err
 	}
 	found := make(map[string]bool)
+	var firstMonth, lastMonth int
 	for _, part := range parts {
 		if !part.Safe {
 			return report, errLogPartitionUnsafe
@@ -58,11 +63,20 @@ func InspectLogMonthCoverage(ctx context.Context, db *gorm.DB, now time.Time) (L
 		if err != nil || part.Name != "logs_month_"+month.Format("200601") || strings.ReplaceAll(part.Bounds, "'", "") != fmt.Sprintf("FOR VALUES FROM (%d) TO (%d)", month.Unix(), month.AddDate(0, 1, 0).Unix()) {
 			return report, errLogPartitionUnsafe
 		}
+		ordinal := month.Year()*12 + int(month.Month())
+		if firstMonth == 0 || ordinal < firstMonth {
+			firstMonth = ordinal
+		}
+		lastMonth = max(lastMonth, ordinal)
 		found[month.Format("200601")] = true
+		report.latest = max(report.latest, month.Format("200601"))
 	}
 	if !found["default"] {
 		return report, errLogPartitionUnsafe
 	}
+	// Each archived month retains its replacement leaf. A hole between
+	// known months cannot be repaired by silently creating an empty one.
+	report.discontinuous = firstMonth == 0 || lastMonth-firstMonth+1 != len(found)-1
 	first := time.Unix(naturalMonthStartAt(now.Unix()), 0).In(UsageAnalyticsZone())
 	for offset := -3; offset <= 2; offset++ {
 		month := first.AddDate(0, offset, 0).Format("200601")
@@ -74,42 +88,37 @@ func InspectLogMonthCoverage(ctx context.Context, db *gorm.DB, now time.Time) (L
 	return report, err
 }
 
-// Only prebuild empty future months online. The explicit repair command can
-// move fallback rows for a missing month, but never reopens an archived month.
-func ensureLogMonth(ctx context.Context, db *gorm.DB, now time.Time, key string, offline bool, admit func() bool) error {
+// Extend only empty months beyond the horizon. A populated default partition requires offline review.
+func ensureLogMonth(ctx context.Context, db *gorm.DB, now time.Time, key string, admit func() bool) error {
 	at, err := time.ParseInLocation("200601", key, UsageAnalyticsZone())
 	if err != nil || at.Format("200601") != key || db.Dialector.Name() != "postgres" {
 		return ErrLogMonthGate
 	}
 	current := time.Unix(naturalMonthStartAt(now.Unix()), 0).In(UsageAnalyticsZone())
-	if at.Before(current.AddDate(0, -3, 0)) || at.After(current.AddDate(0, 2, 0)) || (!offline && !at.After(current)) {
+	if at.Before(current.AddDate(0, -3, 0)) || at.After(current.AddDate(0, 2, 0)) {
 		return ErrLogMonthGate
 	}
 	from, to := at.Unix(), at.AddDate(0, 1, 0).Unix()
 	// key has been parsed and round-tripped and contains only six digits.
 	name := "logs_month_" + key
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		timeout := "SET LOCAL statement_timeout='2s'"
-		if offline {
-			timeout = "SET LOCAL statement_timeout='30min'"
-		}
-		for _, stmt := range []string{"SET LOCAL search_path=public", "SET LOCAL lock_timeout='20ms'", timeout, "LOCK TABLE ONLY logs IN SHARE UPDATE EXCLUSIVE MODE NOWAIT"} {
+		for _, stmt := range []string{"SET LOCAL search_path=public", "SET LOCAL lock_timeout='20ms'", "SET LOCAL statement_timeout='2s'", "LOCK TABLE ONLY logs IN SHARE UPDATE EXCLUSIVE MODE NOWAIT"} {
 			if err := tx.Exec(stmt).Error; err != nil {
 				return err
 			}
 		}
-		schema, err := inspectLogMonthSource(tx)
+		schema, err := inspectActiveLogLayout(tx)
 		if err != nil {
 			return err
 		}
-		if !schema.Partitioned || !schema.Owner || !schema.Private || schema.InvalidIndexes != 0 || schema.UnsafeFeatures || !schema.Serial || offline && (schema.OtherClients != 0 || schema.Stages != 0) {
+		if !schema.Partitioned || !schema.Owner || !schema.Private || schema.InvalidIndexes != 0 || schema.UnsafeFeatures || !schema.Serial {
 			return ErrLogMonthGate
 		}
 		coverage, err := InspectLogMonthCoverage(ctx, tx, now)
 		if err != nil {
 			return err
 		}
-		if !coverage.Managed {
+		if !coverage.Managed || !at.After(current) && (coverage.Fallback || coverage.latest == "" || key <= coverage.latest) {
 			return ErrLogMonthGate
 		}
 		if !slices.Contains(coverage.Missing, key) {
@@ -118,67 +127,21 @@ func ensureLogMonth(ctx context.Context, db *gorm.DB, now time.Time, key string,
 		if err := tx.Exec(fmt.Sprintf("CREATE TABLE %s (LIKE logs INCLUDING ALL EXCLUDING IDENTITY, CHECK (created_at >= %d AND created_at < %d))", name, from, to)).Error; err != nil {
 			return err
 		}
-		if offline {
-			// Copy in bounded batches before fencing writers. The definitive
-			// rescan below also picks up late commits with smaller identities.
-			var last int64
-			for {
-				var ids []int64
-				if err := tx.Table("logs_month_fallback").Where("created_at>=? AND created_at<? AND id>?", from, to, last).Order("id").Limit(500).Pluck("id", &ids).Error; err != nil {
-					return err
-				}
-				if len(ids) == 0 {
-					break
-				}
-				upper := ids[len(ids)-1]
-				if err := tx.Exec("INSERT INTO "+name+" SELECT * FROM logs_month_fallback WHERE created_at>=? AND created_at<? AND id>? AND id<=?", from, to, last, upper).Error; err != nil {
-					return err
-				}
-				last = upper
-			}
-			if err := tx.Exec("LOCK TABLE ONLY logs, daily_report_stages IN SHARE MODE NOWAIT").Error; err != nil {
-				return err
-			}
-		}
-		if !offline && (admit == nil || !admit()) {
+		if admit == nil || !admit() {
 			return ErrDailyReportResourcePressure
 		}
 		if err := tx.Exec("LOCK TABLE logs_month_fallback IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
 			return err
 		}
-		if !offline {
-			if err := tx.Exec("SET LOCAL statement_timeout='100ms'").Error; err != nil {
-				return err
-			}
-			var conflict bool
-			if err := tx.Raw("SELECT EXISTS (SELECT FROM logs_month_fallback WHERE created_at>=? AND created_at<?)", from, to).Scan(&conflict).Error; err != nil {
-				return err
-			}
-			if conflict {
-				return ErrLogMonthGate
-			}
+		if err := tx.Exec("SET LOCAL statement_timeout='100ms'").Error; err != nil {
+			return err
 		}
-		if offline {
-			var inProgress bool
-			if err := tx.Raw("SELECT EXISTS(SELECT FROM daily_report_stages)").Scan(&inProgress).Error; err != nil {
-				return err
-			}
-			if inProgress {
-				return ErrLogMonthGate
-			}
-			if err := tx.Exec("INSERT INTO "+name+" SELECT * FROM logs_month_fallback WHERE created_at>=? AND created_at<? ON CONFLICT (id,created_at) DO NOTHING", from, to).Error; err != nil {
-				return err
-			}
-			var changed bool
-			if err := tx.Raw("SELECT EXISTS(SELECT FROM (SELECT * FROM logs_month_fallback WHERE created_at>=? AND created_at<?) a FULL JOIN "+name+" b USING(id,created_at) WHERE a.id IS NULL OR b.id IS NULL OR ROW(a.*) IS DISTINCT FROM ROW(b.*))", from, to).Scan(&changed).Error; err != nil {
-				return err
-			}
-			if changed {
-				return ErrLogMonthGate
-			}
-			if err := tx.Exec("DELETE FROM logs_month_fallback WHERE created_at>=? AND created_at<?", from, to).Error; err != nil {
-				return err
-			}
+		var conflict bool
+		if err := tx.Raw("SELECT EXISTS (SELECT FROM logs_month_fallback WHERE created_at>=? AND created_at<?)", from, to).Scan(&conflict).Error; err != nil {
+			return err
+		}
+		if conflict {
+			return ErrLogMonthGate
 		}
 		return tx.Exec(fmt.Sprintf("ALTER TABLE logs ATTACH PARTITION %s FOR VALUES FROM (%d) TO (%d)", name, from, to)).Error
 	})
@@ -191,14 +154,19 @@ func PrebuildLogMonths(ctx context.Context, now time.Time, admit func() bool) (L
 		return report, err
 	}
 	current := now.In(UsageAnalyticsZone()).Format("200601")
+	if report.Fallback || report.discontinuous || len(report.Missing) > 0 && report.Missing[0] <= current {
+		return report, ErrLogMonthGate
+	}
 	for _, key := range report.Missing {
-		if key <= current {
-			continue
-		}
 		if admit == nil || !admit() {
 			return report, ErrDailyReportResourcePressure
 		}
-		err := executeObservedDailyReportBatch(ctx, 2*time.Second, func(batch context.Context) error { return ensureLogMonth(batch, db, now, key, false, admit) })
+		const limit = 2 * time.Second
+		err := executeDailyReportBatch(context.WithValue(ctx, dailyReportBatchLimitKey{}, limit), func(batch context.Context) error {
+			batch, cancel := context.WithTimeout(batch, limit)
+			defer cancel()
+			return ensureLogMonth(batch, db, now, key, admit)
+		})
 		if err != nil {
 			return report, err
 		}
@@ -206,7 +174,7 @@ func PrebuildLogMonths(ctx context.Context, now time.Time, admit func() bool) (L
 	if len(report.Missing) > 0 {
 		report, err = InspectLogMonthCoverage(ctx, db, now)
 	}
-	if err == nil && (report.Fallback || len(report.Missing) > 0) {
+	if err == nil && (report.Fallback || report.discontinuous || len(report.Missing) > 0) {
 		err = ErrLogMonthGate
 	}
 	return report, err

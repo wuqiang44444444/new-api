@@ -18,7 +18,7 @@ func TestChannelBillingRoutesRequireAdministratorAndRetireURLNameWrites(t *testi
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.Create(&model.Channel{Id: 1, Name: "test channel"}).Error)
 	router := gin.New()
-	registerBillingReconciliationRoutes(router.Group("/api"))
+	registerConsumptionRoutes(router.Group("/api"))
 	for _, role := range []int{0, common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
 		pat := ""
 		if role > 0 {

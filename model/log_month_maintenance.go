@@ -25,13 +25,25 @@ type logMonthRange struct {
 type logMonthProgress func(string, any)
 
 func inspectLogMonthSource(tx *gorm.DB) (logMonthSource, error) {
+	s, err := inspectActiveLogLayout(tx)
+	if err != nil {
+		return s, err
+	}
+	err = tx.Raw(`SELECT to_regclass('logs_prior') IS NOT NULL`).Row().Scan(&s.Prior)
+	if err == nil && tx.Migrator().HasTable("daily_report_stages") {
+		err = tx.Table("daily_report_stages").Count(&s.Stages).Error
+	}
+	return s, err
+}
+
+func inspectActiveLogLayout(tx *gorm.DB) (logMonthSource, error) {
 	var s logMonthSource
 	err := tx.Raw(`SELECT current_setting('server_version_num')::int AS version,
  relkind='r' AS ordinary,relkind='p' AS partitioned, relowner=current_user::regrole AS owner,
  relacl IS NULL AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=c.oid AND attacl IS NOT NULL) AS private,
  pg_get_serial_sequence('logs','id')=CASE WHEN relkind='r' THEN 'public.logs_id_seq' ELSE 'public.logs_month_candidate_id_seq' END AS serial,
  EXISTS (SELECT FROM pg_constraint WHERE conrelid=c.oid AND contype='p' AND pg_get_constraintdef(oid)='PRIMARY KEY (id)') AS ready_id,
- to_regclass('logs_prior') IS NOT NULL AS prior, to_regclass('logs_month_candidate') IS NOT NULL AS candidate,
+ to_regclass('logs_month_candidate') IS NOT NULL AS candidate,
  relrowsecurity OR relforcerowsecurity OR relhasrules OR relhastriggers OR relispartition OR relpersistence<>'p' OR relreplident<>'d'
  OR EXISTS (SELECT FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped AND attgenerated<>'')
  OR EXISTS (SELECT FROM pg_publication_rel WHERE prrelid=c.oid)
@@ -39,7 +51,6 @@ func inspectLogMonthSource(tx *gorm.DB) (logMonthSource, error) {
  (SELECT count(*) FROM pg_depend d WHERE d.refclassid='pg_class'::regclass AND d.refobjid=c.oid AND d.deptype='n') AS dependencies,
  (SELECT count(*) FROM pg_index WHERE indrelid=c.oid) AS indexes,
  (SELECT count(*) FROM pg_index WHERE indrelid=c.oid AND (NOT indisvalid OR NOT indisready OR (indisunique AND NOT indisprimary) OR indexprs IS NOT NULL OR indpred IS NOT NULL OR EXISTS (SELECT FROM unnest(indoption) opt WHERE opt<>0))) AS invalid_indexes,
- (SELECT count(*) FROM daily_report_stages) AS stages,
  (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend' AND application_name<>'log_month_observer') AS other_clients
  FROM pg_class c WHERE c.oid='logs'::regclass`).Scan(&s).Error
 	return s, err
@@ -52,20 +63,14 @@ func MaintainLogMonths(ctx context.Context, db *gorm.DB, action string, progress
 	if db == nil || db.Dialector.Name() != "postgres" || progress == nil {
 		return ErrLogMonthGate
 	}
-	if action == "coverage" || strings.HasPrefix(action, "repair-") {
+	if action == "coverage" {
 		now := time.Now()
-		if action != "coverage" {
-			if err := ensureLogMonth(ctx, db, now, strings.TrimPrefix(action, "repair-"), true, nil); err != nil {
-				return err
-			}
-			progress("repair_committed", strings.TrimPrefix(action, "repair-"))
-		}
 		report, err := InspectLogMonthCoverage(ctx, db, now)
 		if err != nil {
 			return err
 		}
 		progress("coverage", report)
-		if !report.Managed || report.Fallback || len(report.Missing) > 0 {
+		if !report.Managed || report.discontinuous || report.Fallback || len(report.Missing) > 0 {
 			return ErrLogMonthGate
 		}
 		return nil
@@ -89,7 +94,7 @@ func MaintainLogMonths(ctx context.Context, db *gorm.DB, action string, progress
 			return err
 		}
 		if write {
-			if err := tx.Exec("LOCK TABLE logs, daily_report_stages IN SHARE MODE NOWAIT").Error; err != nil {
+			if err := tx.Exec("LOCK TABLE logs IN SHARE MODE NOWAIT").Error; err != nil {
 				return err
 			}
 		}
@@ -101,13 +106,10 @@ func MaintainLogMonths(ctx context.Context, db *gorm.DB, action string, progress
 		if write && (!s.Owner || !s.Private || !s.Serial || s.Stages+s.Dependencies+s.OtherClients+s.InvalidIndexes != 0 || s.Candidate || s.UnsafeFeatures) {
 			return fmt.Errorf("%w: clients, schema or pending reports", ErrLogMonthGate)
 		}
-		var r logMonthRange
-		if err := tx.Model(&Log{}).Select("COUNT(*) AS rows, MIN(created_at) AS first_at, MAX(created_at) AS last_at, MIN(id) AS min_id, MAX(id) AS max_id, COUNT(*) FILTER(WHERE created_at IS NULL OR created_at<=0 OR id<=0) AS invalid").Scan(&r).Error; err != nil {
-			return err
-		}
+		r, err := inventoryLogMonths(tx)
 		progress("inventory", r)
-		if r.Invalid != 0 || r.MaxID == math.MaxInt64 {
-			return ErrLogMonthGate
+		if err != nil {
+			return err
 		}
 		switch action {
 		case "inspect":
@@ -116,7 +118,7 @@ func MaintainLogMonths(ctx context.Context, db *gorm.DB, action string, progress
 			if !s.Ordinary || !s.ReadyID || s.Prior {
 				return ErrLogMonthGate
 			}
-			if err := buildOfflineLogMonths(ctx, tx, r, s.Indexes, progress); err != nil {
+			if err := buildOfflineLogMonths(ctx, tx, r, s.Indexes, progress, true); err != nil {
 				return err
 			}
 		case "rollback":
@@ -141,7 +143,20 @@ func MaintainLogMonths(ctx context.Context, db *gorm.DB, action string, progress
 	return err
 }
 
-func buildOfflineLogMonths(ctx context.Context, tx *gorm.DB, r logMonthRange, indexCount int64, progress logMonthProgress) error {
+func inventoryLogMonths(tx *gorm.DB) (logMonthRange, error) {
+	var r logMonthRange
+	if err := tx.Model(&Log{}).Select("COUNT(*) AS rows, MIN(created_at) AS first_at, MAX(created_at) AS last_at, MIN(id) AS min_id, MAX(id) AS max_id, COUNT(*) FILTER(WHERE created_at IS NULL OR created_at<=0 OR id<=0) AS invalid").Scan(&r).Error; err != nil {
+		return r, err
+	}
+	if r.Invalid != 0 || r.MaxID == math.MaxInt64 {
+		return r, fmt.Errorf("%w: invalid created_at, id or exhausted id", ErrLogMonthGate)
+	}
+	return r, nil
+}
+
+// countClients is false only for gateway startup, where instance ownership
+// and the startup advisory lock already exclude every log writer.
+func buildOfflineLogMonths(ctx context.Context, tx *gorm.DB, r logMonthRange, indexCount int64, progress logMonthProgress, countClients bool) error {
 	zone := UsageAnalyticsZone()
 	now := time.Now().In(zone)
 	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, zone)
@@ -200,39 +215,19 @@ func buildOfflineLogMonths(ctx context.Context, tx *gorm.DB, r logMonthRange, in
 		return err
 	}
 	progress("all_columns_equal", total)
-	// Recreate only ordinary btree indexes. Reject expressions, partial indexes,
-	// included columns and nonstandard sort semantics instead of losing them.
-	var indexes []struct{ Name, Columns string }
-	if err := tx.Raw(`SELECT c.relname AS name, string_agg(quote_ident(a.attname), ', ' ORDER BY k.pos) AS columns
- FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
- JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum,pos) ON true
- JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum
- WHERE i.indrelid='logs'::regclass AND NOT i.indisprimary AND am.amname='btree' AND i.indnkeyatts=i.indnatts
- GROUP BY c.relname,i.indexrelid
- HAVING bool_and(pg_get_indexdef(i.indexrelid,k.pos::int,true)=quote_ident(a.attname))`).Scan(&indexes).Error; err != nil {
+	indexes, err := buildLogCopyIndexes(tx, indexCount, progress)
+	if err != nil {
 		return err
-	}
-	if int64(len(indexes))+1 != indexCount {
-		return fmt.Errorf("%w: unsupported index", ErrLogMonthGate)
-	}
-	for i, idx := range indexes {
-		if len(idx.Name) > 55 || strings.Contains(idx.Columns, "?") {
-			return ErrLogMonthGate
-		}
-		ddl := "CREATE INDEX " + pgx.Identifier{"next_" + idx.Name}.Sanitize() + " ON logs_month_candidate (" + idx.Columns + ")"
-		if err := tx.Exec(ddl).Error; err != nil {
-			return err
-		}
-		progress("secondary_indexes", i+1)
 	}
 	if err := tx.Exec("ANALYZE logs_month_candidate").Error; err != nil {
 		return err
 	}
-	if err := fenceLogSwap(tx, "logs_month_candidate"); err != nil {
+	if err := fenceLogSwap(tx, "logs_month_candidate", countClients); err != nil {
 		return err
 	}
 	var high int64
-	if err := tx.Raw("SELECT GREATEST(?,pg_sequence_last_value(pg_get_serial_sequence('logs','id')::regclass))", r.MaxID).Scan(&high).Error; err != nil {
+	// Never move the sequence backward, even when it was set but not called.
+	if err := tx.Raw("SELECT GREATEST(?,last_value-CASE WHEN is_called THEN 0 ELSE 1 END) FROM logs_id_seq", r.MaxID).Scan(&high).Error; err != nil {
 		return err
 	}
 	if high >= math.MaxInt64 {
@@ -264,9 +259,20 @@ func swapLogIndexNames(tx *gorm.DB, name, aside, restore string) error {
 	return tx.Exec("ALTER INDEX " + pgx.Identifier{restore + name}.Sanitize() + " RENAME TO " + q).Error
 }
 
-func fenceLogSwap(tx *gorm.DB, other string) error {
+func fenceLogSwap(tx *gorm.DB, other string, countClients bool) error {
 	if err := tx.Exec("LOCK TABLE logs, " + pgx.Identifier{other}.Sanitize() + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
 		return err
+	}
+	if !countClients {
+		// A view may have been created while the gateway copied the logs.
+		layout, err := inspectActiveLogLayout(tx)
+		if err != nil {
+			return err
+		}
+		if layout.Dependencies != 0 {
+			return ErrLogMonthGate
+		}
+		return nil
 	}
 	// Do not reuse a pg_stat_activity snapshot acquired during preflight.
 	if err := tx.Exec("SELECT pg_stat_clear_snapshot()").Error; err != nil {
@@ -369,7 +375,7 @@ func checkLogMonthLayout(tx *gorm.DB, r logMonthRange, indexes int64, progress l
 // Bring back all post-cutover writes, including late arrivals in older months.
 // Abort on any conflicting or missing original; never discard either copy.
 func restorePriorLogs(tx *gorm.DB, r logMonthRange, progress logMonthProgress) error {
-	if err := fenceLogSwap(tx, "logs_prior"); err != nil {
+	if err := fenceLogSwap(tx, "logs_prior", true); err != nil {
 		return err
 	}
 	var serial string
@@ -411,4 +417,37 @@ func restorePriorLogs(tx *gorm.DB, r logMonthRange, progress logMonthProgress) e
 		return err
 	}
 	return tx.Exec("ALTER TABLE logs_prior RENAME TO logs").Error
+}
+
+type logCopyIndex struct{ Name, Columns string }
+
+func buildLogCopyIndexes(tx *gorm.DB, indexCount int64, progress logMonthProgress) ([]logCopyIndex, error) {
+	// Recreate only ordinary btree indexes. Reject expressions, partial indexes,
+	// included columns and nonstandard sort semantics instead of losing them.
+	var indexes []logCopyIndex
+	if err := tx.Raw(`SELECT c.relname AS name, string_agg(quote_ident(a.attname), ', ' ORDER BY k.pos) AS columns
+ FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
+ JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum,pos) ON true
+ JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum
+ WHERE i.indrelid='logs'::regclass AND NOT i.indisprimary AND am.amname='btree' AND i.indnkeyatts=i.indnatts
+ GROUP BY c.relname,i.indexrelid
+ HAVING bool_and(pg_get_indexdef(i.indexrelid,k.pos::int,true)=quote_ident(a.attname))`).Scan(&indexes).Error; err != nil {
+		return nil, err
+	}
+	if int64(len(indexes))+1 != indexCount {
+		return nil, fmt.Errorf("%w: unsupported index", ErrLogMonthGate)
+	}
+	for i, idx := range indexes {
+		if len(idx.Name) > 55 || strings.Contains(idx.Columns, "?") {
+			return nil, ErrLogMonthGate
+		}
+		ddl := "CREATE INDEX " + pgx.Identifier{"next_" + idx.Name}.Sanitize() + " ON logs_month_candidate (" + idx.Columns + ")"
+		if err := tx.Exec(ddl).Error; err != nil {
+			return nil, err
+		}
+		if progress != nil {
+			progress("secondary_indexes", i+1)
+		}
+	}
+	return indexes, nil
 }

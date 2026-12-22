@@ -107,3 +107,26 @@ func TestUsageLogConsoleStatisticsRedactDatabaseErrors(t *testing.T) {
 		assert.NotContains(t, reply, "data")
 	}
 }
+
+func TestUsageLogConsoleStatisticsDeadlines(t *testing.T) {
+	db, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	var deadline time.Time
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("read_deadline", func(q *gorm.DB) {
+		deadline, _ = q.Statement.Context.Deadline()
+	}))
+	for _, tc := range []struct {
+		query  string
+		budget time.Duration
+	}{
+		{"mode=summary&resolved_log_range=true&start_timestamp=100&end_timestamp=200", time.Minute},
+		{"mode=rate", 3 * time.Second},
+	} {
+		start := time.Now()
+		reply := callLogHandler(t, GetAdminUsageLogConsoleStatistics, 1, common.RoleAdminUser, tc.query)[0]
+		require.Equal(t, true, reply["success"])
+		assert.False(t, deadline.Before(start.Add(tc.budget)))
+		assert.False(t, deadline.After(time.Now().Add(tc.budget)))
+	}
+}

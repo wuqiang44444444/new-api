@@ -1,7 +1,7 @@
 ---
 page-id: videos-seedance-v
 kind: api-reference
-last-verified: 2026-11-13
+last-verified: 2026-12-20
 operations:
   - listModelArkVideoModels
   - retrieveModel
@@ -63,7 +63,7 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 | `execution_expires_after` | 整数 3600–259200 秒 | 172800 秒 |
 | `tools` | 对象数组，目前每项只允许 `{"type":"web_search"}` | 不设置 |
 | `safety_identifier` | 最多 64 个字符 | 不设置 |
-| `draft` | 布尔值，`true` 请求样片 | `false` |
+| `draft` | 模型参数表发布时，布尔值 `true` 请求样片 | `false` |
 
 如果目录列出 `edit`、智能时长和自适应画幅，可使用一个角色为 `reference_video` 的视频，指定
 `omni_reference_task_type="edit"`、`duration=-1` 和 `ratio="adaptive"`。
@@ -83,7 +83,8 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 
 ## 样片模式
 
-使用 `draft: true` 请求 480p 样片。成功后，使用同一客户模型和本站样片任务 ID 请求成片，
+确认当前模型参数表发布 `draft`、且 `content_types` 发布 `draft_task` 后，使用 `draft: true`
+请求样片。省略分辨率时使用 480p。成功后，使用同一客户模型和本站样片任务 ID 请求成片，
 例如指定 `1080p`。请求格式及计费规则见 [ModelArk V3 样片模式](api-reference/videos/modelark#样片模式)。
 
 ## 媒体与组合限制

@@ -58,7 +58,6 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/auth/refresh",
 	"POST /api/user/auth/logout",
 	// Native ZIP download authenticates with the session-bound download ticket.
-	"GET /api/billing/exports/:job_id/archive.zip",
 
 	// Payment callbacks.
 	"POST /api/stripe/webhook",
@@ -133,20 +132,21 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		assert.True(t, panel[key], "declared route %s is not a registered panel route", key)
 	}
 	for key, scope := range map[string]string{
-		"GET /api/option/mail/preferences":                      "option:read",
-		"PUT /api/option/mail/preferences":                      "option:write",
-		"GET /api/billing/admin/customer-statement-export-days": "billing:read",
-		"GET /api/billing/exports/:job_id/share-link":           "usage:read",
-		"POST /api/billing/exports/:job_id/share-archive":       "usage:read",
+		"GET /api/option/mail/preferences":        "option:read",
+		"PUT /api/option/mail/preferences":        "option:write",
+		"POST /api/billing/admin/reports/rebuild": "billing:write",
+		"GET /api/billing/admin/consumption":      "billing:read",
+		"GET /api/billing/consumption":            "usage:read",
+		"POST /api/billing/consumption/exports":   "usage:read",
 	} {
 		rule, ok := middleware.AccessTokenRouteRule(key)
 		require.True(t, ok, key)
 		assert.Equal(t, "scope", rule.Kind(), key)
 		assert.Equal(t, scope, rule.Scope(), key)
 	}
-	archive, ok := middleware.AccessTokenRouteRule("POST /api/billing/exports/:job_id/archive.zip")
-	require.True(t, ok)
-	assert.Equal(t, "session", archive.Kind())
+	for _, old := range []string{"POST /api/billing/exports/:job_id/archive.zip", "GET /api/usage/admin/customers", "GET /api/billing/statement/self"} {
+		assert.False(t, registered[old], old)
+	}
 
 	permissionRoutes := map[string]authz.Permission{}
 	for _, route := range channelPermissionRoutes {

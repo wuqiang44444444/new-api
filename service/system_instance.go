@@ -25,6 +25,7 @@ var systemInstanceReporterOnce sync.Once
 var systemInstanceReportMu sync.Mutex
 
 type SystemInstanceInfo struct {
+	Consumption      int                              `json:"consumption"`
 	SchemaVersion    int                              `json:"schema_version"`
 	Node             common.NodeIdentity              `json:"node"`
 	Role             SystemInstanceRoleInfo           `json:"role"`
@@ -102,6 +103,7 @@ func ReportCurrentSystemInstance() error {
 	foreground := common.CurrentReportForeground()
 	info := SystemInstanceInfo{
 		SchemaVersion: 1,
+		Consumption:   2,
 		Node:          identity,
 		Role: SystemInstanceRoleInfo{
 			IsMaster: common.IsMasterNode,

@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 
 	"github.com/stretchr/testify/assert"
@@ -43,7 +44,7 @@ func TestAppendBillingStatementSnapshotIsAdminOnlyAndFrozen(t *testing.T) {
 func TestAppendBillingStatementSnapshotFallsBackToOriginIdentity(t *testing.T) {
 	other := model.NewLogOther()
 	other.SetPublic("model_price", float64(0))
-	appendBillingStatementIdentitySnapshot(other, "same-model", "")
+	appendBillingStatementIdentitySnapshotWithMode(other, "same-model", "", "")
 
 	adminInfo := other.Snapshot()["admin_info"].(map[string]interface{})
 	snapshot := adminInfo["statement_snapshot"].(map[string]interface{})
@@ -63,4 +64,15 @@ func TestAppendPerCallBillingStatementSnapshotDoesNotDependOnFixedPrice(t *testi
 	snapshot := adminInfo["statement_snapshot"].(map[string]interface{})
 	assert.Equal(t, "task-model", snapshot["provider_model"])
 	assert.Equal(t, "per_call", snapshot["billing_mode"])
+}
+
+func TestExpressionStatementDoesNotAddConversion(t *testing.T) {
+	other := model.NewLogOther()
+	other.SetPublic("expr_b64", "cCAqIDI=")
+	info := &relaycommon.RelayInfo{OriginModelName: "m", TieredBillingSnapshot: &billingexpr.BillingSnapshot{ExprString: "p * 2", QuotaPerUnit: 123456}}
+	appendBillingStatementSnapshot(info, other)
+	snapshot := other.Snapshot()["admin_info"].(map[string]any)["statement_snapshot"].(map[string]any)
+	assert.NotContains(t, snapshot, "quota_per_unit")
+	assert.Equal(t, "cCAqIDI=", snapshot["expr_b64"])
+	assert.NotContains(t, other.Snapshot(), "quota_per_unit")
 }

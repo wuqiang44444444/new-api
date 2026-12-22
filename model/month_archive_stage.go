@@ -218,25 +218,21 @@ func stageArchiveMonth(ctx context.Context, pg *gorm.DB, path string, r monthArc
 		return a, errArchiveIntegrity
 	}
 	if a.Dataset == "billing" {
-		// Keep every generation, including retired versions referenced by exports.
+		// Keep every generation referenced by exports.
 		// The online metadata remains the source of authorization.
 		save := func(dst *gorm.DB) error {
 			w := archiveMonthWriter{db: dst, receipt: &a, digest: h}
 			ids := pg.Model(&billingReportGeneration{}).Select("id").Where("month_start=?", a.Month)
-			versions := pg.Model(&BillingStatementVersion{}).Select("id").Where("period_start=?", a.Month)
 			for _, p := range []struct {
 				kind string
 				q    *gorm.DB
 			}{
 				{"head", pg.Model(&billingReportHead{}).Where("start>=? AND start<?", a.Month, end).Order("start")},
 				{"generation", pg.Model(&billingReportGeneration{}).Where("month_start=?", a.Month).Order("start,id")},
+				{"day_part", pg.Model(&billingReportDayPart{}).Where("generation IN (?)", ids).Order("generation")},
 				{"customer", pg.Model(&billingReportCustomerDay{}).Where("generation IN (?)", ids).Order("generation,user_id")},
 				{"upstream", pg.Model(&billingReportUpstreamDay{}).Where("generation IN (?)", ids).Order("generation,channel_id")},
 				{"payload", pg.Model(&dailyReportPayloadPart{}).Where("generation IN (?)", ids).Order("generation,kind,scope_id,part")},
-				{"month", pg.Model(&BillingStatementMonth{}).Where("period_start=?", a.Month).Order("id")},
-				{"version", pg.Model(&BillingStatementVersion{}).Where("period_start=?", a.Month).Order("id")},
-				{"frozen", pg.Model(&BillingStatementVersionLine{}).Where("version_id IN (?)", versions).Order("version_id,sequence")},
-				{"artifact", pg.Model(&BillingStatementArtifact{}).Where("version_id IN (?) AND staged=?", versions, false).Order("id")},
 			} {
 				if err := executeDailyReportBatch(ctx, func(batch context.Context) error { return w.copyMetadata(p.kind, p.q.WithContext(batch)) }); err != nil {
 					return err
@@ -273,14 +269,11 @@ func stageArchiveMonth(ctx context.Context, pg *gorm.DB, path string, r monthArc
 
 // Reconcile signed amounts and cardinality from the physical source alone.
 // Online corrections in a replacement leaf can never compensate for a missing
-// archived row. Use independent narrow pages, including before physical DROP.
+// archived row. Use independent narrow pages, before detaching the source.
 func reconcileArchiveSource(ctx context.Context, pg *gorm.DB, r monthArchiveRoute) error {
 	_, leaf, err := archivePartition(r.Dataset, r.Month)
 	if err != nil {
 		return err
-	}
-	if r.State == "detached" {
-		leaf += "_sealed"
 	}
 	var cursor struct {
 		ID, At, Charge int64
@@ -343,7 +336,7 @@ func reconcileArchiveSource(ctx context.Context, pg *gorm.DB, r monthArchiveRout
 // Yield between file batches too. The shared admission gate observes live
 // settlement latency even during a long local digest scan.
 func archiveIOPause(ctx context.Context) error {
-	if _, ok := ctx.Value(dailyReportBatchExecutorKey{}).(func(context.Context, bool, func(context.Context) error) error); !ok {
+	if _, ok := ctx.Value(dailyReportBatchExecutorKey{}).(func(context.Context, func(context.Context) error) error); !ok {
 		return ctx.Err()
 	}
 	if err := executeDailyReportBatch(ctx, func(batch context.Context) error { return batch.Err() }); err != nil {
@@ -385,6 +378,10 @@ func completeArchiveRounds(routes []monthArchiveRoute) bool {
 // Only the private, unpublished round can be discarded. Recheck ownership
 // per page. Never hold a route row across a whole month of SQLite deletes.
 func discardDirtyArchive(ctx context.Context, pg *gorm.DB, path string, r monthArchiveRoute) error {
+	parent, leaf, err := archivePartition(r.Dataset, r.Month)
+	if err != nil {
+		return err
+	}
 	cold, closeCold, err := openMonthArchive(path, true)
 	if err != nil {
 		return err
@@ -403,7 +400,16 @@ func discardDirtyArchive(ctx context.Context, pg *gorm.DB, path string, r monthA
 				if err := lockForUpdate(tx).Where("month=? AND dataset=? AND state='copying' AND source_oid=? AND changed", r.Month, r.Dataset, r.SourceOID).Take(&current).Error; err != nil {
 					return err
 				}
+				var guarded bool
+				if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=to_regclass(?) AND c.oid=to_regclass(?) AND c.oid=? AND "+archiveGuardsSQL+")", "public."+parent, "public."+leaf, r.SourceOID).Scan(&guarded).Error; err != nil {
+					return err
+				}
+				if !guarded || current.DetachedAt != 0 || current.Digest != "" {
+					return errArchiveIntegrity
+				}
 				if err := cold.WithContext(batch).Transaction(func(db *gorm.DB) error {
+					// Only an unpublished draft with its original, guarded
+					// partition still attached can be invalidated.
 					if err := db.Where("month=? AND dataset=?", r.Month, r.Dataset).Delete(&ArchiveReceipt{}).Error; err != nil {
 						return err
 					}

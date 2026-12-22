@@ -133,6 +133,7 @@ func (s *Store) SyncSnapshot(ctx context.Context, rows []model.TaskPlugin) error
 		active, activeID = entry, row.Id
 	}
 	s.mu.Lock()
+	activeChanged := s.active != active
 	s.active, s.activeID = active, activeID
 	if len(syncErrors) > 0 {
 		s.syncErrors = syncErrors
@@ -140,6 +141,9 @@ func (s *Store) SyncSnapshot(ctx context.Context, rows []model.TaskPlugin) error
 		s.syncErrors = nil
 	}
 	s.mu.Unlock()
+	if activeChanged {
+		model.InvalidatePricingCache()
+	}
 	return nil
 }
 
@@ -205,6 +209,21 @@ func (s *Store) ActiveEntryFor(protocol dto.VideoUpstreamProtocol) (*CompiledVer
 		return nil, ErrUnavailable
 	}
 	return active, nil
+}
+
+// ManagementEntry lets an administrator repair a configuration when
+// activation was blocked before the runtime snapshot could be installed.
+// Always validate the published row. Never change request admission here.
+func (s *Store) ManagementEntry(protocol dto.VideoUpstreamProtocol) (*CompiledVersion, error) {
+	row, err := model.GetTaskPluginVersion(pluginruntime.SeedancePluginKey, "")
+	if err != nil || !row.Active || !row.Enabled {
+		return nil, ErrUnavailable
+	}
+	entry, err := s.compileRow(row, true)
+	if err != nil || !seedanceInfoDeclaresProtocol(entry.Info, string(protocol)) {
+		return nil, ErrUnavailable
+	}
+	return entry, nil
 }
 
 // ResolveVersion compiles (or reuses) the exact plugin version frozen on a

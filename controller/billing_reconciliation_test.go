@@ -1,55 +1,15 @@
 package controller
 
 import (
-	"fmt"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
-
-func TestParseBillingReconciliationPeriodRequiresShanghaiNaturalMonth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	location := time.FixedZone("Asia/Shanghai", 8*60*60)
-	start := time.Date(2026, time.August, 1, 0, 0, 0, 0, location).Unix()
-	end := time.Date(2026, time.September, 1, 0, 0, 0, 0, location).Unix() - 1
-
-	context, _ := gin.CreateTestContext(httptest.NewRecorder())
-	context.Request = httptest.NewRequest("GET", fmt.Sprintf("/?start_timestamp=%d&end_timestamp=%d", start, end), nil)
-	period, ok := parseBillingReconciliationPeriod(context)
-	require.True(t, ok)
-	assert.Equal(t, start, period.StartTimestamp)
-	assert.Equal(t, end, period.EndTimestamp)
-	assert.Equal(t, "Asia/Shanghai", period.Timezone)
-
-	invalidContext, _ := gin.CreateTestContext(httptest.NewRecorder())
-	invalidContext.Request = httptest.NewRequest("GET", fmt.Sprintf("/?start_timestamp=%d&end_timestamp=%d", start+24*60*60, end), nil)
-	_, ok = parseBillingReconciliationPeriod(invalidContext)
-	assert.False(t, ok)
-}
 
 func TestValidProviderBillingPeriodOnlyAcceptsNaturalMonthStarts(t *testing.T) {
 	august := time.Date(2026, time.August, 1, 0, 0, 0, 0, billingSettlementLocation).Unix()
 	assert.True(t, validProviderBillingPeriod(august))
 	assert.False(t, validProviderBillingPeriod(0))
 	assert.False(t, validProviderBillingPeriod(august+1))
-}
-
-func TestBillingStatementFiltersAcceptDurationAndRejectUnsupportedModes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	for _, mode := range []string{"per_second", "duration_and_count", "token", "per_call", "unknown", "invalid"} {
-		context, _ := gin.CreateTestContext(httptest.NewRecorder())
-		context.Request = httptest.NewRequest("GET", "/?billing_mode="+mode, nil)
-		_, got, ok := parseBillingReconciliationModelFilters(context)
-		assert.Equal(t, mode != "invalid", ok)
-		if ok {
-			assert.Equal(t, mode, got)
-		}
-	}
-	period := time.Date(2026, time.September, 1, 0, 0, 0, 0, billingSettlementLocation).Unix()
-	assert.True(t, validProviderBillingPeriod(period))
-	assert.False(t, validProviderBillingPeriod(period+60))
 }

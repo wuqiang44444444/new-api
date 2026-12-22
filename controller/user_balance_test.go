@@ -30,7 +30,10 @@ func TestGetUserBalanceReturnsWalletUSDAtFullPrecision(t *testing.T) {
 		Group:    "default",
 	}
 	require.NoError(t, db.Create(&user).Error)
+	key := seedToken(t, db, user.Id, "balance", "wallet-balance-fixture")
+	require.NoError(t, db.Model(key).Update("allow_user_quota_query", true).Error)
 	context, recorder := newAuthenticatedContext(t, http.MethodGet, "/api/user/balance", nil, user.Id)
+	context.Set("token_id", key.Id)
 
 	GetUserBalance(context)
 
@@ -56,7 +59,10 @@ func TestGetUserBalanceClampsNegativeWalletToZero(t *testing.T) {
 		Group:    "default",
 	}
 	require.NoError(t, db.Create(&user).Error)
+	key := seedToken(t, db, user.Id, "balance", "negative-wallet-fixture")
+	require.NoError(t, db.Model(key).Update("allow_user_quota_query", true).Error)
 	context, recorder := newAuthenticatedContext(t, http.MethodGet, "/api/user/balance", nil, user.Id)
+	context.Set("token_id", key.Id)
 
 	GetUserBalance(context)
 

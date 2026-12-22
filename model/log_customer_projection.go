@@ -6,5 +6,5 @@ func projectCustomerLog(log *Log) {
 	log.ChannelId = 0
 	log.ChannelName = ""
 	log.UpstreamRequestId = ""
-	log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
+	log.formatForViewer(logOtherVisibilityUser)
 }

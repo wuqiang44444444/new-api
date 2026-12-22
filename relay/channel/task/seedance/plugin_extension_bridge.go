@@ -131,7 +131,13 @@ func (a *TaskAdaptor) convertSeedanceCreate(c *gin.Context, info *relaycommon.Re
 		providerRequest = &requestCopy
 	}
 	var images []*videoImage
-	if configuration.VideoImageAssetProtocol(string(a.protocol)) != "" {
+	if configuration.AllowsJDReferencePair(string(a.protocol)) && directJDReferencePair(info, upstreamModel, contract.ModelArk) {
+		for _, item := range contract.ModelArk.Content {
+			if item.Type == "image_url" && service.ValidateVideoImageSource(c.Request.Context(), item.ImageURL.URL) != nil {
+				return nil, relaycommon.NewVideoContractError("invalid_video_parameter", "invalid image source")
+			}
+		}
+	} else if configuration.VideoImageAssetProtocol(string(a.protocol)) != "" {
 		providerRequest, images, err = videoImagePlaceholders(c, providerRequest, contract.ModelArk)
 		if err != nil {
 			return nil, err
@@ -580,6 +586,9 @@ func normalizeSeedanceVideoTaskResponse(
 		normalized, err := decodeOfficialPluginObservation(result, expectedTaskID, plugin.Meta.APIVersion, protocol)
 		if err != nil {
 			return nil, err
+		}
+		if protocol == dto.VideoUpstreamProtocolModelArkV3Compatible {
+			return compatibleObservation(body, task.Properties.OriginModelName)
 		}
 		if protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 {
 			return normalizeJDCloudObservation(body, task)

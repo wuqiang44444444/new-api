@@ -4009,34 +4009,47 @@
       "get": {
         "summary": "获取令牌使用情况",
         "deprecated": false,
-        "description": "🔑 需要令牌认证（TokenAuth）",
+        "description": "使用 Bearer 模型 API Key 查询该 Key 的额度，允许运行时已过期或额度已耗尽的 Key。仅在该 Key 的 allow_user_quota_query 打开时返回 data.user_quota（账户剩余和累计使用额度）。",
         "tags": [
           "令牌管理"
         ],
-        "parameters": [
-          {
-            "name": "Authorization",
-            "in": "header",
-            "description": "",
-            "required": false,
-            "example": "",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
-            "description": "成功",
-            "headers": {}
+            "description": "成功时返回 code: true、message: ok 和 data。读取失败时可能返回 success: false 及 message。",
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": true,
+                  "message": "ok",
+                  "data": {
+                    "object": "token_usage",
+                    "name": "example",
+                    "total_granted": 2000,
+                    "total_used": 400,
+                    "total_available": 1600,
+                    "unlimited_quota": false,
+                    "model_limits": {},
+                    "model_limits_enabled": false,
+                    "expires_at": 0,
+                    "user_quota": {
+                      "total_available": 12500,
+                      "total_used": 2500
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "API Key 缺失、无效或已停用。"
+          },
+          "403": {
+            "description": "账户不可用或 IP 不在 Key 的白名单内。"
           }
         },
         "security": [
           {
-            "Combination343": []
-          },
-          {
-            "Combination1243": []
+            "ModelAPIKey": []
           }
         ]
       }
@@ -5598,6 +5611,11 @@
       }
     },
     "securitySchemes": {
+      "ModelAPIKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "在 Authorization 中使用 Bearer 模型 API Key。"
+      },
       "SessionAuth1": {
         "type": "apiKey",
         "in": "cookie",

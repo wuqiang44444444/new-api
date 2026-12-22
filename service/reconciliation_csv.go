@@ -80,20 +80,6 @@ func csvNotes(notes ...string) string {
 	return strings.Join(present, " | ")
 }
 
-func csvReportCoverage(language string, coverage *model.BillingExportCoverage) string {
-	if coverage == nil || (coverage.PublishedDays >= coverage.ExpectedDays && coverage.IncompleteDays == 0 && coverage.EstimatedAt == 0) {
-		return ""
-	}
-	note := fmt.Sprintf(csvText(language, "Partial coverage: %d/%d published days", "部分覆盖，已发布 %d/%d 天"), coverage.PublishedDays, coverage.ExpectedDays)
-	if coverage.IncompleteDays > 0 {
-		note = csvNotes(note, fmt.Sprintf(csvText(language, "%d incomplete published days", "%d 天覆盖不完整"), coverage.IncompleteDays))
-	}
-	if coverage.EstimatedAt > 0 {
-		note = csvNotes(note, csvText(language, "Provisional as of ", "阶段性数据截至 ")+formatExportTimestamp(coverage.EstimatedAt))
-	}
-	return note
-}
-
 func csvCacheWrites(language string, writes *model.BillingCacheWrites, total int64) ([4]string, string) {
 	var cells [4]string
 	if writes != nil {
@@ -127,30 +113,6 @@ var adminUsageRecordColumns = []reconciliationCSVColumn{
 	{key: "contract_expected_amount", zh: "任务合同应收"}, {key: "contract_actual_amount", zh: "任务实际扣款"}, {key: "contract_delta_amount", zh: "任务扣款差额"},
 	{key: "field_version", zh: "字段版本"}, {key: "job_id", zh: "导出任务 ID"}, {key: "currency", zh: "币种"},
 	{key: "quota_per_unit", zh: "单位金额对应额度"}, {key: "currency_rate", zh: "汇率"},
-}
-
-var customerSummaryColumns = []reconciliationCSVColumn{
-	{"api_key_name", "API Key", "令牌"}, {"model", "Model", "模型"}, {"billing_mode", "Billing mode", "计费方式"},
-	{"net_amount", "Net booked amount", "实际入账净额"}, {"gross_amount", "Gross charges", "累计扣减"}, {"refund_amount", "Refund amount", "累计退回"},
-	{"original_amount", "List price", "原价"}, {"discount_amount", "Savings", "优惠"},
-	{"requests", "Counted requests", "计入请求数"}, {"billable_calls", "Billable calls", "计费次数"}, {"refunded_calls", "Refunded calls", "退款次数"},
-	{"input_tokens", "Input tokens", "输入 Token"}, {"output_tokens", "Output tokens", "输出 Token"}, {"cache_read_tokens", "Cache read tokens", "缓存读取 Token"},
-	csvCacheWriteColumns[0], csvCacheWriteColumns[1], csvCacheWriteColumns[2], csvCacheWriteColumns[3],
-	{"billable_images", "Billable images", "计费张数"}, {"billable_seconds", "Billable seconds", "计费秒数"}, {"notes", "Reconciliation notes", "对账说明"},
-}
-
-func csvMissingOriginal(language, original string) string {
-	if original == "" {
-		return csvText(language, "Verified list price is incomplete", "原价证据不完整")
-	}
-	return ""
-}
-
-func csvCountNote(language string, count int64, en, zh string) string {
-	if count == 0 {
-		return ""
-	}
-	return fmt.Sprintf(csvText(language, en, zh), count)
 }
 
 func csvDurationNote(language string, quantities map[string]decimal.Decimal) string {

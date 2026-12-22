@@ -8,7 +8,7 @@ LOG_DIR="$ROOT_DIR/logs"
 # Default development ports; callers can override them explicitly.
 FRONTEND_PORT="${FRONTEND_PORT:-3500}"
 BACKEND_PORT="${BACKEND_PORT:-3501}"
-# The first ordinary startup may copy both report tables before serving.
+# Preparing an unpartitioned log store can take longer than a regular boot.
 backend_timeout="${STARTUP_TIMEOUT:-1800}"
 STARTUP_TIMEOUT="${STARTUP_TIMEOUT:-300}"
 DEV_TLS_DIR="$FRONTEND_DIR/.tls.local"
@@ -42,33 +42,34 @@ prepare_frontend() {
   fi
 }
 
-# Stops any process listening on the port, then waits for the port to be freed.
-# Fails only when the port cannot be freed.
-stop_port_occupiers() {
-  local port="$1" pids pid
-  pids=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
-  if [[ -z "$pids" ]]; then
-    return 0
+release_dev_ports() {
+  local ports="$BACKEND_PORT,$FRONTEND_PORT" pids pid deadline
+  pids=$(lsof -nP -tiTCP:"$ports" -sTCP:LISTEN 2>/dev/null || true)
+  [[ -n "$pids" ]] || return 0
+  if [[ ! -t 0 ]]; then
+    echo "开发端口（${ports}）已被占用，非终端启动已退出，原进程保持运行。" >&2
+    return 1
   fi
+
+  # Snapshot both ports together. Never escalate to a new listener.
   for pid in $pids; do
-    echo "端口 $port 被占用：PID ${pid}（$(ps -p "$pid" -o command= 2>/dev/null || true)），正在停止。"
+    echo "正在停止开发端口（${ports}）上的原监听进程 PID ${pid}。"
+    kill -TERM "$pid" 2>/dev/null || true
   done
-  # shellcheck disable=SC2086 # Intentional word splitting of the PID list.
-  kill -TERM $pids 2>/dev/null || true
-  local deadline=$((SECONDS + 5))
+  deadline=$((SECONDS + 5))
   while (( SECONDS < deadline )); do
-    pids=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
-    if [[ -z "$pids" ]]; then
-      return 0
-    fi
+    lsof -nP -tiTCP:"$ports" -sTCP:LISTEN >/dev/null 2>&1 || return 0
     sleep 0.2
   done
-  echo "占用进程未响应 SIGTERM，强制停止。"
-  # shellcheck disable=SC2086 # Intentional word splitting of the PID list.
-  kill -KILL $pids 2>/dev/null || true
+  for pid in $pids; do
+    if lsof -nP -a -p "$pid" -tiTCP:"$ports" -sTCP:LISTEN >/dev/null 2>&1; then
+      echo "原监听进程 PID $pid 未响应 SIGTERM，正在强制停止。"
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
   sleep 0.5
-  if lsof -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "端口 $port 仍被占用，无法自动释放，请手动处理。" >&2
+  if lsof -nP -tiTCP:"$ports" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "开发端口（${ports}）仍被占用，本次启动已退出。" >&2
     return 1
   fi
 }
@@ -157,15 +158,36 @@ fi
 postgres_service=postgres
 postgres_database=yuan_gateway_dev
 postgres_application=yuan-gateway-dev
-if [[ $# == 1 && "$1" == cn ]]; then
+backend_build_tags=yuan_gateway_local_dev
+cn_mode=false
+fast_reports=false
+for arg in "$@"; do
+  case "$arg" in
+    cn)
+      if [[ "$cn_mode" == false ]]; then
+        cn_mode=true
+        continue
+      fi
+      ;;
+    --fast-reports)
+      if [[ "$fast_reports" == false ]]; then
+        fast_reports=true
+        continue
+      fi
+      ;;
+  esac
+  echo "用法：./start.sh [cn] [--fast-reports]，或 ./start.sh --redis-only" >&2
+  exit 1
+done
+if [[ "$cn_mode" == true ]]; then
   backend_timeout=$STARTUP_TIMEOUT
   postgres_service=postgres-cn
   postgres_database=yuan_gateway_dev_cn
   postgres_application=yuan-gateway-dev-cn
   export MONTH_ARCHIVE_PATH="${MONTH_ARCHIVE_PATH:-$ROOT_DIR/data/cn-history/months.sqlite}"
-elif (( $# != 0 )); then
-  echo "用法：./start.sh [cn | --redis-only]" >&2
-  exit 1
+fi
+if [[ "$fast_reports" == true ]]; then
+  backend_build_tags+=,yuan_gateway_fast_reports
 fi
 
 require_command bun
@@ -201,7 +223,7 @@ if [[ "${LOCAL_DEV_HTTPS:-0}" == 1 ]]; then
   fi
 fi
 
-# Select the development database from its Compose service before stopping either app.
+# Select the development database from its Compose service before launching either app.
 dev_compose=(docker compose -p yuan-gateway -f "$ROOT_DIR/docker-compose.dev.yml")
 if [[ -f "$ROOT_DIR/.env" ]]; then
   dev_compose+=(--env-file "$ROOT_DIR/.env")
@@ -238,10 +260,8 @@ BACKEND_LOG="$RUN_LOG_DIR/backend.log"
 FRONTEND_LOG="$RUN_LOG_DIR/frontend.log"
 echo "本次启动日志目录：$RUN_LOG_DIR"
 
-# Validate the complete configuration before stopping either running service.
-for port in "$BACKEND_PORT" "$FRONTEND_PORT"; do
-  stop_port_occupiers "$port"
-done
+# Validate the configuration and database before replacing either service.
+release_dev_ports
 
 # Bash can report signal exits between cleanup commands when job control is on.
 trap 'cleanup 2>/dev/null' EXIT
@@ -252,10 +272,13 @@ set -m
 prepare_frontend
 
 echo "正在启动后端，端口：$BACKEND_PORT"
+if [[ "$fast_reports" == true ]]; then
+  echo "本地日报快速模式已启用（轮间等待 0 秒，每批最多 100 条）"
+fi
 (
   cd "$ROOT_DIR"
-  export SQL_DSN BILLING_MONTH_MIGRATION=1
-  exec env PORT="$BACKEND_PORT" go run -tags yuan_gateway_local_dev .
+  export SQL_DSN
+  exec env PORT="$BACKEND_PORT" go run -tags "$backend_build_tags" .
 ) >>"$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
 

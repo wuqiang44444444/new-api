@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/gin-gonic/gin"
@@ -330,6 +331,14 @@ func finalDraftRequest(id string) string {
 
 func TestSeedanceDraftRollbackStopsNewOperationsAndPreservesInFlight(t *testing.T) {
 	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolViduModelArkV3, "viduq3.1-drama-std")
+	catalog, err := model.GetConfiguredSeedancePublicModels()
+	require.NoError(t, err)
+	require.Len(t, catalog, 1)
+	publicDraft := kitdto.PublicAPIParameter{Name: "draft", Type: "boolean", DefaultValue: false}
+	publicSource := kitdto.PublicVideoContentType{Type: "draft_task", RequiredFields: []string{"type", "draft_task.id"}, MaxItems: 1}
+	require.NotNil(t, catalog[0].API.Video)
+	assert.Contains(t, catalog[0].API.Video.Creation.Parameters, publicDraft)
+	assert.Contains(t, catalog[0].API.Video.Creation.ContentTypes, publicSource)
 	source := completedDraftFixture(t, fx)
 	fx.createBodyRes.Store(`{"id":"prov-pending-1"}`)
 	pendingID := decodeSeedanceFundsCreateID(t, fx.submitCreateBody(seedanceDraftRequest))
@@ -342,8 +351,19 @@ func TestSeedanceDraftRollbackStopsNewOperationsAndPreservesInFlight(t *testing.
 	olderSource = strings.Replace(olderSource, "export const modelArkDraftV3 = true;", "", 1)
 	old.Source = model.LongText(olderSource)
 	old.SourceHash = fmt.Sprintf("%x", common.Sha256Raw([]byte(olderSource)))
+	require.NoError(t, fx.db.Model(&model.TaskPlugin{}).Where("key = ? AND active = ?", old.Key, true).Update("active", false).Error)
 	fx.seedExtension([]model.TaskPlugin{old})
 
+	catalog, err = model.GetConfiguredSeedancePublicModels()
+	require.NoError(t, err)
+	require.Len(t, catalog, 1)
+	require.NotNil(t, catalog[0].API.Video)
+	for _, parameter := range catalog[0].API.Video.Creation.Parameters {
+		assert.NotEqual(t, "draft", parameter.Name)
+	}
+	for _, item := range catalog[0].API.Video.Creation.ContentTypes {
+		assert.NotEqual(t, "draft_task", item.Type)
+	}
 	assert.Contains(t, fx.submitCreateBody(seedanceDraftRequest), `"unsupported_parameter"`)
 	assert.Contains(t, fx.submitCreateBody(finalDraftRequest(source.TaskID)), `"unsupported_parameter"`)
 	assertNoAdditionalDraftAttempt(t, fx, 2, balance)

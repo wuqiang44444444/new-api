@@ -24,23 +24,6 @@ func GetChannelDefaultAssetGroup(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": status})
 }
 
-func CreateOrReuseChannelDefaultAssetGroup(c *gin.Context) {
-	channel, ok := defaultAssetGroupChannel(c)
-	if !ok {
-		return
-	}
-	result, err := service.CreateOrReuseChannelDefaultAssetGroup(c.Request.Context(), channel)
-	if err != nil {
-		writeDefaultAssetGroupError(c, err)
-		return
-	}
-	recordManageAudit(c, "channel.default_asset_group.create_or_reuse", map[string]interface{}{
-		"id":     channel.Id,
-		"result": result.Action,
-	})
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": result})
-}
-
 func defaultAssetGroupChannel(c *gin.Context) (*model.Channel, bool) {
 	channelID, err := strconv.Atoi(c.Param("id"))
 	if err != nil {

@@ -55,19 +55,9 @@ func TestImageTaskSettlementPublishesTheChargedBranch(t *testing.T) {
 			require.NoError(t, err)
 			log.CreatedAt, log.RequestId = 1100, "task-billing:41:complete"
 			require.NoError(t, model.LOG_DB.Create(log).Error)
-			statement, err := model.GetBillingCustomerStatement(t.Context(), 41, 1000, 1200, "api_key", 0, "", "")
-			require.NoError(t, err)
-			require.Len(t, statement.Groups, 1)
-			require.Len(t, statement.Groups[0].Models, 1)
-			line := statement.Groups[0].Models[0]
-			assert.Equal(t, tc.mode, line.BillingMode)
-			if tc.images == 0 {
-				assert.Nil(t, line.Usage.BillableImages)
-			} else {
-				require.NotNil(t, line.Usage.BillableImages)
-				assert.Equal(t, tc.images, *line.Usage.BillableImages)
-			}
-			assert.EqualValues(t, tc.quota, line.Usage.NetQuota)
+			assert.EqualValues(t, tc.quota, log.Quota)
+			row := model.CustomerBillingLogRow(log)
+			assert.Equal(t, tc.mode, row.BillingMode)
 		})
 	}
 }

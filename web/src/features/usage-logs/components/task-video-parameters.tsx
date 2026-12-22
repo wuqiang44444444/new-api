@@ -128,7 +128,12 @@ export function TaskVideoParameters(props: {
       {videoDetails.settlement ? (
         <>
           <DetailRow
-            label={t('Settled quota')}
+            label={
+              videoDetails.settlement.billing_state === 'pending' ||
+              videoDetails.settlement.billing_state === 'awaiting_usage'
+                ? t('Precharged quota')
+                : t('Settled quota')
+            }
             value={formatLogQuota(videoDetails.settlement.quota)}
             mono
           />

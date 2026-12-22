@@ -1,12 +1,12 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-11-12
+last-reviewed: 2026-12-19
 ---
 
 # 图片服务与中转 Provider 适配架构
 
-部署和逐模型验收状态见[路线图](../50-planning/路线图.md)。
+部署和逐模型验收状态见[目标环境验收清单](../40-operations/目标环境验收清单.md)。
 统一图片合同的编辑参数、流式与文件 ID 以各族已发布能力为准。原生 OpenAI／Azure 沿用其原生入口语义。
 
 ## 1. 范围与状态
@@ -130,7 +130,7 @@ GET /v1/tasks/{task_id} -> 图片投影（user_id + app_id 双重归属）
    `service/image_task_billing.go` 只用冻结价格、表达式、加密请求探针与持久化实际 usage 计算目标；
    资金差额、Task 计费状态、最终用量统计及受理槽释放由 `ApplyTaskBillingTarget` 同事务提交。
    表达式结算保存实际命中的档位和计费单位，只有命中分支实际使用张数乘数时才保存计费张数。
-   资金交付日志分别投影计费张数和完成张数。客户账单、用量和导出读取同一结算事实。
+   资金交付日志分别投影计费张数和完成张数。这里的同事务统计限于原有业务累计。billings 从最终结算取计费张数，成功任务的交付张数读 `ImageCount`，不通过附件数量推算。旧日志双零投递重试由原计费路径处理，日报不触发重试。
    不调用旧非原子重算入口。统一图片族固定价或缺失 usage 通常沿用预扣目标，继续使用钱包；Lite 的缺失或不完整 usage 例外保持待结算。
    OpenAI／Azure 按返回图片数更新按次倍率，持久化归一 usage（保留缺失与零值区别）；仅在计算副本
    应用原生图片计费的缺省值。其受理事务遵循 wallet_only／subscription_only／wallet_first／

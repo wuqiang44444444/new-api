@@ -29,10 +29,6 @@ var reportExecutionSlot = struct {
 
 // Serialize heavy database batches locally and keep the same short-lived
 // owner across processes sharing the system task database.
-func executeSharedReportBatch(ctx context.Context, gate func(context.Context) error, run func(context.Context) error) error {
-	return executeSharedReportBatchWithin(ctx, gate, reportBatchMaxTime, run)
-}
-
 func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Context) error, limit time.Duration, run func(context.Context) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -87,54 +83,26 @@ func executeSharedReportBatchWithin(ctx context.Context, gate func(context.Conte
 	return err
 }
 
-func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run func(context.Context) error) error {
+func (b *dailyReportBudget) execute(ctx context.Context, run func(context.Context) error) error {
 	resumable, _ := ctx.Value(dailyReportResumableWorkKey{}).(bool)
-	pages, comparison := model.BillingComparisonRead(ctx)
-	if (allowPark && resumable) || comparison {
+	if resumable {
 		if err := waitDailyReportBudget(ctx, time.Until(b.nextBatchAt)); err != nil {
 			return b.pressureContextError(err)
-		}
-	}
-	if comparison {
-		// Yield outside the shared slot while online settlement or log writes
-		// are still in flight. Cap the wait even under a continuous write stream.
-		// In a snapshot the normal page spacing already uses up to three
-		// minutes. Bound additional yielding to one minute across both scans.
-		extra := 20 * time.Millisecond
-		if !allowPark && pages > 0 {
-			extra = min(extra, time.Minute/time.Duration(pages))
-		}
-		for ; extra >= 2*time.Millisecond && common.ReportWriteActive(); extra -= 2 * time.Millisecond {
-			if err := waitDailyReportBudget(ctx, 2*time.Millisecond); err != nil {
-				return b.pressureContextError(err)
-			}
 		}
 	}
 	limit := model.DailyReportBatchLimit(ctx)
 	if limit == 0 {
 		limit = reportBatchMaxTime
 	}
-	if b.unpacedBuild(ctx) {
-		if err := b.validationGate(ctx); err != nil {
-			return err
-		}
-		batch, cancel := context.WithTimeout(ctx, limit)
-		defer cancel()
-		return run(batch)
-	}
 	for {
 		err := executeSharedReportBatchWithin(ctx, b.validationGate, limit, func(ctx context.Context) error {
 			started := time.Now()
 			err := run(ctx)
-			if comparison {
-				// Release the slot before the next read waits. The snapshot
-				// deadline still bounds the entire comparison.
-				b.nextBatchAt = time.Now().Add(b.comparisonInterval)
-			} else if allowPark && resumable {
+			if resumable {
 				// Yield in proportion to database occupancy. Reads and wide
 				// writes both slow down when the foreground budget shrinks.
 				elapsed := time.Since(started)
-				rate := max(reportInitialWriteRate, b.speed.rate)
+				rate := b.writeRate()
 				b.nextBatchAt = time.Now().Add(min(250*time.Millisecond, elapsed*time.Duration(2*reportInitialWriteRate)/time.Duration(rate)))
 			}
 			return err
@@ -142,25 +110,7 @@ func (b *dailyReportBudget) execute(ctx context.Context, allowPark bool, run fun
 		if !errors.Is(err, errReportBatchDeferred) {
 			return err
 		}
-		// Periodic calibration can start during the pacing delay, after
-		// the pre-read gate. Guard reads own no snapshot. Wait outside
-		// the slot, then retry admission for the same unread page.
-		if resume := model.BillingReviewResume(ctx); allowPark && resume != nil {
-			if err := b.waitForReview(ctx, resume); err != nil {
-				return err
-			}
-			continue
-		}
-		if comparison && allowPark && b.calibrating {
-			if err := b.gate(ctx); err != nil {
-				return err
-			}
-			continue
-		}
-		if !allowPark || !resumable {
-			if billing, _ := ctx.Value(billingReportCleanupWorkKey{}).(bool); billing && !b.calibrating && !b.pressure {
-				b.cleanupDeferred = []string{"source=execution_slot trigger=batch_deferred"}
-			}
+		if !resumable {
 			return model.ErrDailyReportResourcePressure
 		}
 		if err := waitDailyReportBudget(ctx, 100*time.Millisecond); err != nil {

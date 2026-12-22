@@ -1,8 +1,6 @@
 package service
 
 import (
-	"context"
-	"github.com/QuantumNous/new-api/model"
 	"net/http/httptest"
 	"testing"
 
@@ -66,21 +64,4 @@ func TestChannelTestUsesCanonicalUsageAndAuditsSaturation(t *testing.T) {
 	quota = CalculateChannelTestQuota(ctx, info, hosttypes.PriceData{ModelRatio: 1e30}, usage).Quota
 	assert.Equal(t, common.MaxQuota, quota)
 	require.NotNil(t, info.QuotaClamp)
-}
-
-func TestHistoricalTestRecalculationMatchesNativeCachePricing(t *testing.T) {
-	truncate(t)
-	setupCustomerExportServiceTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.ProviderChannelBillingDiscount{}, &model.ProviderBillingAudit{}, &model.ProviderURLGroupDisplayName{}))
-	require.NoError(t, model.DB.Create(&model.Channel{Id: 9801, Name: "historical pricing"}).Error)
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
-	native := CalculateChannelTestQuota(ctx, info, hosttypes.PriceData{ModelRatio: 2, CompletionRatio: 3, CacheRatio: 0.1}, &dto.Usage{PromptTokens: 100, CompletionTokens: 50, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 40}})
-	require.NoError(t, model.DB.Create(&model.Log{Type: model.LogTypeConsume, CreatedAt: 1100, ChannelId: 9801, TokenName: "模型测试", Content: "模型测试", PromptTokens: 100, CompletionTokens: 50, Quota: 500, Other: `{"model_ratio":2,"completion_ratio":3,"cache_ratio":0.1,"cache_tokens":40,"cache_write_tokens":0,"group_ratio":1,"request_path":"/v1/chat/completions","request_conversion":["OpenAI Compatible"]}`}).Error)
-	details, err := model.GetUpstreamBillingDetails(context.Background(), model.UpstreamBillingDetailFilter{Start: 1000, End: 1200, ChannelIds: []int{9801}}, 1, 10, false)
-	require.NoError(t, err)
-	require.Len(t, details.Items, 1)
-	require.NotNil(t, details.Items[0].OriginalAmount)
-	assert.EqualValues(t, native.Quota, *details.Items[0].OriginalAmount)
-	assert.EqualValues(t, 428, *details.Items[0].OriginalAmount)
 }

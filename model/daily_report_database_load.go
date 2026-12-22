@@ -22,22 +22,6 @@ const (
 	DailyReportLogDatabaseSource  = "log_db"
 )
 
-// Cleanup rechecks after locking a generation. Reuse its transaction for main-
-// database observations because the report worker has a single connection.
-type dailyReportProbeTransactionKey struct{}
-
-func beforeDailyReportCleanupWrite(ctx context.Context, tx *gorm.DB) error {
-	ctx = context.WithValue(ctx, dailyReportNoParkKey{}, true)
-	return usageReportBeforeBatch(context.WithValue(ctx, dailyReportProbeTransactionKey{}, tx))
-}
-
-func dailyReportMainProbeDB(ctx context.Context, source *gorm.DB) *gorm.DB {
-	if tx, ok := ctx.Value(dailyReportProbeTransactionKey{}).(*gorm.DB); ok {
-		return tx
-	}
-	return source
-}
-
 type DailyReportProbeError struct {
 	Source  string
 	Elapsed time.Duration
@@ -74,9 +58,6 @@ func DailyReportDatabaseSampler(ctx context.Context) (func(context.Context) ([]D
 		for i := range sources {
 			src := &sources[i]
 			read := src.read
-			if i == 0 {
-				read = dailyReportMainProbeDB(ctx, read)
-			}
 			samples[i].Pool = src.online.Stats()
 			start := time.Now()
 			const probeTimeout = 200 * time.Millisecond

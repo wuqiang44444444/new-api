@@ -122,6 +122,16 @@
       "family": "video-jimeng"
     },
     {
+      "operationId": "listAssets",
+      "status": "published",
+      "family": "assets"
+    },
+    {
+      "operationId": "listAssetGroups",
+      "status": "published",
+      "family": "assets"
+    },
+    {
       "operationId": "createAsset",
       "status": "published",
       "family": "assets"

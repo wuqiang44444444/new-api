@@ -18,8 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
@@ -27,7 +28,9 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { CHANNEL_TYPE_SEEDANCE_LINK } from '../../constants'
 import { handleCopyChannel } from '../../lib'
+import { createChannelOperationKey } from '../../lib/channel-operation-key'
 import { useChannels } from '../channels-provider'
 
 type CopyChannelDialogProps = {
@@ -46,26 +49,41 @@ export function CopyChannelDialog({
   const [resetBalance, setResetBalance] = useState(true)
   const [isCopying, setIsCopying] = useState(false)
 
+  const operation = useRef<{ key: string; intent: string } | undefined>(
+    undefined
+  )
   if (!currentRow) return null
 
   const handleCopy = async () => {
+    const params = { suffix, reset_balance: resetBalance }
+    const intent = JSON.stringify([currentRow.id, params])
     setIsCopying(true)
-
-    await handleCopyChannel(
-      currentRow.id,
-      {
-        suffix,
-        reset_balance: resetBalance,
-      },
-      queryClient,
-      () => {
-        onOpenChange(false)
-        setSuffix('_copy')
-        setResetBalance(true)
+    try {
+      if (currentRow.type === CHANNEL_TYPE_SEEDANCE_LINK) {
+        if (operation.current && operation.current.intent !== intent) {
+          toast.error(t('Save result pending confirmation'))
+          return
+        }
+        operation.current ??= { key: createChannelOperationKey(), intent }
       }
-    )
-
-    setIsCopying(false)
+      const confirmed = await handleCopyChannel(
+        currentRow.id,
+        params,
+        queryClient,
+        () => {
+          onOpenChange(false)
+          setSuffix('_copy')
+          setResetBalance(true)
+          operation.current = undefined
+        },
+        currentRow.type === CHANNEL_TYPE_SEEDANCE_LINK
+          ? operation.current?.key
+          : undefined
+      )
+      if (confirmed) operation.current = undefined
+    } finally {
+      setIsCopying(false)
+    }
   }
 
   return (

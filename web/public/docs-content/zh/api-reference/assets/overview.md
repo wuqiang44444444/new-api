@@ -3,6 +3,8 @@ page-id: assets-lifecycle
 kind: api-reference
 last-verified: 2026-12-22
 operations:
+  - listAssets
+  - listAssetGroups
   - createAsset
   - getAsset
   - updateAsset

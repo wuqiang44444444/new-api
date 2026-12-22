@@ -54,6 +54,30 @@ function responseExample(schema, value) {
 
 const approved = new Set(['example'])
 
+test('model discovery accepts the wire response variants and rejects an empty detail', () => {
+  const discovery = new Set(['listModels', 'retrieveModel'])
+  assert.doesNotThrow(() => validateOpenAPIExamples(openapi, discovery))
+
+  const invalid = structuredClone(openapi)
+  const detail = invalid.paths['/v1/models/{model}'].get.responses['200']
+    .content['application/json']
+  detail.examples.empty = { value: {} }
+  assert.throws(() => validateOpenAPIExamples(invalid, discovery), /不符合合同/)
+})
+
+test('the published video metadata schema accepts a sample-to-final input', () => {
+  assert.doesNotThrow(() =>
+    validateOpenAPIExamples(
+      responseExample('PublicVideoContentType', {
+        type: 'draft_task',
+        required_fields: ['type', 'draft_task.id'],
+        max_items: 1,
+      }),
+      approved
+    )
+  )
+})
+
 test('published JSON edit examples match their declared native or unified contract', () => {
   const page = readFileSync(
     new URL(

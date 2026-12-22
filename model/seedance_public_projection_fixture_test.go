@@ -7,11 +7,12 @@ import (
 )
 
 func seedancePublicModelAPI(name string, video dto.VideoUpstreamProtocol, provider string, tier bool, asset dto.AssetUpstreamProtocol, ttl int64, scope string) (dto.PublicModelAPI, bool) {
-	_, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())
+	loaded, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())
 	if err != nil {
 		panic(err)
 	}
-	return seedancePublicModelAPIFromPlugin(info.Configuration, name, video, provider, tier, dto.ChannelOtherSettings{AssetUpstreamProtocol: asset, AssetMinURLTTLSeconds: ttl}, scope)
+	snapshot := &SeedancePluginConfiguration{Configuration: info.Configuration, draftEnabled: loaded.Engine.HasExport(jsplugin.ModelArkDraftExport)}
+	return seedancePublicModelAPIFromPlugin(snapshot, name, video, provider, tier, dto.ChannelOtherSettings{AssetUpstreamProtocol: asset, AssetMinURLTTLSeconds: ttl}, scope)
 }
 func seedancePublicAssetAPI(name string, protocol dto.AssetUpstreamProtocol, ttl int64, scope string) dto.PublicUpstreamAssetAPI {
 	_, info, err := jsplugin.CompileSeedanceExtension(plugins.SeedanceSource(), jsplugin.Options{}, jsplugin.SeedanceHostContract())

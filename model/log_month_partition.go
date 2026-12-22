@@ -88,26 +88,6 @@ func managedLogParent(db *gorm.DB) (bool, error) {
 	return true, nil
 }
 
-// Explicit offline operation. No application startup,
-// scheduled task or log writer calls it. All DDL is transaction-scoped.
-func prepareLogMonthCandidate(ctx context.Context, tx *gorm.DB, first time.Time, months int) error {
-	if err := createLogMonthTree(ctx, tx, first, months); err != nil {
-		return err
-	}
-	for _, ddl := range []string{
-		"ALTER TABLE logs_month_candidate ADD PRIMARY KEY (id,created_at)",
-		"CREATE INDEX ON logs_month_candidate (created_at,id)",
-		"CREATE INDEX ON logs_month_candidate (user_id,id)",
-		"CREATE INDEX ON logs_month_candidate (request_id)",
-		"CREATE INDEX ON logs_month_candidate (upstream_request_id)",
-	} {
-		if err := tx.WithContext(ctx).Exec(ddl).Error; err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func createLogMonthTree(ctx context.Context, tx *gorm.DB, first time.Time, months int) error {
 	if tx.Dialector.Name() != "postgres" || months < 1 || months > 120 {
 		return errLogPartitionUnsafe
@@ -142,47 +122,4 @@ func createLogMonthTree(ctx context.Context, tx *gorm.DB, first time.Time, month
 		}
 	}
 	return tx.Exec("CREATE TABLE logs_month_fallback PARTITION OF logs_month_candidate DEFAULT").Error
-}
-
-// Rescan the entire requested interval, even below previously seen IDs.
-// Corrections and missing originals abort validation instead of discarding data.
-func copyLogMonth(ctx context.Context, tx *gorm.DB, month int64) error {
-	if tx.Dialector.Name() != "postgres" || month <= 0 || naturalMonthStartAt(month) != month {
-		return errLogPartitionUnsafe
-	}
-	end := time.Unix(month, 0).In(UsageAnalyticsZone()).AddDate(0, 1, 0).Unix()
-	var last int64
-	for {
-		var ids []int64
-		if err := tx.WithContext(ctx).Model(&Log{}).Where("created_at>=? AND created_at<? AND id>?", month, end, last).Order("id").Limit(500).Pluck("id", &ids).Error; err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		upper := ids[len(ids)-1]
-		if err := tx.WithContext(ctx).Exec(`INSERT INTO logs_month_candidate OVERRIDING SYSTEM VALUE SELECT * FROM logs
- WHERE created_at>=? AND created_at<? AND id>? AND id<=? ON CONFLICT (id,created_at) DO NOTHING`, month, end, last, upper).Error; err != nil {
-			return err
-		}
-		last = upper
-	}
-}
-
-func verifyLogMonthCandidate(ctx context.Context, tx *gorm.DB) error {
-	if tx.Dialector.Name() != "postgres" {
-		return errLogPartitionUnsafe
-	}
-	var unsafe bool
-	err := tx.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM logs_month_fallback)
- OR EXISTS(SELECT id FROM logs_month_candidate GROUP BY id HAVING count(*)>1)
- OR EXISTS(SELECT 1 FROM logs l FULL JOIN logs_month_candidate p USING (id,created_at)
- WHERE l.id IS NULL OR p.id IS NULL OR to_jsonb(l) IS DISTINCT FROM to_jsonb(p))`).Scan(&unsafe).Error
-	if err != nil {
-		return err
-	}
-	if unsafe {
-		return errLogPartitionUnsafe
-	}
-	return nil
 }

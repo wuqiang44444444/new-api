@@ -28,16 +28,6 @@ func logPageImageMeters(logs []*Log) map[*Log]json.RawMessage {
 	return meters
 }
 
-func (m *UsageAnalyticsMetrics) clearImageTokenUsage() {
-	m.CacheWrites = nil
-	m.TokenDetails = nil
-	m.ImageInputMissingRows, m.ImageOutputMissingRows = 0, 0
-	m.legacyImageInputAsOutput = 0
-}
-
-// New deliveries require final pricing. For an existing zero-token log,
-// replay the original selection, which could use the initial calculation.
-// Neither path changes the frozen charge or the Task's provider usage.
 func (task *Task) omitImageLogTokens(existing *Log) bool {
 	if task.PrivateData.ImageTask == nil || task.Status != TaskStatusSuccess {
 		return false

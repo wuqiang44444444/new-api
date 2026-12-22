@@ -168,3 +168,34 @@ it('cancels an in-flight rate refresh on filter change without starting a new on
   expect(signal?.aborted).toBe(true)
   expect(request).toHaveBeenCalledTimes(1)
 })
+
+it('cancels a pending summary without showing zeros and allows another request', async () => {
+  let signal: AbortSignal | undefined
+  vi.spyOn(api, 'get')
+    .mockImplementationOnce(async (_, config) => {
+      signal = config?.signal as AbortSignal
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener('abort', () => resolve(), { once: true })
+      )
+      return { data: { success: false } }
+    })
+    .mockResolvedValueOnce({
+      data: { success: true, data: { quota: 0, total: 12 } },
+    })
+  render(
+    <QueryClientProvider client={client}>
+      <UsageLogsProvider>
+        <CommonLogsStats window={{ start: 100, end: 200 }} />
+      </UsageLogsProvider>
+    </QueryClientProvider>
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'View range statistics' }))
+  expect(await screen.findByText(/Calculating/)).toBeVisible()
+  expect(screen.queryByText('Usage')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(signal?.aborted).toBe(true)
+  expect(screen.queryByText('Total Count')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'View range statistics' }))
+  expect(await screen.findByText('12')).toBeVisible()
+})

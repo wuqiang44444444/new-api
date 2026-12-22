@@ -107,7 +107,7 @@ func settleBillingWithFunding(ctx *gin.Context, relayInfo *relaycommon.RelayInfo
 			if relayInfo.BillingSource == BillingSourceSubscription {
 				checkAndSendSubscriptionQuotaNotify(relayInfo)
 			} else {
-				checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
+				checkAndSendQuotaNotify(relayInfo)
 			}
 		}
 		return true, nil

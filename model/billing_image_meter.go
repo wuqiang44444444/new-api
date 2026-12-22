@@ -10,43 +10,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
-// BillingImageTotals keeps gateway pricing quantities separate from delivery
-// counts and from native channel tests.
-type BillingImageTotals struct {
-	BillableImages               *int64 `json:"billable_images,omitempty"` // nil when no row supplied a verified quantity
-	BillableImageMissingRows     int64  `json:"billable_image_missing_rows,omitempty"`
-	TestBillableImages           int64  `json:"test_billable_images,omitempty"`
-	TestBillableImageMissingRows int64  `json:"test_billable_image_missing_rows,omitempty"`
-}
-
-func (m *BillingImageTotals) add(other BillingImageTotals) {
-	m.observe(other.BillableImages, other.BillableImages != nil, false)
-	m.BillableImageMissingRows += other.BillableImageMissingRows
-	m.TestBillableImages += other.TestBillableImages
-	m.TestBillableImageMissingRows += other.TestBillableImageMissingRows
-}
-
-func (m *BillingImageTotals) observe(count *int64, applicable, test bool) {
-	if !applicable {
-		return
-	}
-	if test {
-		if count == nil {
-			m.TestBillableImageMissingRows++
-		} else {
-			m.TestBillableImages += *count
-		}
-		return
-	}
-	if count == nil {
-		m.BillableImageMissingRows++
-	} else if m.BillableImages == nil {
-		m.BillableImages = count
-	} else {
-		m.BillableImages = common.GetPointer(*m.BillableImages + *count)
-	}
-}
-
 // frozenBillingImage reads the settled meter. A create reservation and the
 // completed-image count are independent of the expression's quantity.
 func frozenBillingImage(log billingReconciliationLog, parsed parsedBillingReconciliationLog, facts customerExportFacts) (*int64, bool) {

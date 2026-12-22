@@ -3,12 +3,10 @@ package service
 import (
 	"context"
 	"encoding/base64"
-	"encoding/csv"
 	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,31 +48,6 @@ func TestCustomerExportSchedulerFinishesAndCanWakeAgain(t *testing.T) {
 	}
 }
 
-func TestCustomerExportSummaryEmptyMonthAndFrozenCurrency(t *testing.T) {
-	files, _, count, err := writeCustomerExportSummaryCsv(t.TempDir(), customerExportScopeColumns{}, "en", model.BillingCustomerStatement{})
-	require.NoError(t, err)
-	assert.Empty(t, files)
-	assert.Zero(t, count)
-	scope := customerExportScopeColumns{GeneratedAt: 1000, QuotaPerUnit: 500000, Currency: "CNY", CurrencyRate: 7}
-	assert.Equal(t, "-1.40000000", exportCurrencyAmount("-100000", scope))
-	original, discount := int64(1000000), int64(500000)
-	statement := model.BillingCustomerStatement{Summary: model.BillingReconciliationUsage{InputTokens: 0, NetQuota: 500000}, OriginalQuota: &original, DiscountQuota: &discount, Groups: []model.BillingReconciliationGroupSummary{{Id: 1, Models: []model.BillingReconciliationModelSummary{{ModelName: "model", OriginalQuota: &original, DiscountQuota: &discount, Usage: model.BillingReconciliationUsage{NetQuota: 500000}, DataQuality: &model.BillingReconciliationDataQuality{Status: "partial", InputTokensUnavailableRequests: 1}}}}}, DataQuality: &model.BillingReconciliationDataQuality{Status: "partial", InputTokensUnavailableRequests: 1}}
-	_, paths, _, err := writeCustomerExportSummaryCsv(t.TempDir(), scope, "en", statement)
-	require.NoError(t, err)
-	raw, err := os.ReadFile(paths[0])
-	require.NoError(t, err)
-	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(raw), customerExportCsvBOM))).ReadAll()
-	require.NoError(t, err)
-	values := map[string]string{}
-	for i, column := range customerSummaryColumns {
-		values[column.key] = rows[1][i]
-	}
-	assert.Empty(t, values["input_tokens"])
-	assert.Equal(t, "7.00000000", values["net_amount"])
-	assert.Equal(t, "7.00000000", values["discount_amount"])
-	assert.Contains(t, rows[0], "Net booked amount (CNY)")
-}
-
 func TestCustomerBillingExplanationUsesFrozenTokenAndTaskUnits(t *testing.T) {
 	for _, tc := range []struct {
 		name, other               string
@@ -111,8 +84,8 @@ type cancellingExportStore struct {
 	userID int
 }
 
-func (s *cancellingExportStore) ExportPutFile(ctx context.Context, key, mime, path string, size int64) error {
-	if err := s.stubExportStore.ExportPutFile(ctx, key, mime, path, size); err != nil {
+func (s *cancellingExportStore) ExportCreateFile(ctx context.Context, key, mime, path string, size int64) error {
+	if err := s.stubExportStore.ExportCreateFile(ctx, key, mime, path, size); err != nil {
 		return err
 	}
 	_, err := model.CancelCustomerExportJob(s.jobID, s.userID)
@@ -128,10 +101,10 @@ func TestCustomerExportCancellationDuringUploadNeverPublishes(t *testing.T) {
 		model.LOG_DB.Where("user_id = ?", userID).Delete(&model.Log{})
 	})
 	require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: userID, Type: model.LogTypeConsume, CreatedAt: 1000, Other: `{"model_ratio":1,"group_ratio":1,"contract_applicable":false}`}).Error)
-	filters := model.CustomerExportFilters{FieldVersion: customerExportFieldVersion, StartTimestamp: 900, EndTimestamp: 1100, QuotaPerUnit: 500000, Currency: "USD", CurrencyRate: 1}
+	filters := model.CustomerExportFilters{FieldVersion: billingUnitPriceExportFieldVersion, StartTimestamp: 900, EndTimestamp: 1100, QuotaPerUnit: 500000, Currency: "USD", CurrencyRate: 1}
 	job, _, err := model.CreateCustomerExportJob(userID, userID, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
-	job, err = model.ClaimNextQueuedCustomerExportJob("executor", common.GetTimestamp()+120, 1800)
+	job, err = model.ClaimConsumptionExport("executor", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	customerExportStoreOverride = &cancellingExportStore{store, job.JobID, userID}
 	runCustomerExportJob(context.Background(), job, "executor", nil)
@@ -151,7 +124,7 @@ func TestCustomerExportTemporaryCleanupPreservesActiveWork(t *testing.T) {
 	filters := model.CustomerExportFilters{FieldVersion: customerExportFieldVersion, StartTimestamp: 1000, EndTimestamp: 2000}
 	job, _, err := model.CreateCustomerExportJob(42, 42, model.CustomerExportJobTypeUsageLogs, filters)
 	require.NoError(t, err)
-	job, err = model.ClaimNextQueuedCustomerExportJob("cleanup", common.GetTimestamp()+120, 1800)
+	job, err = model.ClaimConsumptionExport("cleanup", common.GetTimestamp()+120, 1800)
 	require.NoError(t, err)
 	work := filepath.Join(customerExportTemporaryRoot(), job.JobID)
 	require.NoError(t, os.MkdirAll(work, 0700))

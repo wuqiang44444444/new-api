@@ -3,12 +3,13 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"testing"
+	"time"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 func TestSeedanceSettlementStatementFacts(t *testing.T) {
@@ -58,18 +59,6 @@ func TestSeedanceSettlementStatementFacts(t *testing.T) {
 			assert.Equal(t, float64(tc.tokens), other["usage_facts"].(map[string]any)["tokens"])
 			frozen := reloadTask(t, task.ID).PrivateData.AsyncBilling.TieredSnapshot
 			assert.Equal(t, float64(300000), frozen.UsageFacts["tokens"])
-			statement, err := model.GetBillingCustomerStatement(context.Background(), 8991, 1, time.Now().Unix()+10, "api_key", 0, "", "")
-			require.NoError(t, err)
-			assert.EqualValues(t, 1, statement.Summary.Requests)
-			assert.EqualValues(t, tc.tokens, statement.Summary.OutputTokens)
-			assert.EqualValues(t, tc.quota, statement.Summary.NetQuota)
-			upstream, err := model.GetProviderBillingURLSummary(1, time.Now().Unix()+10, 1000, "")
-			require.NoError(t, err)
-			require.Len(t, upstream.Groups, 1)
-			require.Len(t, upstream.Groups[0].Channels, 1)
-			require.Len(t, upstream.Groups[0].Channels[0].Models, 1)
-			assert.EqualValues(t, tc.tokens, upstream.Groups[0].Channels[0].Models[0].Usage.OutputTokens)
-			assert.EqualValues(t, 1, upstream.Groups[0].Channels[0].Models[0].Usage.Requests)
 			assert.Equal(t, 10000+3000-tc.quota, getUserQuota(t, 8991))
 			var user model.User
 			require.NoError(t, model.DB.First(&user, 8991).Error)

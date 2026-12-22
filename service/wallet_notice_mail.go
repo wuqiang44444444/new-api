@@ -156,8 +156,8 @@ func formatWalletMailQuota(quota int) string {
 }
 
 func walletNoticeBalance(account model.User) (int, error) {
-	if common.BatchUpdateEnabled && common.RedisEnabled {
-		return model.GetUserQuota(account.Id, false)
+	if common.BatchUpdateEnabled {
+		return model.GetSettledUserQuota(account.Id)
 	}
 	return account.Quota, nil
 }

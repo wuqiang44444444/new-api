@@ -46,6 +46,7 @@ func TestMiniMaxHostedAssetGroupAndUnsupportedOperations(t *testing.T) {
 				c.Request.Header.Set("Content-Type", "application/json")
 				c.Params = gin.Params{{Key: "asset_id", Value: "example"}, {Key: "group_id", Value: "example"}}
 				c.Set("id", fx.userID)
+				c.Set("token_id", fx.userID)
 				common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
 				tc.handler(c)
 				if group == "default" {
@@ -59,6 +60,20 @@ func TestMiniMaxHostedAssetGroupAndUnsupportedOperations(t *testing.T) {
 				assert.Zero(t, fx.queryCalls.Load())
 			})
 		}
+	}
+	for _, key := range []int{fx.userID, fx.userID + 1} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/v1/asset-groups?model=customer-video", nil)
+		c.Set("id", fx.userID)
+		c.Set("token_id", key)
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		ListHostedAssetGroups(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		var page struct{ Data []model.AssetGroupSummary }
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &page))
+		require.Len(t, page.Data, 1)
+		assert.Equal(t, "example", page.Data[0].Name)
 	}
 	assert.Equal(t, seedanceFundsInitialQuota, fx.userQuota())
 }

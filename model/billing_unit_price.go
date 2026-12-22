@@ -2,8 +2,6 @@ package model
 
 import (
 	"math"
-	"slices"
-	"sort"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -48,44 +46,6 @@ func (row CustomerExportRow) BillingUnitPrices() []BillingUnitPrice {
 			continue
 		}
 		prices = append(prices, BillingUnitPrice{line.Label, line.Unit, *line.Price, line.Basis})
-	}
-	return prices
-}
-
-func (row CustomerExportRow) summaryUnitPrices() []BillingUnitPrice {
-	prices := row.BillingUnitPrices()
-	if len(row.RecordedUnitPrices) != 0 {
-		return nativeTokenSummaryRates(prices, row.OutputTokens, row.CacheReadTokens, row.CacheWriteTokens, row.CacheWrites)
-	}
-	return prices
-}
-
-func nativeTokenSummaryRates(prices []BillingUnitPrice, output, cacheRead, cacheWrite int64, tiers *BillingCacheWrites) []BillingUnitPrice {
-	has := func(label string) bool {
-		return slices.ContainsFunc(prices, func(price BillingUnitPrice) bool { return price.Label == label })
-	}
-	if output > 0 && !has("Output") || cacheRead > 0 && !has("Cache Read") {
-		return nil
-	}
-	if tiers == nil {
-		if cacheWrite > 0 && !has("Cache Write") {
-			return nil
-		}
-		return prices
-	}
-	if tiers.Unclassified > 0 && !has("Cache Write") {
-		return nil
-	}
-	for _, tier := range []struct {
-		quantity *int64
-		label    string
-	}{
-		{tiers.Standard, "Cache Write"}, {tiers.FiveMinutes, "Cache Write (5m)"},
-		{tiers.OneHour, "Cache Write (1h)"}, {tiers.TwelveHours, "Cache Write (12h)"},
-	} {
-		if tier.quantity != nil && *tier.quantity > 0 && !has(tier.label) {
-			return nil
-		}
 	}
 	return prices
 }
@@ -137,51 +97,6 @@ func (facts customerExportFacts) frozenRate(key string) (float64, bool) {
 	raw := facts.raw(key)
 	rate, known := billingReconciliationFloat(raw)
 	return rate, known && string(raw) != "null" && validBillingUnitPrice(rate)
-}
-
-// billingUnitPriceSet carries at most one complete set of rates for a group.
-// Missing evidence or different rates make the group ineligible for a quote.
-type billingUnitPriceSet struct {
-	Prices     []BillingUnitPrice `json:"prices,omitempty"`
-	Incomplete bool               `json:"incomplete,omitempty"`
-}
-
-func (set *billingUnitPriceSet) observe(prices []BillingUnitPrice) {
-	if set.Incomplete {
-		return
-	}
-	if len(prices) == 0 {
-		*set = billingUnitPriceSet{Incomplete: true}
-		return
-	}
-	if slices.Equal(set.Prices, prices) {
-		return
-	}
-	ordered := slices.Clone(prices)
-	sort.Slice(ordered, func(i, j int) bool {
-		a, b := ordered[i], ordered[j]
-		if a.Label != b.Label {
-			return a.Label < b.Label
-		}
-		if a.Unit != b.Unit {
-			return a.Unit < b.Unit
-		}
-		if a.Basis != b.Basis {
-			return a.Basis < b.Basis
-		}
-		return a.Price < b.Price
-	})
-	if len(set.Prices) == 0 {
-		set.Prices = ordered
-	} else if !slices.Equal(set.Prices, ordered) {
-		*set = billingUnitPriceSet{Incomplete: true}
-	}
-}
-
-func (set *billingUnitPriceSet) merge(other billingUnitPriceSet, hasRequests bool) {
-	if other.Incomplete || len(other.Prices) != 0 || hasRequests {
-		set.observe(other.Prices)
-	}
 }
 
 func validBillingUnitPrice(price float64) bool {

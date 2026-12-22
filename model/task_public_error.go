@@ -11,7 +11,7 @@ func (t *Task) PublicFailReason() string {
 	if t.Status == TaskStatusSuccess {
 		return ""
 	}
-	return t.PublicVideoErrorMessage(t.FailReason)
+	return t.PublicVideoErrorMessage(common.PublicErrorText(t.FailReason))
 }
 
 // PublicVideoErrorMessage normalizes an accepted video error or a historical

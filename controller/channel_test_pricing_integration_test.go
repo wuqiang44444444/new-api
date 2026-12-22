@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"sync/atomic"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
@@ -14,7 +16,6 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"sync/atomic"
 )
 
 func TestChannelTestPersistsNativePricingWithoutCustomerCharge(t *testing.T) {
@@ -110,10 +111,6 @@ func TestChannelTestPersistsNativePricingWithoutCustomerCharge(t *testing.T) {
 			assert.Equal(t, user.Quota, saved.Quota)
 			assert.Zero(t, saved.UsedQuota)
 			assert.Zero(t, saved.RequestCount)
-			statement, err := model.GetBillingCustomerStatement(context.Background(), user.Id, log.CreatedAt, log.CreatedAt, "api_key", 0, "", "")
-			require.NoError(t, err)
-			assert.Zero(t, statement.Summary.NetQuota)
-			assert.Empty(t, statement.DiscountCombinations)
 			var savedChannel model.Channel
 			require.NoError(t, db.First(&savedChannel, channel.Id).Error)
 			assert.Zero(t, savedChannel.UsedQuota)

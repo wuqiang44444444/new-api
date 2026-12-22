@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, CircleAlert, CircleDashed } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -35,6 +35,7 @@ import type {
 } from '../../lib/channel-configuration'
 
 type ChannelConfigurationProps = {
+  seedance?: boolean
   section: ChannelConfigurationSection
   onSectionChange: (section: ChannelConfigurationSection) => void
   statuses: Record<ChannelConfigurationSection, ChannelConfigurationStatus>
@@ -95,15 +96,22 @@ export function ChannelConfigurationStatusIndicator(props: {
 export function ChannelConfiguration(props: ChannelConfigurationProps) {
   const { t } = useTranslation()
   const [visited, setVisited] = useState(() => new Set([props.section]))
-  useEffect(() => {
-    setVisited((previous) => {
-      if (previous.has(props.section)) return previous
-      return new Set([...previous, props.section])
-    })
-  }, [props.section])
+  if (!visited.has(props.section)) {
+    setVisited(new Set([...visited, props.section]))
+  }
   const sections = [
-    { id: 'connection', label: t('Connection & Models') },
-    { id: 'routing', label: t('Routing & Mapping') },
+    {
+      id: 'connection',
+      label: props.seedance
+        ? t('Connection and asset library')
+        : t('Connection & Models'),
+    },
+    {
+      id: 'routing',
+      label: props.seedance
+        ? t('Models, mapping and groups')
+        : t('Routing & Mapping'),
+    },
     { id: 'request', label: t('Request & Response') },
     { id: 'other', label: t('Other Settings') },
   ] as const
@@ -158,10 +166,15 @@ export function ChannelConfiguration(props: ChannelConfigurationProps) {
         keepMounted
         className='-m-1 min-h-0 overflow-y-auto overscroll-contain p-1'
       >
-        <div className='grid min-w-0 items-start gap-6 lg:grid-cols-2'>
+        <div
+          className={cn(
+            'grid min-w-0 items-start gap-6',
+            !props.seedance && 'lg:grid-cols-2'
+          )}
+        >
           <div className='flex min-w-0 flex-col gap-5'>{props.connection}</div>
           <div className='flex min-w-0 flex-col gap-5'>
-            {props.models}
+            {!props.seedance && props.models}
             {props.quickOptions}
           </div>
         </div>
@@ -171,6 +184,7 @@ export function ChannelConfiguration(props: ChannelConfigurationProps) {
         keepMounted
         className='-m-1 min-h-0 space-y-5 overflow-y-auto overscroll-contain p-1'
       >
+        {props.seedance && props.models}
         {(props.section === 'routing' || visited.has('routing')) &&
           props.routing}
       </TabsContent>

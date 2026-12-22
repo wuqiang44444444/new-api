@@ -1,7 +1,7 @@
 ---
 page-id: videos-openai
 kind: api-reference
-last-verified: 2026-09-09
+last-verified: 2026-12-20
 operations:
   - createVideo
   - getVideo
@@ -79,8 +79,8 @@ curl "{{OPENAI_BASE_URL}}/videos" \
 | `size`            | string         | 否   | 当前模型允许的输出尺寸；普通模型为 `720x1280`、`1280x720`，部分 Pro 模型还支持更大尺寸 |
 | `input_reference` | file           | 否   | 参考图片文件；是否支持及文件限制以当前模型合同为准                                     |
 
-JSON 中 `seconds` 仍用字符串。需要 JSON 参考输入时，仅按模型公开的 `input_reference` 对象合同
-提供 `file_id` 或 `image_url` 之一；文件上传继续使用表单，不将本地文件路径当作公网 URL。
+JSON 中 `seconds` 仍用字符串。需要 JSON 参考输入时，按模型目录中 `input_reference` 参数的
+`required_one_of` 规则，在对象内恰好提供 `file_id` 或 `image_url` 之一。文件上传继续使用表单。
 
 只发送 `api.video.creation.parameters` 中存在的字段。未公开字段、另一种视频协议的 `duration`、`ratio`
 或 `content` 都不属于本接口。

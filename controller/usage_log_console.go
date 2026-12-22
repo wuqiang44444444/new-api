@@ -50,7 +50,11 @@ func getUsageLogConsoleStatistics(c *gin.Context, admin bool) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	timeout := 3 * time.Second
+	if mode == "summary" {
+		timeout = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	filter := logFilterFromQuery(c, admin)
 	if mode == "rate" {

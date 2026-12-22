@@ -73,6 +73,7 @@ func parseStatusFilter(statusParam string) int {
 }
 
 func clearChannelInfo(channel *model.Channel) {
+	channel.OtherInfo = common.PublicErrorFieldsJSON(channel.OtherInfo)
 	channel.BalanceDetail = channel.GetBalanceDetail()
 	if channel.ChannelInfo.IsMultiKey {
 		channel.ChannelInfo.MultiKeyDisabledReason = nil
@@ -542,7 +543,7 @@ func GetChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channel, err := model.GetChannelById(id, false)
+	channel, revision, err := seedanceEditorChannel(id)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -563,9 +564,11 @@ func GetChannel(c *gin.Context) {
 		"message": "",
 		"data": struct {
 			*model.Channel
+			SeedanceRevision      string                           `json:"seedance_revision,omitempty"`
 			AssetCredentialStatus dto.ChannelAssetCredentialStatus `json:"asset_credential_status"`
 		}{
 			Channel:               channel,
+			SeedanceRevision:      revision,
 			AssetCredentialStatus: status,
 		},
 	})
@@ -908,6 +911,10 @@ func AddChannel(c *gin.Context) {
 		}
 	}
 
+	if addChannelRequest.Channel != nil && addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceLink {
+		intent, _ := common.Marshal(addChannelRequest)
+		c.Set("seedance_save_intent", model.SeedanceWriteFingerprint(string(intent)))
+	}
 	baseURLFromPluginDefault := addChannelRequest.Channel != nil &&
 		addChannelRequest.Channel.Type == constant.ChannelTypeTaskPlugin &&
 		(addChannelRequest.Channel.BaseURL == nil || strings.TrimSpace(*addChannelRequest.Channel.BaseURL) == "")
@@ -1017,6 +1024,15 @@ func AddChannel(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
 		return
 	}
+	if addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceLink {
+		if len(channels) != 1 || addChannelRequest.Mode != "single" {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		if !prepareSeedanceChannel(c, &channels[0], nil, addChannelRequest.AssetCredential, false, false) {
+			return
+		}
+	}
 	if channelUsesOfficialAssetCredential(addChannelRequest.Channel) {
 		if len(channels) != 1 {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "separate asset AK/SK only supports single-key channel creation"})
@@ -1027,6 +1043,9 @@ func AddChannel(c *gin.Context) {
 		err = model.BatchInsertChannelsWithActor(channels, c.GetInt("id"))
 	}
 	if err != nil {
+		if len(channels) == 1 && seedanceSaveResolved(c, &channels[0]) {
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
@@ -1188,7 +1207,11 @@ func EnableTagChannels(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	err = model.EnableChannelByTagWithActor(channelTag.Tag, c.GetInt("id"), service.ChannelStatusAuditForRequest(c, nil))
+	audit, ok := seedanceActivationAudit(c, common.ChannelStatusEnabled, nil, channelTag.Tag)
+	if !ok {
+		return
+	}
+	err = model.EnableChannelByTagWithActor(channelTag.Tag, c.GetInt("id"), audit)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1236,7 +1259,13 @@ func EditTagChannels(c *gin.Context) {
 		}
 		channelTag.HeaderOverride = common.GetPointer[string](trimmed)
 	}
-	err = model.EditChannelByTagWithActor(channelTag.Tag, channelTag.NewTag, channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.ParamOverride, channelTag.HeaderOverride, c.GetInt("id"))
+	intent, _ := common.Marshal(channelTag)
+	c.Set("seedance_save_intent", model.SeedanceWriteFingerprint(string(intent)))
+	saves, ok := prepareSeedanceTagEdit(c, channelTag)
+	if !ok {
+		return
+	}
+	err = model.EditChannelByTagWithActor(channelTag.Tag, channelTag.NewTag, channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.ParamOverride, channelTag.HeaderOverride, c.GetInt("id"), saves)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1331,6 +1360,11 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 	clearChannelReadOnlyFields(&channel, requestData)
+	var fields map[string]common.RawMessage
+	if common.Unmarshal(rawBody, &fields) == nil {
+		normalized, _ := common.Marshal(fields)
+		c.Set("seedance_save_intent", model.SeedanceWriteFingerprint(string(normalized)))
+	}
 
 	if channel.Type == constant.ChannelTypeTaskPlugin &&
 		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
@@ -1343,14 +1377,28 @@ func UpdateChannel(c *gin.Context) {
 
 	baseURLFromPluginDefault := channel.Type == constant.ChannelTypeTaskPlugin &&
 		(channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "")
-	// 使用统一的校验函数
-	if err := validateChannel(&channel.Channel, false); err != nil {
-		common.ApiError(c, err)
-		return
-	}
 	// Preserve existing ChannelInfo to ensure multi-key channels keep correct state even if the client does not send ChannelInfo in the request.
 	originChannel, err := model.GetChannelById(channel.Id, true)
 	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if originChannel.Type == constant.ChannelTypeSeedanceLink {
+		if channel.Type == 0 {
+			channel.Type = originChannel.Type
+		}
+		if _, ok := requestData["settings"]; !ok {
+			channel.OtherSettings = originChannel.OtherSettings
+		}
+		if _, ok := requestData["models"]; !ok {
+			channel.Models = originChannel.Models
+		}
+		if _, ok := requestData["base_url"]; !ok {
+			channel.BaseURL = originChannel.BaseURL
+		}
+	}
+	// 使用统一的校验函数
+	if err := validateChannel(&channel.Channel, false); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -1383,10 +1431,16 @@ func UpdateChannel(c *gin.Context) {
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
 
-	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
-		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
-		return
+	if channelHasSensitiveChanges(&channel, originChannel, requestData) {
+		allowed := authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite)
+		if originChannel.Type == constant.ChannelTypeSeedanceLink || channel.Type == constant.ChannelTypeSeedanceLink {
+			allowed = bulkPermission(c, authz.ChannelSensitiveWrite)
+			c.Set("seedance_sensitive_write", true)
+		}
+		if !allowed {
+			common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+			return
+		}
 	}
 
 	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
@@ -1558,6 +1612,9 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if !prepareSeedanceChannel(c, &channel.Channel, originChannel, channel.AssetCredential, channel.ConfirmAssetTenantUnchanged, channel.ConfirmAssetTenantReplacement) {
+		return
+	}
 	assetCredentialAudit := "unchanged"
 	if channel.SaveMiniMaxAsDisabled {
 		if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate) {
@@ -1593,6 +1650,9 @@ func UpdateChannel(c *gin.Context) {
 		)
 	}
 	if err != nil {
+		if seedanceSaveResolved(c, &channel.Channel) {
+			return
+		}
 		if respondAssetTenantMutationError(c, err) {
 			return
 		}
@@ -1650,7 +1710,7 @@ func UpdateChannel(c *gin.Context) {
 		}
 	}
 	assetTenantReplaced := assetTenantBoundaryEstablished &&
-		channel.ConfirmAssetTenantReplacement && len(assetTenantBoundaryChanges) > 0
+		channel.ConfirmAssetTenantReplacement && (len(assetTenantBoundaryChanges) > 0 || keyChanged || channel.AssetCredential != nil)
 	assetTenantConfirmationAudit := channel.ConfirmAssetTenantUnchanged &&
 		!assetTenantReplaced &&
 		(channel.AssetCredential != nil || (channel.Key != "" && channel.Key != originChannel.Key))
@@ -1692,7 +1752,11 @@ func UpdateChannelStatus(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	changed, err := model.UpdateChannelStatusWithActor(id, "", req.Status, "manual operation", c.GetInt("id"), service.ChannelStatusAuditForRequest(c, nil))
+	audit, ok := seedanceActivationAudit(c, req.Status, []int{id}, "")
+	if !ok {
+		return
+	}
+	changed, err := model.UpdateChannelStatusWithActor(id, "", req.Status, "manual operation", c.GetInt("id"), audit)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1715,7 +1779,11 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	changedCount, err := model.UpdateChannelStatusesWithActor(req.Ids, req.Status, "manual batch operation", c.GetInt("id"), service.ChannelStatusAuditForRequest(c, nil))
+	audit, ok := seedanceActivationAudit(c, req.Status, req.Ids, "")
+	if !ok {
+		return
+	}
+	changedCount, err := model.UpdateChannelStatusesWithActor(req.Ids, req.Status, "manual batch operation", c.GetInt("id"), audit)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -2073,7 +2141,13 @@ func CopyChannel(c *gin.Context) {
 	}
 
 	// insert
+	if !prepareSeedanceChannel(c, &clone, nil, nil, false, false) {
+		return
+	}
 	if err := clone.InsertWithActor(c.GetInt("id")); err != nil {
+		if seedanceSaveResolved(c, &clone) {
+			return
+		}
 		common.SysError(common.LogText("failed to clone channel: %s", err.Error()))
 		common.ApiErrorT(c, "Failed to copy channel. Please try again later")
 		return
@@ -2221,7 +2295,7 @@ func ManageMultiKeys(c *gin.Context) {
 				Index:        i,
 				Status:       status,
 				DisabledTime: disabledTime,
-				Reason:       reason,
+				Reason:       common.PublicErrorText(reason),
 				KeyPreview:   keyPreview,
 			})
 		}
@@ -2619,7 +2693,7 @@ func OllamaPullModel(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("Failed to pull model: %s", err.Error()),
+			"message": fmt.Sprintf("Failed to pull model: %s", common.PublicError(err)),
 		})
 		return
 	}
@@ -2687,7 +2761,8 @@ func OllamaPullModelStream(c *gin.Context) {
 
 	// 创建进度回调函数
 	progressCallback := func(progress ollama.OllamaPullResponse) {
-		data, _ := json.Marshal(progress)
+		progress.Status = common.PublicErrorText(progress.Status)
+		data, _ := common.Marshal(progress)
 		fmt.Fprintf(c.Writer, "data: %s\n\n", string(data))
 		c.Writer.Flush()
 	}
@@ -2696,8 +2771,8 @@ func OllamaPullModelStream(c *gin.Context) {
 	err = ollama.PullOllamaModelStream(baseURL, key, req.ModelName, progressCallback)
 
 	if err != nil {
-		errorData, _ := json.Marshal(gin.H{
-			"error": err.Error(),
+		errorData, _ := common.Marshal(gin.H{
+			"error": common.PublicError(err).Error(),
 		})
 		fmt.Fprintf(c.Writer, "data: %s\n\n", string(errorData))
 	} else {
@@ -2764,7 +2839,7 @@ func OllamaDeleteModel(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("Failed to delete model: %s", err.Error()),
+			"message": fmt.Sprintf("Failed to delete model: %s", common.PublicError(err)),
 		})
 		return
 	}

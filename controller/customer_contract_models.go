@@ -151,3 +151,21 @@ func customerContractProjectionRules(c *gin.Context, snapshot *model.ContractEnt
 	c.Set(key, rules)
 	return rules, nil
 }
+
+// A model on another plugin channel or group is outside the contract even
+// when that channel advertises the same customer-facing name.
+func restrictPluginReadAbilities(c *gin.Context, abilities map[int][]model.Ability, rules []model.ContractEntityRule) {
+	type grant struct {
+		channel      int
+		group, model string
+	}
+	allowed := make(map[grant]bool, len(rules))
+	for _, r := range rules {
+		if service.ContractTokenModelAllowed(c, r.PublicModel) {
+			allowed[grant{r.ChannelId, r.RouteGroup, r.PublicModel}] = true
+		}
+	}
+	for id, rows := range abilities {
+		abilities[id] = slices.DeleteFunc(rows, func(a model.Ability) bool { return !allowed[grant{id, a.Group, a.Model}] })
+	}
+}

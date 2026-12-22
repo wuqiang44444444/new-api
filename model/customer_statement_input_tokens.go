@@ -19,23 +19,6 @@ func (row CustomerExportRow) HasStatementInputTokenUsage() bool {
 		row.RequestCount > 0 && !row.ImageTaskFullyRefunded
 }
 
-// StatementInputTokenBreakdown is shared by the statement pages and CSV.
-func (row CustomerExportRow) StatementInputTokenBreakdown() CustomerInputTokenBreakdown {
-	if !row.HasStatementInputTokenUsage() {
-		return CustomerInputTokenBreakdown{}
-	}
-	if row.CustomerInputTokenBreakdown != nil {
-		return *row.CustomerInputTokenBreakdown
-	}
-	// Older snapshots may only contain the positive image quantity in the
-	// price explanation. New snapshots also freeze an unknown result.
-	priced := row.frozenImagePricingTokens()
-	if priced.InputImageTokens == nil || *priced.InputImageTokens == 0 {
-		return CustomerInputTokenBreakdown{}
-	}
-	return CustomerInputTokenBreakdown{InputImageTokens: priced.InputImageTokens}
-}
-
 func (row CustomerExportRow) frozenImagePricingTokens() CustomerInputTokenBreakdown {
 	if row.InputTokensUnavailable || row.InputTokens <= 0 || row.CacheReadUnknown ||
 		row.CacheReadTokens != 0 || row.CacheWriteTokens != 0 || row.ExplanationStatus != "available" ||
@@ -187,52 +170,4 @@ func customerStatementDirectInputCount(value any) *int64 {
 	}
 	result := int64(count)
 	return &result
-}
-
-// Preserve quantities previously published for the same tracked charge.
-// Previously absent quantities may acquire evidence in a new snapshot.
-func statementPreservesInputUsage(prior, current CustomerExportRow) bool {
-	if !current.HasStatementInputTokenUsage() ||
-		!prior.InputTokensUnavailable && (current.InputTokensUnavailable || current.InputTokens != prior.InputTokens) ||
-		!prior.CacheReadUnknown && (current.CacheReadUnknown || current.CacheReadTokens != prior.CacheReadTokens) ||
-		current.CacheWriteTokens != prior.CacheWriteTokens ||
-		current.OutputTokens != prior.OutputTokens {
-		return false
-	}
-	if split := prior.CustomerInputTokenBreakdown; split != nil {
-		next := current.StatementInputTokenBreakdown()
-		if split.InputTextTokens != nil && !equalImageUsageCount(split.InputTextTokens, next.InputTextTokens) ||
-			split.InputImageTokens != nil && !equalImageUsageCount(split.InputImageTokens, next.InputImageTokens) {
-			return false
-		}
-	}
-	if prior.CacheWrites == nil {
-		return true
-	}
-	var cache BillingCacheWrites
-	if current.CacheWrites != nil {
-		cache = *current.CacheWrites
-	}
-	for _, tier := range [][2]*int64{
-		{prior.CacheWrites.Standard, cache.Standard},
-		{prior.CacheWrites.FiveMinutes, cache.FiveMinutes},
-		{prior.CacheWrites.OneHour, cache.OneHour},
-		{prior.CacheWrites.TwelveHours, cache.TwelveHours},
-	} {
-		if tier[0] != nil && (tier[1] == nil || *tier[0] != *tier[1]) {
-			return false
-		}
-	}
-	return true
-}
-
-// CustomerFacts decodes the frozen customer projection. Both the API and the
-// CSV use the formal statement's persisted normalized input total.
-func (line BillingStatementVersionLine) CustomerFacts() (CustomerExportRow, error) {
-	var row CustomerExportRow
-	if err := common.UnmarshalJsonStr(line.Facts, &row); err != nil {
-		return row, err
-	}
-	row.InputTokens = line.InputTokens
-	return row, nil
 }

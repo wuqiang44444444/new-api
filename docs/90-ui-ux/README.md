@@ -19,6 +19,7 @@ last-reviewed: 2026-08-11
 
 ## 关键文档
 
+- [客户账单、用量与上游账单设计](客户账单、用量与上游账单设计.md)（[V4 用量分列](billing-reports/v4.html) · [V3 精简版](billing-reports/v3.html) · [V2 对照](billing-reports/v2.html) · [旧稿](billing-reports/index.html)）
 - [页面清单](页面清单.md)
 - [交互模式](交互模式.md)
 - [API 文档中心交互规范](API文档中心交互规范.md)

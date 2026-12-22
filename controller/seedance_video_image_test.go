@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/plugins"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -24,7 +25,7 @@ const jdImageInput = `{"model":"customer-video","duration":4,"seed":0,"generate_
 
 func jdImageChannel(t *testing.T, fx *seedanceFundsFixture, protocol dto.AssetUpstreamProtocol, handler http.HandlerFunc) *model.Channel {
 	t.Helper()
-	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
+	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}, &model.UpstreamAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{}, &model.Ability{}, &model.AuditLog{}))
 	var ch model.Channel
 	require.NoError(t, fx.db.First(&ch, fx.channelID).Error)
 	upstream := httptest.NewServer(handler)
@@ -32,6 +33,7 @@ func jdImageChannel(t *testing.T, fx *seedanceFundsFixture, protocol dto.AssetUp
 	ch.BaseURL = &upstream.URL
 	ch.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: protocol, AssetProvider: "route+1", AssetProviderProject: "studio", AssetMinURLTTLSeconds: 3600})
 	require.NoError(t, fx.db.Save(&ch).Error)
+	require.NoError(t, fx.db.Save(&model.ChannelAssetScopeIdentity{ChannelID: ch.Id, Identity: "fixture"}).Error)
 	return &ch
 }
 
@@ -101,8 +103,8 @@ func TestJDVideoImageBeforeHold(t *testing.T) {
 			missing := jdVideoRequest(fx, http.MethodPost, jdVideoTasks, jdImageInput)
 			require.Equal(t, 409, missing.Code, missing.Body.String())
 			assert.Contains(t, missing.Body.String(), `"conflict"`)
-			_, err = service.CreateOrReuseChannelDefaultAssetGroup(t.Context(), ch)
-			require.NoError(t, err)
+			_, ok := seedanceSaveTestRequest(t, "PUT", "/api/channel/", map[string]any{"id": ch.Id, "seedance_plugin_version": plugins.SeedanceVersion()}, "prepare", "", UpdateChannel)
+			require.True(t, ok)
 			for n := 1; n <= 2; n++ {
 				rec := jdVideoRequestWithKey(fx, http.MethodPost, jdVideoTasks, jdImageInput, "same-image-request")
 				require.Equal(t, 200, rec.Code, rec.Body.String())

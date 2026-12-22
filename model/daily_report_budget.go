@@ -4,28 +4,31 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 var ErrDailyReportResourcePressure = errors.New("daily report yielded to database pressure")
 
-// Cleanup runs under the report worker's lease. Keep time above the maximum
-// task duration for a former owner to stop before touching unstaged data.
-const dailyReportAbandonedGraceSeconds = 3600
+const dailyReportReadPageLimit = 128
 
 type dailyReportWriteBudgetKey struct{}
-type dailyReportValidationGateKey struct{}
-type dailyReportNoParkKey struct{}
 type dailyReportLowPriorityKey struct{}
-type dailyReportCandidateLeaseKey struct{}
 type dailyReportBatchExecutorKey struct{}
 type dailyReportBatchLimitKey struct{}
-type billingGuardReadKey struct{}
+
+type dailyReportWriteBudget struct {
+	pace      func(context.Context, int) error
+	rate      func() int
+	pageGrant int
+}
+
+func reportWriteBudget(ctx context.Context) dailyReportWriteBudget {
+	budget, _ := ctx.Value(dailyReportWriteBudgetKey{}).(dailyReportWriteBudget)
+	return budget
+}
 
 // WithDailyReportBatchExecutor applies the same database execution slot to
 // coverage queries and candidate writes. Admission runs before acquiring it.
-func WithDailyReportBatchExecutor(ctx context.Context, execute func(context.Context, bool, func(context.Context) error) error) context.Context {
+func WithDailyReportBatchExecutor(ctx context.Context, execute func(context.Context, func(context.Context) error) error) context.Context {
 	return context.WithValue(ctx, dailyReportBatchExecutorKey{}, execute)
 }
 
@@ -36,29 +39,9 @@ func DailyReportBatchLimit(ctx context.Context) time.Duration {
 	return limit
 }
 
-// BillingComparisonRead estimates source and detail pages only for pacing.
-// It never bounds the scan or authorizes a comparison based on row count.
-func BillingComparisonRead(ctx context.Context) (pages int64, active bool) {
-	if !lowPriorityDailyReport(ctx) {
-		return 0, false
-	}
-	size := int64(dailyReportReadBatchSize(ctx, 500))
-	if snapshot, _ := ctx.Value(billingComparisonSnapshotKey{}).(*billingComparisonSnapshot); snapshot != nil {
-		if snapshot.sourceOnly {
-			return 0, true
-		}
-		return 2 * (max(0, snapshot.expectedRows-1)/size + 1), true
-	}
-	if rows, ok := ctx.Value(billingGuardReadKey{}).(int64); ok {
-		return max(0, rows-1)/size + 1, true
-	}
-	return 0, false
-}
-
 func executeDailyReportBatch(ctx context.Context, run func(context.Context) error) error {
-	if execute, ok := ctx.Value(dailyReportBatchExecutorKey{}).(func(context.Context, bool, func(context.Context) error) error); ok {
-		noPark, _ := ctx.Value(dailyReportNoParkKey{}).(bool)
-		return execute(ctx, !noPark, run)
+	if execute, ok := ctx.Value(dailyReportBatchExecutorKey{}).(func(context.Context, func(context.Context) error) error); ok {
+		return execute(ctx, run)
 	}
 	return run(ctx)
 }
@@ -75,6 +58,12 @@ func lowPriorityDailyReport(ctx context.Context) bool {
 
 func dailyReportWriteBatchSize(ctx context.Context, current int) int {
 	if lowPriorityDailyReport(ctx) {
+		if FastLocalConsumptionReports {
+			return min(current, 100)
+		}
+		if grant := reportWriteBudget(ctx).pageGrant; grant > 0 {
+			return min(current, grant)
+		}
 		return min(current, 25)
 	}
 	return current
@@ -82,9 +71,22 @@ func dailyReportWriteBatchSize(ctx context.Context, current int) int {
 
 func dailyReportReadBatchSize(ctx context.Context, current int) int {
 	if lowPriorityDailyReport(ctx) {
-		return min(current, 128)
+		return min(current, dailyReportReadPageLimit)
 	}
 	return current
+}
+
+func adaptiveConsumptionPageSize(rate int) int {
+	switch {
+	case rate >= dailyReportReadPageLimit:
+		return dailyReportReadPageLimit
+	case rate >= 100:
+		return 100
+	case rate >= 50:
+		return 50
+	default:
+		return 25
+	}
 }
 
 func dailyReportBatchTimeout(ctx context.Context) time.Duration {
@@ -103,36 +105,14 @@ func withDailyReportReadDeadline(ctx context.Context) (context.Context, context.
 
 // WithDailyReportWorkerBudget installs the same worker budget across all
 // projections and retries within one task. It never runs on request writes.
-func WithDailyReportWorkerBudget(ctx context.Context, gate func(context.Context) error, pace func(context.Context, int) error) context.Context {
+func WithDailyReportWorkerBudget(ctx context.Context, gate func(context.Context) error, pace func(context.Context, int) error, rate func() int) context.Context {
 	ctx = context.WithValue(ctx, usageReportBatchGateKey{}, gate)
-	return context.WithValue(ctx, dailyReportWriteBudgetKey{}, pace)
-}
-
-// WithDailyReportValidationGate supplies a gate that yields without waiting
-// during final validation or while a shared log snapshot is open.
-func WithDailyReportValidationGate(ctx context.Context, gate func(context.Context) error) context.Context {
-	return context.WithValue(ctx, dailyReportValidationGateKey{}, gate)
+	return context.WithValue(ctx, dailyReportWriteBudgetKey{}, dailyReportWriteBudget{pace: pace, rate: rate})
 }
 
 func beforeDailyReportWrite(ctx context.Context, rows int) error {
-	if pace, ok := ctx.Value(dailyReportWriteBudgetKey{}).(func(context.Context, int) error); ok && pace != nil {
+	if pace := reportWriteBudget(ctx).pace; pace != nil {
 		return pace(ctx, rows)
 	}
 	return usageReportBeforeBatch(ctx)
-}
-
-func createDailyReportRows(ctx context.Context, db *gorm.DB, rows int, projection any) error {
-	if err := beforeDailyReportWrite(ctx, rows); err != nil {
-		return err
-	}
-	return executeDailyReportBatch(ctx, func(ctx context.Context) error {
-		if candidate, ok := ctx.Value(dailyReportCandidateLeaseKey{}).(*billingReportCheckpoint); ok {
-			return dailyReportStageTransaction(ctx, db, candidate.taskID, candidate.runnerID, func(tx *gorm.DB) error {
-				return tx.Create(projection).Error
-			})
-		}
-		writeCtx, cancel := context.WithTimeout(ctx, dailyReportBatchTimeout(ctx))
-		defer cancel()
-		return db.WithContext(writeCtx).Create(projection).Error
-	})
 }

@@ -23,7 +23,6 @@ import {
 } from '@tanstack/react-router'
 import z from 'zod'
 
-import { BILLING_MODES } from '@/features/billing-reconciliation/types'
 import { UsageLogs } from '@/features/usage-logs'
 import {
   isUsageLogsSectionId,
@@ -51,11 +50,6 @@ const usageLogsSearchSchema = z.object({
   token: z.string().optional().catch(''),
   tokenId: z.number().int().nonnegative().optional(),
   billing: z.boolean().optional(),
-  billingView: z.literal('events').optional().catch(undefined),
-  billingModelKeyId: z.number().int().nonnegative().optional().catch(undefined),
-  billingReportVersion: z.string().max(1024).optional(),
-  billingUserId: z.number().int().positive().optional(),
-  billingMode: z.enum(BILLING_MODES).optional(),
   channel: z.string().optional().catch(''),
   group: z.string().optional().catch(''),
   username: z.string().optional().catch(''),
@@ -67,6 +61,11 @@ const usageLogsSearchSchema = z.object({
 
 export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
   beforeLoad: ({ params, search }) => {
+    // Legacy statement links must not request retired endpoints or reopen an
+    // unscoped log query. Keep native usage log searches unchanged.
+    if (search.billing) {
+      throw redirect({ to: '/billing', search: {}, replace: true })
+    }
     if (!isUsageLogsSectionId(params.section)) {
       throw redirect({
         to: '/usage-logs/$section',

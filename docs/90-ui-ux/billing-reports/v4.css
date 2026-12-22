@@ -1,0 +1,241 @@
+/* V4 follows the console palette, controls and navigation from v3.css. */
+.fixed-period,
+.context-note,
+.storage-sub,
+.primary-usage,
+.receipt-head,
+.receipt,
+.numbers {
+  font-variant-numeric: tabular-nums;
+}
+.receipt-content:has(.billed) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.chart {
+  container-type: inline-size;
+}
+.point span {
+  width: max-content;
+  max-width: min(48cqw, 260px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.point:only-child span {
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95cqw;
+}
+.fixed-period {
+  padding: 8px 0;
+  font-weight: 500;
+}
+.context-note {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.65;
+  margin: 10px 0 0;
+}
+.foot {
+  margin: 0;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+.storage-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.storage-sub b {
+  font-weight: 500;
+  color: var(--foreground);
+}
+td .storage-sub {
+  display: grid;
+  text-align: inherit;
+}
+.primary-usage {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.55;
+}
+.primary-usage b {
+  font-weight: 550;
+  color: var(--foreground);
+}
+.receipts {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.receipt {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.receipt > summary,
+.receipt-head {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1.8fr 0.85fr 0.8fr 3.4em;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+.receipt-head {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  cursor: default;
+}
+.receipt + .receipt {
+  border-top: 1px solid var(--border);
+}
+.receipt > summary::-webkit-details-marker {
+  display: none;
+}
+.receipt > summary small {
+  display: block;
+}
+.receipt > summary :is(b, strong) {
+  font-weight: 550;
+}
+.receipt > summary > :nth-child(n + 4),
+.receipt-head > :nth-child(n + 4) {
+  text-align: right;
+}
+.receipt > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+}
+.receipt > summary:hover,
+.receipt[open] > summary {
+  background: var(--sidebar-accent);
+}
+.toggle {
+  color: var(--link);
+  text-align: right;
+}
+.toggle::after {
+  content: "展开";
+}
+.receipt[open] .toggle::after {
+  content: "收起";
+}
+.receipt-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+.numbers {
+  font-size: 13px;
+  line-height: 1.65;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  color: var(--foreground);
+}
+.numbers h3,
+.numbers summary {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.numbers dl {
+  gap: 7px 12px;
+  margin: 10px 0 0;
+}
+.numbers dt {
+  text-align: left;
+}
+.numbers dd {
+  font-weight: 550;
+}
+.numbers small {
+  display: block;
+  margin-top: 12px;
+}
+.body > .numbers + .numbers {
+  margin-top: 12px;
+}
+.billed {
+  background: var(--muted);
+  border-color: transparent;
+}
+.billed summary {
+  cursor: pointer;
+}
+.expression {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.expression summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--link);
+}
+.metadata {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+@media (max-width: 800px) {
+  .body {
+    padding: 0 12px 14px;
+  }
+  .receipt-head {
+    display: none;
+  }
+  .receipt > summary {
+    padding: 12px;
+    grid-template-columns: 1fr auto;
+    gap: 4px 10px;
+  }
+  .receipt > summary > :nth-child(2) {
+    grid-area: 1/1;
+  }
+  .receipt > summary > :nth-child(5) {
+    grid-area: 1/2;
+  }
+  .receipt > summary > :nth-child(3) {
+    grid-column: 1/-1;
+  }
+  .receipt > summary > :first-child {
+    display: flex;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .receipt > summary > :nth-child(4)::before {
+    content: "合同折扣 ";
+    color: var(--muted-foreground);
+  }
+  .receipt .toggle {
+    grid-column: 1/-1;
+  }
+  .receipt-content,
+  .receipt-content:has(.billed) {
+    grid-template-columns: 1fr;
+    padding: 10px;
+    gap: 8px;
+  }
+  .numbers {
+    padding: 12px;
+  }
+  td:has(.primary-usage),
+  td:has(.storage-sub) {
+    grid-column: 1/-1;
+  }
+  .primary-usage {
+    white-space: normal;
+  }
+}

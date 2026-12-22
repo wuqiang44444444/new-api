@@ -5,8 +5,6 @@ import (
 	"sort"
 
 	"github.com/QuantumNous/new-api/common"
-
-	"gorm.io/gorm"
 )
 
 // billingStatementRefundKey identifies one refund evidence candidate. taskID
@@ -41,24 +39,6 @@ func (e billingStatementRefundEvidence) apply(log billingReconciliationLog, pars
 		_, parsed.refundPreauthMatched = e.preauth[key]
 
 	}
-}
-
-// loadBillingStatementRefundEvidence fills only missing classification and
-// price evidence on refunds. It never copies prices, amounts, usage or private
-// task data into logs. Queries finish before the caller opens its log cursor,
-// so separate databases and single-connection SQLite pools both work.
-func loadBillingStatementRefundEvidence(ctx context.Context, query *gorm.DB) (billingStatementRefundEvidence, error) {
-	var refunds []billingReconciliationLog
-	if err := query.Session(&gorm.Session{}).WithContext(ctx).
-		Select("user_id, token_id, channel_id, model_name, type, quota, prompt_tokens, completion_tokens, other").
-		Where("type = ?", LogTypeRefund).Scan(&refunds).Error; err != nil {
-		return billingStatementRefundEvidence{}, err
-	}
-	parsed := make([]parsedBillingReconciliationLog, len(refunds))
-	for i := range refunds {
-		parsed[i] = parseBillingReconciliationLog(refunds[i])
-	}
-	return buildBillingStatementRefundEvidence(ctx, refunds, parsed)
 }
 
 func buildBillingStatementRefundEvidence(ctx context.Context, refunds []billingReconciliationLog, parsed []parsedBillingReconciliationLog) (billingStatementRefundEvidence, error) {
@@ -335,7 +315,7 @@ func buildBillingStatementRefundPreauthFacts(ctx context.Context, refunds []bill
 		}
 		end := min(start+200, len(ids))
 		var originals []billingStatementPreauthOriginal
-		source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{sourceIDs: ids[start:end]}), usageReportLogDB(ctx), "logs", 0, 0, 0, nil)
+		source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{sourceIDs: ids[start:end]}), usageReportLogDB(ctx), 0, 0, 0)
 		if err != nil {
 			return nil, err
 		}

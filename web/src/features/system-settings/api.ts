@@ -25,7 +25,6 @@ import type {
   EvidenceCleanupTask,
   EvidenceRetentionPolicy,
   FetchUpstreamRatiosRequest,
-  LogCleanupTask,
   SystemOptionsResponse,
   SystemTaskListResponse,
   SystemTaskFilters,
@@ -71,27 +70,6 @@ export async function confirmPaymentCompliance() {
   return res.data
 }
 
-export async function startLogCleanupTask(targetTimestamp: number) {
-  const res = await api.post<SystemTaskResponse<LogCleanupTask>>(
-    '/api/system-task/log-cleanup',
-    null,
-    {
-      params: { target_timestamp: targetTimestamp },
-    }
-  )
-  return res.data
-}
-
-export async function getCurrentLogCleanupTask() {
-  const res = await api.get<SystemTaskResponse<LogCleanupTask | null>>(
-    '/api/system-task/current',
-    {
-      params: { type: 'log_cleanup' },
-    }
-  )
-  return res.data
-}
-
 export async function startEvidenceCleanupTask(targetTimestamp: number) {
   const res = await api.post<SystemTaskResponse<EvidenceCleanupTask>>(
     '/api/system-task/evidence-cleanup',
@@ -113,15 +91,6 @@ export async function getCurrentEvidenceCleanupTask() {
     {
       params: { type: 'task_request_evidence_retention' },
     }
-  )
-  return res.data
-}
-
-export async function getSystemTask<
-  TTask = LogCleanupTask,
->(taskId: string) {
-  const res = await api.get<SystemTaskResponse<TTask>>(
-    `/api/system-task/${taskId}`
   )
   return res.data
 }

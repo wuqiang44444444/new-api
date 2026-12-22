@@ -29,12 +29,6 @@ type ReportForegroundSnapshot struct {
 }
 
 var reportForegroundActive atomic.Int64
-var reportWritesActive atomic.Int64
-
-// ReportWriteActive is an advisory signal only. Foreground writers never
-// acquire a report slot or wait for a worker.
-func ReportWriteActive() bool { return reportWritesActive.Load() > 0 }
-
 var reportForegroundTotals [reportForegroundOperations]struct {
 	completed, failed, milliseconds, slow atomic.Int64
 	latency                               [8]atomic.Int64
@@ -58,15 +52,12 @@ type ReportForegroundSample struct {
 func BeginReportForeground(operation ReportForegroundOperation) ReportForegroundSample {
 	if operation == ReportForegroundRequest {
 		reportForegroundActive.Add(1)
-	} else {
-		reportWritesActive.Add(1)
 	}
 	return ReportForegroundSample{operation: operation, start: time.Now()}
 }
 
 func (s ReportForegroundSample) Finish(failed bool) {
 	elapsed := time.Since(s.start)
-	observeReportDuration(s.operation, elapsed)
 	counters := &reportForegroundTotals[s.operation]
 	ms := elapsed.Milliseconds()
 	counters.milliseconds.Add(ms)
@@ -86,8 +77,6 @@ func (s ReportForegroundSample) Finish(failed bool) {
 	counters.completed.Add(1)
 	if s.operation == ReportForegroundRequest {
 		reportForegroundActive.Add(-1)
-	} else {
-		reportWritesActive.Add(-1)
 	}
 }
 

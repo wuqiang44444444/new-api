@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TokenAI · 账单与用量设计稿</title>
+    <link rel="stylesheet" href="../../../web/src/styles/theme.css" />
+    <link rel="stylesheet" href="design.css" />
+    <script defer src="prototype.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="logo">
+        <svg width="29" height="29" viewBox="0 0 30 30" aria-hidden="true">
+          <rect width="30" height="30" rx="8" fill="var(--primary)" />
+          <path d="M6 7h18l-3 5h-5l-5 11H6l5-11H4zm12 8h5l-4 8h-5z" fill="var(--primary-foreground)" /></svg
+        >TokenAI
+      </div>
+      <nav aria-label="设计稿页面">
+        <small>个人中心</small>
+        <a href="#billing"><i data-icon="bill"></i>我的账单</a>
+        <a href="#usage"><i data-icon="graph"></i>我的用量</a>
+        <small>管理后台</small>
+        <a href="#upstream"><i data-icon="cloud"></i>上游账单</a>
+        <a href="#customers"><i data-icon="users"></i>客户账单</a>
+        <a href="#analytics"><i data-icon="bars"></i>客户用量</a>
+      </nav>
+      <div class="aside-end"><b>交互设计稿</b><br />虚构数据 · 本地演示</div>
+    </aside>
+    <div class="frame">
+      <header>
+        <span id="crumb"></span>
+        <div class="row">
+          <label
+            >评审场景
+            <select id="scene">
+              <option value="normal">正常发布</option>
+              <option value="gap">部分发布</option>
+              <option value="empty">零消费</option>
+              <option value="statement">上游原账单示例</option>
+              <option value="denied">无余额权限</option>
+            </select></label
+          ><span class="avatar">T</span>
+        </div>
+      </header>
+      <main id="content"></main>
+    </div>
+    <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+    <div id="notice" role="status"></div>
+    <noscript>交互稿需要启用 JavaScript。</noscript>
+  </body>
+</html>

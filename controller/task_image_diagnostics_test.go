@@ -1,13 +1,14 @@
 package controller
 
 import (
+	"net/http/httptest"
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"net/http/httptest"
-	"testing"
 )
 
 func TestTaskImageDiagnosticRoleProjection(t *testing.T) {

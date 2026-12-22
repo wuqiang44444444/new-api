@@ -95,6 +95,12 @@ func (library AssetLibrary) CreateAsset(ctx context.Context, group string, userI
 		return dto.AssetResponse{}, err
 	}
 
+	if library == UpstreamAssets && assetGroupID != "" && strings.TrimSpace(req.AssetGroupID) == "" {
+		// A credential change can replace the tenant between adapter selection and default group lookup.
+		if current, err := model.ChannelAssetReuseScope(channel.Id); err != nil || current != scope {
+			return dto.AssetResponse{}, ErrAssetLibraryUnavailable
+		}
+	}
 	// Only a caller-selected, effective group needs ownership. The internal
 	// default is not a customer resource and group-less protocols ignore this field.
 	if library == UpstreamAssets && strings.TrimSpace(req.AssetGroupID) != "" && assetGroupID != "" {
@@ -268,6 +274,9 @@ func (library AssetLibrary) DeleteAsset(ctx context.Context, group string, userI
 		if err := requireAssetOwner(userID, scope, resourceID); err != nil {
 			return err
 		}
+	}
+	if remote, ok := adapter.(*assetadapter.PluginAssetAdapter); ok && !remote.SupportsDeletion() {
+		return ErrUnsupportedAssetOperation
 	}
 	startedAt := time.Now()
 	err = adapter.DeleteAsset(ctx, resourceID)
@@ -578,6 +587,9 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 		return nil, ErrAssetUpstreamUnavailable
 	}
 	if defaultGroup {
+		if channel.SeedanceSave != nil && channel.SeedanceSave.Version != entry.Plugin.Meta.Version {
+			return nil, model.ErrSeedanceSaveConflict
+		}
 		if protocol := entry.Info.Configuration.VideoImageAssetProtocol(string(settings.VideoUpstreamProtocol)); protocol != "" {
 			settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocol(protocol)
 		}
@@ -585,6 +597,11 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 			return nil, ErrAssetLibraryUnsupported
 		}
 	}
+	return seedanceAssetAdapterForEntry(channel, settings, entry, userID, modelName, revision)
+}
+
+func seedanceAssetAdapterForEntry(channel *model.Channel, settings dto.ChannelOtherSettings, entry *seedanceplugin.CompiledVersion, userID int, modelName string, revision *string) (assetadapter.Adapter, error) {
+	var err error
 	declaration := entry.Info.Configuration.Asset(string(settings.AssetUpstreamProtocol))
 	if declaration == nil {
 		return nil, ErrAssetLibraryUnavailable
@@ -598,7 +615,13 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 	var key, assetKey string
 	switch declaration.Credential {
 	case "asset_key_pair":
-		credential, err := model.GetChannelAssetCredential(channel.Id)
+		var credential *model.ChannelAssetCredential
+		if channel.SeedanceSave != nil {
+			credential = channel.SeedanceSave.ResolvedCredential
+		}
+		if credential == nil {
+			credential, err = model.GetChannelAssetCredential(channel.Id)
+		}
 		if err != nil || credential == nil || strings.TrimSpace(credential.AccessKeyID) == "" || strings.TrimSpace(credential.SecretAccessKey) == "" {
 			return nil, ErrAssetUpstreamUnavailable
 		}
@@ -625,7 +648,9 @@ func seedanceAssetAdapterWithRevision(channel *model.Channel, userID int, modelN
 	}
 	if revision != nil {
 		*revision = model.ChannelAlertRevisionWithAssetKey(channel, assetKey)
-		adapter.SetResponseObserver(assetBalanceObserver(channel.Id, *revision, modelName))
+		if channelAlerts.enabled.Load() {
+			adapter.SetResponseObserver(assetBalanceObserver(channel.Id, *revision, modelName))
+		}
 	}
 	return adapter, nil
 }

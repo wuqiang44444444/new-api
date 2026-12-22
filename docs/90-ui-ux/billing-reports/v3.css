@@ -1,0 +1,187 @@
+.brand small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--link);
+  padding: 2px 6px;
+  background: var(--sidebar-accent);
+  border-radius: 6px;
+}
+.chip {
+  border: 0;
+  background: var(--sidebar-accent);
+  color: var(--link);
+  overflow-wrap: anywhere;
+}
+.chip svg {
+  width: 14px;
+}
+.views {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: start;
+  gap: clamp(12px, 2vw, 32px);
+  scrollbar-width: thin;
+}
+.view {
+  display: flex;
+  flex-flow: column;
+  align-items: start;
+  gap: 4px;
+  padding: 10px 2px;
+  flex-shrink: 0;
+}
+.view b {
+  font-weight: 600;
+}
+.view small {
+  font-size: 12px;
+}
+.view[aria-pressed="true"] small {
+  color: inherit;
+}
+.trendbar {
+  margin-bottom: 10px;
+}
+.compare,
+.sort {
+  background: none;
+  border: 0;
+  color: var(--muted-foreground);
+  min-height: 24px;
+  padding: 0;
+  font-size: 12px;
+}
+.compare:before {
+  content: "";
+  width: 20px;
+  border-top: 2px dashed currentColor;
+}
+.compare[aria-pressed="true"] {
+  color: var(--chart-3);
+}
+.compare:hover,
+.sort:hover {
+  color: var(--link);
+  background: none;
+}
+.expand {
+  text-align: center;
+  border-top: 1px solid var(--border);
+  padding: 8px;
+}
+td:first-child .link {
+  padding: 0;
+  font-weight: 600;
+  min-height: 22px;
+}
+td:first-child small {
+  margin-top: 2px;
+}
+.panelhead .switch {
+  flex-wrap: wrap;
+}
+.upstream td,
+.upstream th {
+  padding-inline: 10px;
+}
+@media (max-width: 680px) {
+  .views {
+    gap: 18px;
+  }
+  .trendbar .row {
+    max-width: 100%;
+  }
+  .trendbar select {
+    font-size: 13px;
+  }
+  thead:has(.sort) {
+    display: block;
+  }
+  thead:has(.sort) tr {
+    display: flex;
+    gap: 12px;
+    overflow: auto;
+    padding: 4px 12px;
+    background: var(--table-header);
+  }
+  thead:has(.sort) th {
+    display: none;
+  }
+  thead:has(.sort) th:has(.sort) {
+    display: block;
+    flex-shrink: 0;
+    padding: 0;
+  }
+  .sort {
+    min-height: 36px;
+  }
+  td:first-child .link,
+  .compare {
+    min-height: 34px;
+  }
+  .panelhead .switch button {
+    min-height: 34px;
+  }
+  .filters .chip {
+    font-size: 13px;
+  }
+}
+
+.compactMetric {
+  display: none;
+}
+@media (max-width: 680px) {
+  .views {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 6px;
+  }
+  .view {
+    white-space: normal;
+    align-items: center;
+    padding: 8px 0;
+    gap: 2px;
+  }
+  .view small:first-of-type {
+    display: none;
+  }
+  .view .compactMetric {
+    display: block;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .view[aria-pressed="true"] {
+    background: var(--sidebar-accent);
+    border-radius: 10px 10px 0 0;
+  }
+}
+
+.discountHelp {
+  padding: 0;
+  min-height: 22px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  gap: 4px;
+}
+.discountHelp svg {
+  width: 14px;
+  height: 14px;
+}
+@media (min-width: 681px) {
+  dialog.wide th {
+    padding-inline: 10px;
+  }
+  dialog.wide td[data-label="用量"] {
+    white-space: normal;
+    min-width: 155px;
+  }
+}
+@media (max-width: 680px) {
+  td[data-label="合同折扣"] {
+    font-weight: 600;
+  }
+  td[data-label="合同折扣"]::before {
+    font-weight: 400;
+  }
+}

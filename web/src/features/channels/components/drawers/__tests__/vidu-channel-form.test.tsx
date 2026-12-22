@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useForm } from 'react-hook-form'
 import { describe, expect, test, vi } from 'vitest'
 
 import { Form } from '@/components/ui/form'
 
+import { seedanceChannelPatch } from '../../../hooks/use-channel-mutate-form'
 import { publishedSeedanceConfiguration } from '../../../lib/__tests__/seedance-plugin-fixture'
 import {
   channelFormSchema,
@@ -15,6 +16,7 @@ import {
   transformFormDataToUpdatePayload,
   type ChannelFormValues,
 } from '../../../lib/channel-form'
+import { createChannelOperationKey } from '../../../lib/channel-operation-key'
 import { channelSchema, type Channel } from '../../../types'
 import { SeedanceConfiguredProtocolFields } from '../seedance-configured-protocol-fields'
 
@@ -91,6 +93,28 @@ function viduChannel(region: 'cn' | 'global', assetProtocol = 'none'): Channel {
   })
 }
 
+test('Seedance routing edit sends only the changed fields', () => {
+  const snapshot = viduChannel('cn', 'none')
+  const current = transformChannelToFormDefaults(snapshot)
+  current.model_mapping = '{"client-video":"viduq3.1-drama-std"}'
+  expect(seedanceChannelPatch(current, snapshot, snapshot.id)).toEqual({
+    id: snapshot.id,
+    seedance_plugin_version: undefined,
+    model_mapping: current.model_mapping,
+  })
+})
+
+test('channel operation keys are available without randomUUID', () => {
+  vi.stubGlobal('crypto', {
+    getRandomValues: (bytes: Uint8Array) => bytes.fill(42),
+  })
+  try {
+    expect(createChannelOperationKey()).toBe('2a'.repeat(16))
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('Vidu channel administration', () => {
   test.each([
     ['cn', 'none'],
@@ -109,17 +133,16 @@ describe('Vidu channel administration', () => {
         </QueryClientProvider>
       )
       const selector = await screen.findByRole('combobox', {
-        name: 'Seedance Video Protocol',
+        name: 'Channel provider',
       })
-      expect(selector).toHaveTextContent('Vidu Drama ModelArk V3')
-      const assetSelector = screen.getByRole('combobox', {
-        name: 'Upstream asset library',
+      expect(selector).toHaveTextContent('Vidu')
+      const assetSelector = screen.getByRole('radiogroup', {
+        name: 'Upstream Asset Library',
       })
-      expect(assetSelector).toHaveTextContent('Disabled')
-      await userEvent.click(assetSelector)
-      const options = await screen.findAllByRole('option')
+      const options = within(assetSelector).getAllByRole('radio')
       expect(options).toHaveLength(1)
-      expect(options[0]).toHaveTextContent('Disabled')
+      expect(options[0]).toHaveAccessibleName('Disabled')
+      expect(options[0]).toBeChecked()
       await userEvent.click(options[0])
       await userEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
@@ -170,10 +193,10 @@ describe('Vidu channel administration', () => {
       </QueryClientProvider>
     )
     await userEvent.click(
-      await screen.findByRole('combobox', { name: 'Seedance Video Protocol' })
+      await screen.findByRole('combobox', { name: 'Channel provider' })
     )
     await userEvent.click(
-      await screen.findByRole('option', { name: 'Vidu Drama ModelArk V3' })
+      await screen.findByRole('option', { name: 'Vidu' })
     )
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
@@ -184,7 +207,7 @@ describe('Vidu channel administration', () => {
     const settings = JSON.parse(payload.settings ?? '{}')
     expect(settings).toMatchObject({
       video_upstream_protocol: 'vidu_modelark_v3',
-      asset_upstream_protocol: 'funcloud_material_hosted',
+      asset_upstream_protocol: 'none',
       asset_min_url_ttl_seconds: 0,
     })
     expect(settings).not.toHaveProperty('asset_region')

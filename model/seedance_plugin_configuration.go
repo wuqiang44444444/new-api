@@ -22,6 +22,7 @@ type SeedancePluginConfiguration struct {
 	PendingVersion     string                                          `json:"pendingVersion,omitempty"`
 	Version            string                                          `json:"version"`
 	Configuration      *jsplugin.SeedanceChannelConfiguration          `json:"configuration"`
+	draftEnabled       bool
 }
 
 // GetSeedancePluginConfiguration is the administrative declaration projection.
@@ -31,11 +32,7 @@ func GetSeedancePluginConfiguration() (*SeedancePluginConfiguration, error) {
 	if err != nil {
 		return nil, err
 	}
-	configuration, err := seedanceConfigurationForArtifact(active)
-	if err != nil {
-		return nil, err
-	}
-	return &SeedancePluginConfiguration{Version: active.Version, Configuration: configuration}, nil
+	return compileSeedancePluginConfiguration(active)
 }
 
 // Only the channel editor can preview additional settings for an upgrade.
@@ -122,6 +119,14 @@ func lockSeedancePluginConfiguration(tx *gorm.DB, key string) error {
 }
 
 func seedanceConfigurationForArtifact(plugin *TaskPlugin) (*jsplugin.SeedanceChannelConfiguration, error) {
+	snapshot, err := compileSeedancePluginConfiguration(plugin)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.Configuration, nil
+}
+
+func compileSeedancePluginConfiguration(plugin *TaskPlugin) (*SeedancePluginConfiguration, error) {
 	loaded, info, err := jsplugin.CompileSeedanceExtension(string(plugin.Source), jsplugin.Options{}, jsplugin.SeedanceHostContract())
 	if err != nil {
 		return nil, fmt.Errorf("Seedance plugin configuration cannot be compiled: %s", jsplugin.SeedanceCompilationDiagnostic(err))
@@ -129,7 +134,11 @@ func seedanceConfigurationForArtifact(plugin *TaskPlugin) (*jsplugin.SeedanceCha
 	if loaded.Meta.Key != plugin.Key || loaded.Meta.Version != plugin.Version || loaded.Meta.APIVersion != plugin.APIVersion {
 		return nil, errors.New("Seedance plugin identity does not match its stored artifact")
 	}
-	return info.Configuration, nil
+	return &SeedancePluginConfiguration{
+		Version:       plugin.Version,
+		Configuration: info.Configuration,
+		draftEnabled:  plugin.Enabled && loaded.Engine.HasExport(jsplugin.ModelArkDraftExport),
+	}, nil
 }
 
 // Validate promotion before the existing publication transaction changes the
@@ -153,6 +162,13 @@ func validateSeedancePluginConfigurationActivation(tx *gorm.DB, target *TaskPlug
 	if err != nil {
 		return err
 	}
+	var previous *jsplugin.SeedanceChannelConfiguration
+	if current.APIVersion >= jsplugin.SeedanceConfigurationAPIVersion && current.Version != target.Version {
+		previous, err = seedanceConfigurationForArtifact(&current)
+		if err != nil {
+			return err
+		}
+	}
 	var channels []Channel
 	if err = tx.Where("type = ?", constant.ChannelTypeSeedanceLink).Order("id").Find(&channels).Error; err != nil {
 		return err
@@ -163,6 +179,13 @@ func validateSeedancePluginConfigurationActivation(tx *gorm.DB, target *TaskPlug
 		settings, err := seedanceChannelConfigurationValues(&channels[i])
 		if err != nil {
 			return err
+		}
+		if channels[i].Status == common.ChannelStatusManuallyDisabled &&
+			settings.VideoUpstreamProtocol == string(dto.VideoUpstreamProtocolModelArkV3Compatible) &&
+			(configuration == nil || !slices.ContainsFunc(configuration.Videos, func(v jsplugin.SeedanceVideoConfiguration) bool {
+				return v.Protocol == string(settings.VideoUpstreamProtocol)
+			})) {
+			continue
 		}
 		migrated := false
 		for _, protocol := range jsplugin.SeedanceHostContract().Protocols {
@@ -176,6 +199,17 @@ func validateSeedancePluginConfigurationActivation(tx *gorm.DB, target *TaskPlug
 		}
 		if err := migrateJDAssetProtocol(tx, &channels[i], settings, configuration); err != nil {
 			return err
+		}
+		if previous != nil && configuration.VideoImageAssetProtocol(settings.VideoUpstreamProtocol) != "" && previous.VideoImageAssetProtocol(settings.VideoUpstreamProtocol) == "" && strings.TrimSpace(settings.AssetProvider) != "" && settings.AssetMinURLTTLSeconds > 0 {
+			binding, err := getChannelDefaultAssetGroup(tx, channels[i].Id)
+			if err != nil {
+				return err
+			}
+			if binding == nil || strings.TrimSpace(binding.ProviderGroupID) == "" {
+				affected = append(affected, channels[i].Id)
+				missing = append(missing, fmt.Sprintf("%d [default_asset_group]", channels[i].Id))
+				continue
+			}
 		}
 		if configuration == nil || validateSeedanceChannelConfiguration(tx, &channels[i], configuration) != nil {
 			affected = append(affected, channels[i].Id)
@@ -221,6 +255,9 @@ func validateSeedanceChannelConfiguration(tx *gorm.DB, channel *Channel, configu
 		if err != nil {
 			return err
 		}
+		if configuration.AllowsJDReferencePair(settings.VideoUpstreamProtocol) && providerModel == "sdan-2.5-tdapi" && strings.TrimSpace(settings.AssetProvider) != "tdapi" {
+			return fmt.Errorf("model_mapping for %q requires JD Cloud asset provider tdapi", customerModel)
+		}
 		providerModels = append(providerModels, providerModel)
 	}
 	assetProtocol := string(settings.AssetUpstreamProtocol)
@@ -250,7 +287,7 @@ func validateSeedanceChannelConfiguration(tx *gorm.DB, channel *Channel, configu
 	if _, err := declaration.EffectiveAsset(settings.AssetProvider, settings.AssetVerificationMode); err != nil {
 		return err
 	}
-	if declaration.Credential == "asset_key_pair" {
+	if declaration.Credential == "asset_key_pair" && (channel.SeedanceSave == nil || channel.SeedanceSave.Credential == nil) {
 		credential, err := getChannelAssetCredential(tx, channel.Id)
 		if err != nil {
 			return err
@@ -289,10 +326,14 @@ func validateSeedancePublishedChannelConfiguration(tx *gorm.DB, channel *Channel
 	if err := lockForUpdate(tx).Where(&TaskPlugin{Key: jsplugin.SeedancePluginKey, Active: true}).First(&active).Error; err != nil {
 		return err
 	}
-	if channel.SeedancePluginVersion != "" && channel.SeedancePluginVersion != active.Version {
+	if (channel.SeedanceSave != nil && channel.SeedanceSave.Version != active.Version) || channel.SeedancePluginVersion != "" && channel.SeedancePluginVersion != active.Version {
 		return errors.New("Seedance plugin configuration changed; reload the channel form")
 	}
 	if active.APIVersion < jsplugin.SeedanceConfigurationAPIVersion {
+		if settings.VideoUpstreamProtocol == string(dto.VideoUpstreamProtocolModelArkV3Compatible) {
+			return errors.New("compatible ModelArk protocol is unavailable in the active plugin")
+		}
+
 		if settings.AssetVerificationMode.Enabled() {
 			return errors.New("active plugin does not declare asset verification modes")
 		}

@@ -89,6 +89,7 @@ export const channelSchema = z.object({
   used_quota: z.number().default(0),
   model_mapping: z.string().nullish(),
   seedance_plugin_version: z.string().optional(),
+  seedance_revision: z.string().optional(),
   minimax_plugin_version: z.string().optional(),
   status_code_mapping: z.string().nullish(),
   priority: z.number().nullish(),
@@ -136,6 +137,7 @@ export interface ChannelSettings {
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
   tls_insecure_skip_verify?: boolean
+  no_charge_empty_failure?: boolean
 }
 
 export interface ChannelOtherSettings {
@@ -176,6 +178,7 @@ export interface ChannelOtherSettings {
     | 'nexhina_modelark_v3'
     | 'jdcloud_modelark_v3'
     | 'modelark_v3_volcengine'
+    | 'modelark_v3_compatible'
     | 'modelark_v3_byteplus'
     | 'modelark_v3_cmcc'
     | 'tokensave_media_task_v1'

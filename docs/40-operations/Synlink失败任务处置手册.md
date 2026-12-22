@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-10-21
+last-reviewed: 2026-12-19
 ---
 
 # Synlink 失败任务处置手册
@@ -125,4 +125,4 @@ Synlink Link 视频结果使用本站 OSS 托管，`content.delivery_status` 区
 存量任务的补扫边界与保留策略遵循[视频结果交付架构](../20-architecture/Link视频结果OSS托管交付架构.md)。
 
 本地代码与模拟测试通过不等于生产部署、真实 Provider 验收或历史退款完成。发布后逐项记录版本、
-任务状态、资金与日志结果，未完成事项由[路线图](../50-planning/路线图.md)跟踪。
+任务状态、资金与日志结果，未完成事项由[目标环境验收清单](目标环境验收清单.md)跟踪。

@@ -1,7 +1,6 @@
 package model
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -13,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -360,76 +358,73 @@ func (w *archiveMonthWriter) copyBilling(src *gorm.DB, end int64) error {
 		if head.Start != month+int64(i)*billingReportDaySeconds {
 			return errArchiveIntegrity
 		}
-		var generation billingReportGeneration
-		if err := src.Where("id = ? AND start = ? AND published = ?", head.Generation, head.Start, true).Take(&generation).Error; err != nil {
+		if err := w.copyMetadata("head", src.Model(&billingReportHead{}).Where("start = ?", head.Start)); err != nil {
 			return err
 		}
-		for _, part := range []struct {
-			kind  string
-			query *gorm.DB
-		}{
-			{"head", src.Model(&billingReportHead{}).Where("start = ?", head.Start)},
-			{"generation", src.Model(&billingReportGeneration{}).Where("id = ?", head.Generation)},
-			{"customer", src.Model(&billingReportCustomerDay{}).Where("generation = ?", head.Generation).Order("user_id")},
-			{"upstream", src.Model(&billingReportUpstreamDay{}).Where("generation = ?", head.Generation).Order("channel_id")},
-			{"payload", src.Model(&dailyReportPayloadPart{}).Where("generation = ?", head.Generation).Order("kind, scope_id, part")},
-		} {
-			if err := w.copyMetadata(part.kind, part.query); err != nil {
-				return err
-			}
-		}
-		before := w.receipt.Events
-		var cursor int64
-		for {
-			var lines []billingReportLine
-			linesQuery := src
-			if monthly {
-				linesQuery = billingLinesForDay(src, head.Start)
-			}
-			if err := linesQuery.Where("generation = ? AND source_id > ?", head.Generation, cursor).Order("source_id").Limit(128).Find(&lines).Error; err != nil {
-				return err
-			}
-			for _, line := range lines {
-				if line.CreatedAt < head.Start || line.CreatedAt >= head.Start+billingReportDaySeconds {
-					return errArchiveIntegrity
-				}
-				detail, err := w.codec.encode(line)
-				if err != nil {
-					return err
-				}
-				restored, err := w.codec.decode(detail)
-				if err != nil || restored != line {
-					return errArchiveIntegrity
-				}
-				raw, err := common.Marshal(detail)
-				if err != nil {
-					return err
-				}
-				if err := w.append(archiveEntry{Kind: "detail", SourceID: line.SourceID, UserID: line.UserID, TokenID: line.TokenID, CreatedAt: line.CreatedAt, Payload: raw}); err != nil {
-					return err
-				}
-				cursor = line.SourceID
-			}
-			if len(lines) < 128 {
-				break
-			}
-		}
-		if w.receipt.Events-before != generation.Rows {
-			return errArchiveIntegrity
-		}
-	}
-	confirmed := src.Model(&BillingStatementVersion{}).Select("id").Where("period_start = ? AND status = ?", month, BillingStatementVersionConfirmed)
-	for _, part := range []struct {
-		kind  string
-		query *gorm.DB
-	}{
-		{"month", src.Model(&BillingStatementMonth{}).Where("period_start = ?", month).Order("id")},
-		{"version", src.Model(&BillingStatementVersion{}).Where("id IN (?)", confirmed).Order("id")},
-		{"frozen", src.Model(&BillingStatementVersionLine{}).Where("version_id IN (?)", confirmed).Order("version_id, sequence")},
-		{"artifact", src.Model(&BillingStatementArtifact{}).Where("version_id IN (?) AND staged = ?", confirmed, false).Order("id")},
-	} {
-		if err := w.copyMetadata(part.kind, part.query); err != nil {
+		generations, err := billingDayGenerations(src, head.Generation)
+		if err != nil {
 			return err
+		}
+		if err := w.copyMetadata("day_part", src.Model(&billingReportDayPart{}).Where("generation IN ?", generations[1:]).Order("generation")); err != nil {
+			return err
+		}
+		for _, id := range generations {
+			var generation billingReportGeneration
+			if err := src.Where("id = ? AND start = ? AND published = ?", id, head.Start, true).Take(&generation).Error; err != nil {
+				return err
+			}
+			for _, part := range []struct {
+				kind  string
+				query *gorm.DB
+			}{
+				{"generation", src.Model(&billingReportGeneration{}).Where("id = ?", id)},
+				{"customer", src.Model(&billingReportCustomerDay{}).Where("generation = ?", id).Order("user_id")},
+				{"upstream", src.Model(&billingReportUpstreamDay{}).Where("generation = ?", id).Order("channel_id")},
+				{"payload", src.Model(&dailyReportPayloadPart{}).Where("generation = ?", id).Order("kind, scope_id, part")},
+			} {
+				if err := w.copyMetadata(part.kind, part.query); err != nil {
+					return err
+				}
+			}
+			before := w.receipt.Events
+			var cursor int64
+			for {
+				var lines []billingReportLine
+				linesQuery := src
+				if monthly {
+					linesQuery = billingLinesForDay(src, head.Start)
+				}
+				if err := linesQuery.Where("generation = ? AND source_id > ?", id, cursor).Order("source_id").Limit(128).Find(&lines).Error; err != nil {
+					return err
+				}
+				for _, line := range lines {
+					if line.CreatedAt < head.Start || line.CreatedAt >= head.Start+billingReportDaySeconds {
+						return errArchiveIntegrity
+					}
+					detail, err := w.codec.encode(line)
+					if err != nil {
+						return err
+					}
+					restored, err := w.codec.decode(detail)
+					if err != nil || restored != line {
+						return errArchiveIntegrity
+					}
+					raw, err := common.Marshal(detail)
+					if err != nil {
+						return err
+					}
+					if err := w.append(archiveEntry{Kind: "detail", SourceID: line.SourceID, UserID: line.UserID, TokenID: line.TokenID, CreatedAt: line.CreatedAt, Payload: raw}); err != nil {
+						return err
+					}
+					cursor = line.SourceID
+				}
+				if len(lines) < 128 {
+					break
+				}
+			}
+			if w.receipt.Events-before != generation.Rows {
+				return errArchiveIntegrity
+			}
 		}
 	}
 	return nil
@@ -644,76 +639,4 @@ func BackupMonthArchive(ctx context.Context, path, backup string) error {
 		}
 	}
 	return nil
-}
-
-// Read an already pinned month for an authorized customer and exact app. This
-// rehearsal path is independent of online detail authorization. Never fall back
-// to an online-only response if any referenced file or entry is unavailable.
-func previewArchivedLogPage(ctx context.Context, online *gorm.DB, path string, pinned []ArchiveReceipt, user, token int, before int64, limit int) ([]*Log, error) {
-	if len(pinned) == 0 || len(pinned) > 12 || user <= 0 || token < 0 || limit <= 0 || limit > 100 || before < 0 {
-		return nil, errArchiveIntegrity
-	}
-	db, closeDB, err := openMonthArchive(path, false)
-	if err != nil {
-		return nil, err
-	}
-	defer closeDB()
-	codec, err := newBillingDetailCodec()
-	if err != nil {
-		return nil, err
-	}
-	defer codec.close()
-	byID := make(map[int]*Log)
-	err = db.WithContext(ctx).Transaction(func(cold *gorm.DB) error {
-		for i, receipt := range pinned {
-			if receipt.Dataset != "logs" || i > 0 && time.Unix(pinned[i-1].Month, 0).In(UsageAnalyticsZone()).AddDate(0, 1, 0).Unix() != receipt.Month {
-				return errArchiveIntegrity
-			}
-			if err := verifyArchiveCopy(cold, receipt, codec); err != nil {
-				return err
-			}
-			query := cold.Where("dataset = ? AND month = ? AND user_id = ? AND token_id = ?", "logs", receipt.Month, user, token)
-			if before > 0 {
-				query = query.Where("source_id < ?", before)
-			}
-			var entries []archiveEntry
-			if err := query.Order("source_id DESC").Limit(limit).Find(&entries).Error; err != nil {
-				return err
-			}
-			for _, entry := range entries {
-				var l Log
-				if common.Unmarshal(entry.Payload, &l) != nil || l.UserId != user || l.TokenId != token {
-					return errArchiveIntegrity
-				}
-				byID[l.Id] = &l
-			}
-		}
-		end := time.Unix(pinned[len(pinned)-1].Month, 0).In(UsageAnalyticsZone()).AddDate(0, 1, 0).Unix()
-		query := online.WithContext(ctx).Where("created_at >= ? AND created_at < ? AND user_id = ? AND token_id = ?", pinned[0].Month, end, user, token)
-		if before > 0 {
-			query = query.Where("id < ?", before)
-		}
-		var latest []*Log
-		if err := query.Order("id DESC").Limit(limit).Find(&latest).Error; err != nil {
-			return err
-		}
-		for _, row := range latest {
-			if old := byID[row.Id]; old != nil && *old != *row {
-				return errArchiveIntegrity
-			}
-			byID[row.Id] = row
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	list := make([]*Log, 0, len(byID))
-	for _, row := range byID {
-		list = append(list, row)
-	}
-	slices.SortFunc(list, func(a, b *Log) int { return cmp.Compare(b.Id, a.Id) })
-	list = list[:min(len(list), limit)]
-	formatUserLogs(list, 0)
-	return list, nil
 }

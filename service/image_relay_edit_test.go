@@ -3,6 +3,11 @@ package service
 import (
 	"bytes"
 	"encoding/base64"
+	"image"
+	"image/png"
+	"net/http/httptest"
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -11,10 +16,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"image"
-	"image/png"
-	"net/http/httptest"
-	"testing"
 )
 
 func TestImageRelayInputValidationAfterRequestChange(t *testing.T) {

@@ -116,6 +116,15 @@ jobs:
           TEST_BILLING_STATEMENT_DIALECT=postgres TEST_BILLING_STATEMENT_DSN="$TEST_CUSTOMER_CONTRACT_POSTGRES_DSN" \
             go test ./model -run '^Test(ReadWriteIndex|BillingStatement(TaskIndex|LogIndex))' -count=1
 
+      - name: Test PostgreSQL billing recovery and export publication
+        run: |
+          for test in TestConsumptionStartupRecovery TestCustomerStatementPublicationSerializesWithWithdrawal TestConsumptionReadKnownZeroAndRangeGap TestCustomerExportArchivedLogs; do
+            db="${test,,}"
+            docker exec "${{ job.services.postgres.id }}" createdb -U postgres "$db"
+            TEST_CONSUMPTION_CONCURRENCY_DSN="postgres://postgres:postgres@127.0.0.1/$db?sslmode=disable" \
+              go test ./model -run "^$test$" -count=1
+          done
+
   frontend:
     name: Frontend typecheck and test
     if: github.event.action != 'closed' || github.event.pull_request.merged == true

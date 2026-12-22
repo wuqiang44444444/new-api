@@ -46,7 +46,7 @@ func TestFunCloudHostedAssetDatabaseLifecycle(t *testing.T) {
 			DB = db
 			common.SetMainDatabaseType(databaseType)
 			t.Cleanup(func() {
-				require.NoError(t, db.Migrator().DropTable(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}, &UpstreamAsset{}, &UpstreamAssetGroup{}, &Channel{}, &ChannelDefaultAssetGroup{}, &ChannelAssetScopeIdentity{}))
+				require.NoError(t, db.Migrator().DropTable(&SeedanceSaveReceipt{}, &FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}, &UpstreamAsset{}, &UpstreamAssetGroup{}, &Channel{}, &ChannelDefaultAssetGroup{}, &ChannelAssetScopeIdentity{}))
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				require.NoError(t, sqlDB.Close())

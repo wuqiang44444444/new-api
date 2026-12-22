@@ -5,13 +5,18 @@ import (
 	"gorm.io/gorm"
 )
 
-func updateChannelStatusTx(tx *gorm.DB, channelID int, usingKey string, status int, reason string, actorID int, automatic bool) (*Channel, int, bool, error) {
+func updateChannelStatusTx(tx *gorm.DB, channelID int, usingKey string, status int, reason string, actorID int, automatic bool, audit ...ChannelStatusAudit) (*Channel, int, bool, error) {
 	channel, err := lockChannelForMutation(tx, channelID)
 	if err != nil {
 		return nil, 0, false, err
 	}
 
 	beforeStatus := channel.Status
+	if status == common.ChannelStatusEnabled {
+		if err := commitSeedanceActivation(tx, channel, audit); err != nil {
+			return nil, 0, false, err
+		}
+	}
 	if channel.Status == status && (automatic || usingKey == "") && !(channel.ChannelInfo.IsMultiKey && usingKey == "" && channel.GetOtherInfo()["status_reason"] == ChannelStatusReasonAllKeysDisabled && reason != ChannelStatusReasonAllKeysDisabled) {
 		return channel, beforeStatus, false, nil
 	}
@@ -53,7 +58,7 @@ func UpdateChannelStatusWithActor(channelID int, usingKey string, status int, re
 	changed := false
 	var beforeStatus, afterStatus int
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		channel, before, didChange, err := updateChannelStatusTx(tx, channelID, usingKey, status, reason, actorID, false)
+		channel, before, didChange, err := updateChannelStatusTx(tx, channelID, usingKey, status, reason, actorID, false, audit...)
 		beforeStatus = before
 		if channel != nil {
 			afterStatus = channel.Status
@@ -87,7 +92,7 @@ func UpdateChannelStatusesWithActor(channelIDs []int, status int, reason string,
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		auditRows = nil
 		for _, channelID := range channelIDs {
-			channel, before, changed, err := updateChannelStatusTx(tx, channelID, "", status, reason, actorID, false)
+			channel, before, changed, err := updateChannelStatusTx(tx, channelID, "", status, reason, actorID, false, audit...)
 			if err != nil {
 				return err
 			}
@@ -126,6 +131,9 @@ func updateChannelsStatusByTag(tag string, status int, actorID int, audit ...Cha
 		for i := range channels {
 			if channels[i].Status == status {
 				continue
+			}
+			if err := commitSeedanceActivation(tx, &channels[i], audit); err != nil {
+				return err
 			}
 			beforeStatus := channels[i].Status
 			channels[i].Status = status

@@ -66,14 +66,18 @@ func recordSynchronousUsage(ctx *gin.Context, info *relaycommon.RelayInfo, hasUs
 		return
 	}
 	delta := params.Quota - s.preConsumedQuota
-	if subID != 0 {
-		info.SubscriptionPostDelta += int64(delta)
-		params.Other.ClearSubscriptionAmounts()
-		appendBillingInfo(info, params.Other)
-		info.SubscriptionPostDelta -= int64(delta)
+	var recordSubscription func(int64)
+	if sub, ok := s.funding.(*SubscriptionFunding); ok {
+		recordSubscription = func(applied int64) {
+			sub.settledDelta = applied
+			info.SubscriptionPostDelta += applied
+			params.Other.ClearSubscriptionAmounts()
+			appendBillingInfo(info, params.Other)
+			info.SubscriptionPostDelta -= applied
+		}
 	}
 	sample := common.BeginReportForeground(common.ReportForegroundSettlement)
-	attempted, err := model.RecordSynchronousConsume(ctx, info.UserId, subID, s.preConsumedQuota, hasUsage, params)
+	attempted, err := model.RecordSynchronousConsume(ctx, info.UserId, subID, s.preConsumedQuota, hasUsage, params, recordSubscription)
 	if err != nil {
 		sample.Finish(true)
 		logger.LogError(ctx, "synchronous funding and consumption log transaction failed")
@@ -116,6 +120,6 @@ func recordSynchronousUsage(ctx *gin.Context, info *relaycommon.RelayInfo, hasUs
 	if subID != 0 {
 		checkAndSendSubscriptionQuotaNotify(info)
 	} else {
-		checkAndSendQuotaNotify(info, delta, s.preConsumedQuota)
+		checkAndSendQuotaNotify(info)
 	}
 }

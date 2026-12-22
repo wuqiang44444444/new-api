@@ -24,7 +24,10 @@ func observedBillingCacheWrites(other map[string]json.RawMessage, total, aggrega
 	} {
 		if count, ok := billingBreakdownNonNegativeInt(other[tier.key]); ok {
 			if count > result.Unclassified {
-				return mergeBillingCacheWrites(nil, nil, total)
+				if total <= 0 {
+					return nil
+				}
+				return &BillingCacheWrites{Unclassified: total}
 			}
 			*tier.quantity = &count
 			result.Unclassified -= count
@@ -51,40 +54,4 @@ func observedBillingCacheWrites(other map[string]json.RawMessage, total, aggrega
 func zeroBillingCacheWrites() *BillingCacheWrites {
 	var zero int64
 	return &BillingCacheWrites{Standard: &zero, FiveMinutes: &zero, OneHour: &zero, TwelveHours: &zero}
-}
-
-// mergeBillingCacheWrites also accepts an older projection containing just a
-// total. Operands are immutable since summaries may reuse published metrics.
-func mergeBillingCacheWrites(target, source *BillingCacheWrites, historicalTotal int64) *BillingCacheWrites {
-	if source == nil && historicalTotal <= 0 {
-		return target
-	}
-	var merged BillingCacheWrites
-	if target != nil {
-		merged = *target
-	}
-	if source == nil {
-		addBillingStatementValue(&merged.Unclassified, historicalTotal)
-		return &merged
-	}
-	for _, tier := range []struct {
-		destination **int64
-		metered     *int64
-	}{
-		{&merged.Standard, source.Standard},
-		{&merged.FiveMinutes, source.FiveMinutes},
-		{&merged.OneHour, source.OneHour},
-		{&merged.TwelveHours, source.TwelveHours},
-	} {
-		if tier.metered == nil {
-			continue
-		}
-		count := *tier.metered
-		if *tier.destination != nil {
-			addBillingStatementValue(&count, **tier.destination)
-		}
-		*tier.destination = &count
-	}
-	addBillingStatementValue(&merged.Unclassified, source.Unclassified)
-	return &merged
 }

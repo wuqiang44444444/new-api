@@ -76,15 +76,14 @@ func RestoreMonthArchive(ctx context.Context, pg *gorm.DB, backup, destination s
 	return os.Link(temp, destination)
 }
 
-// Separate scheduling passes for detachment and physical removal. Never use
-// CASCADE. A replacement leaf accepts late writes and is never reclaimed
-// under the old receipt.
+// Detachment is final. Keep the original relation and its write guards.
+// A new leaf for the same month has a different OID on every supplement.
 func transitionArchiveMonth(ctx context.Context, pg *gorm.DB, r monthArchiveRoute) error {
 	parent, leaf, err := archivePartition(r.Dataset, r.Month)
 	if err != nil {
 		return err
 	}
-	retained := leaf + "_sealed"
+	retained := fmt.Sprintf("%s_sealed_%d", leaf, r.SourceOID)
 	end, _ := archiveWindow(r.Month, r.Dataset)
 	return executeDailyReportBatch(ctx, func(batch context.Context) error {
 		return pg.WithContext(batch).Transaction(func(tx *gorm.DB) error {
@@ -113,72 +112,105 @@ func transitionArchiveMonth(ctx context.Context, pg *gorm.DB, r monthArchiveRout
 			if current.State != r.State || current.SourceOID != r.SourceOID || current.Changed {
 				return errArchiveIntegrity
 			}
-			if r.State == "copying" {
-				if r.Dataset == "billing" {
-					var ok bool
-					if err := tx.Raw(`SELECT NOT EXISTS(SELECT FROM daily_report_stages) AND NOT EXISTS(SELECT FROM billing_report_generations WHERE month_start=? AND published IS NOT TRUE)
-                AND (SELECT count(*) FROM billing_report_heads h JOIN billing_report_generations g ON g.id=h.generation AND g.start=h.start
-                WHERE h.start>=? AND h.start<? AND g.published AND NOT g.incomplete)=?`, r.Month, r.Month, end, (end-r.Month)/86400).Scan(&ok).Error; err != nil {
-						return err
-					}
-					if !ok {
-						return errArchiveIntegrity
-					}
-				}
-				if err := tx.Exec("LOCK TABLE ONLY " + parent + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
-					return err
-				}
-				if err := tx.Exec("LOCK TABLE " + leaf + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
-					return err
-				}
-				if archiveDataset(r.Dataset) == "logs" {
-					if err := tx.Exec("LOCK TABLE logs_month_fallback IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
-						return err
-					}
-				}
-				var valid bool
-				if err := tx.Raw(`SELECT c.oid=? AND `+archiveGuardsSQL+` FROM pg_class c WHERE c.oid=?::regclass`, r.SourceOID, leaf).Scan(&valid).Error; err != nil {
-					return err
-				}
-				if !valid {
-					return errArchiveIntegrity
-				}
-				for _, q := range []string{
-					"ALTER TABLE " + parent + " DETACH PARTITION " + leaf,
-					"ALTER TABLE " + leaf + " RENAME TO " + retained,
-					fmt.Sprintf("CREATE TABLE %s PARTITION OF %s FOR VALUES FROM (%d) TO (%d)", leaf, parent, r.Month, end),
-				} {
-					if err := tx.Exec(q).Error; err != nil {
-						return err
-					}
-				}
-				r.State = "detached"
-				r.DetachedAt = time.Now().Unix()
-			} else if r.State == "detached" && current.ArchiveReceipt == r.ArchiveReceipt {
-				if err := tx.Exec("LOCK TABLE " + retained + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
-					return err
-				}
-				var intact bool
-				if err := tx.Raw(`SELECT c.oid=? AND `+archiveGuardsSQL+` AND NOT EXISTS(SELECT FROM pg_inherits WHERE inhrelid=c.oid) FROM pg_class c WHERE c.oid=?::regclass`, r.SourceOID, retained).Scan(&intact).Error; err != nil {
-					return err
-				}
-				if !intact {
-					return errArchiveIntegrity
-				}
-				if err := tx.Exec("DROP TABLE " + retained).Error; err != nil {
-					return err
-				}
-				r.State = "released"
-			} else {
+			if r.State != "copying" {
 				return errArchiveIntegrity
 			}
+			if r.Dataset == "billing" {
+				var ok bool
+				if err := tx.Raw(`SELECT NOT EXISTS(SELECT FROM daily_report_stages) AND NOT EXISTS(SELECT FROM billing_report_generations WHERE month_start=? AND published IS NOT TRUE)
+                AND (SELECT count(*) FROM billing_report_heads h JOIN billing_report_generations g ON g.id=h.generation AND g.start=h.start
+                WHERE h.start>=? AND h.start<? AND g.published AND NOT g.incomplete)=?`, r.Month, r.Month, end, (end-r.Month)/86400).Scan(&ok).Error; err != nil {
+					return err
+				}
+				if !ok {
+					return errArchiveIntegrity
+				}
+			}
+			if err := tx.Exec("LOCK TABLE ONLY " + parent + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
+				return err
+			}
+			if err := tx.Exec("LOCK TABLE " + leaf + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
+				return err
+			}
+			if archiveDataset(r.Dataset) == "logs" {
+				if err := tx.Exec("LOCK TABLE logs_month_fallback IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
+					return err
+				}
+			}
+			var valid bool
+			if err := tx.Raw(`SELECT c.oid=? AND `+archiveGuardsSQL+` FROM pg_class c WHERE c.oid=?::regclass`, r.SourceOID, leaf).Scan(&valid).Error; err != nil {
+				return err
+			}
+			if !valid {
+				return errArchiveIntegrity
+			}
+			for _, q := range []string{
+				"ALTER TABLE " + parent + " DETACH PARTITION " + leaf,
+				"ALTER TABLE " + leaf + " RENAME TO " + retained,
+				fmt.Sprintf("CREATE TABLE %s PARTITION OF %s FOR VALUES FROM (%d) TO (%d)", leaf, parent, r.Month, end),
+			} {
+				if err := tx.Exec(q).Error; err != nil {
+					return err
+				}
+			}
+			r.State = "detached"
+			r.DetachedAt = time.Now().Unix()
 			r.RetryAfter = 0
 			return tx.Model(&current).Select("*").Updates(&r).Error
 		})
 	})
 }
 
-func advanceArchiveMonth(ctx context.Context, pg *gorm.DB, path string, month int64, dataset string, release bool) error {
+// Compare only catalog rows. A restored database may have lost the last
+// published route, which a continuity check within PostgreSQL cannot detect.
+func checkLogArchiveCatalog(pg *gorm.DB, path string) error {
+	var routes []monthArchiveRoute
+	var installed bool
+	if err := pg.Raw("SELECT to_regclass('public.month_archive_routes') IS NOT NULL").Scan(&installed).Error; err != nil {
+		return err
+	}
+	if installed {
+		if err := archiveRouteScope(pg, "logs").Find(&routes).Error; err != nil {
+			return err
+		}
+	}
+	type key struct {
+		month   int64
+		dataset string
+	}
+	receipts := map[key]ArchiveReceipt{}
+	if _, err := os.Lstat(path); path != "" && !os.IsNotExist(err) {
+		cold, closeDB, err := openMonthArchive(path, false)
+		if err != nil {
+			return err
+		}
+		defer closeDB()
+		var saved []ArchiveReceipt
+		if err := archiveRouteScope(cold.WithContext(pg.Statement.Context), "logs").Find(&saved).Error; err != nil {
+			return err
+		}
+		for _, a := range saved {
+			receipts[key{a.Month, a.Dataset}] = a
+		}
+	}
+	var live []monthArchiveRoute
+	for _, r := range routes {
+		k := key{r.Month, r.Dataset}
+		if r.State != "copying" {
+			if (r.State != "detached" && r.State != "released") || r.Changed || receipts[k] != r.ArchiveReceipt {
+				return errArchiveIntegrity
+			}
+			live = append(live, r)
+		}
+		delete(receipts, k)
+	}
+	if len(receipts) > 0 || !completeArchiveRounds(live) {
+		return errArchiveIntegrity
+	}
+	return nil
+}
+
+func advanceArchiveMonth(ctx context.Context, pg *gorm.DB, path string, month int64, dataset string) error {
 	_, _, err := archivePartition(dataset, month)
 	if err != nil {
 		return err
@@ -214,6 +246,19 @@ func advanceArchiveMonth(ctx context.Context, pg *gorm.DB, path string, month in
 	}
 	r := monthArchiveRoute{ArchiveReceipt: ArchiveReceipt{Month: month, Dataset: dataset}}
 	if len(found) == 0 {
+		// Only a pre-existing copying route may own staged rows.
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			cold, closeDB, err := openMonthArchive(path, false)
+			if err != nil {
+				return err
+			}
+			var occupied bool
+			err = cold.WithContext(ctx).Raw("SELECT EXISTS(SELECT 1 FROM archive_entries WHERE month=? AND dataset=?) OR EXISTS(SELECT 1 FROM archive_receipts WHERE month=? AND dataset=?)", month, dataset, month, dataset).Scan(&occupied).Error
+			closeDB()
+			if err != nil || occupied {
+				return errArchiveIntegrity
+			}
+		}
 		if err := executeDailyReportBatch(ctx, func(batch context.Context) error {
 			return pg.WithContext(batch).Transaction(func(tx *gorm.DB) error { return markArchiveSource(tx, &r) })
 		}); err != nil {
@@ -241,12 +286,13 @@ func advanceArchiveMonth(ctx context.Context, pg *gorm.DB, path string, month in
 		}
 		r.ArchiveReceipt = a
 	case "detached":
-		if !release {
-			return nil
-		}
 		if err := verifyArchiveRead(ctx, pg, path, r); err != nil {
 			return err
 		}
+		if archiveDataset(dataset) == "logs" {
+			return verifyArchiveDeliveries(ctx, pg, path, r)
+		}
+		return nil
 	case "released":
 		return nil
 	default:
@@ -287,7 +333,7 @@ func MaintainMonthArchives(ctx context.Context, path, task, runner string) error
 	if ok, err := managedLogParent(db); err != nil || !ok {
 		return err
 	}
-	if ok, err := managedBillingParent(db); err != nil || !ok {
+	if err := checkLogArchiveCatalog(db, path); err != nil {
 		return err
 	}
 	if !db.Migrator().HasTable(&monthArchiveRoute{}) {
@@ -319,7 +365,7 @@ func MaintainMonthArchives(ctx context.Context, path, task, runner string) error
 		return err
 	}
 	var live []monthArchiveRoute
-	if err := db.Where("state IN ?", []string{"detached", "released"}).Find(&live).Error; err != nil {
+	if err := archiveRouteScope(db, "logs").Where("state IN ?", []string{"detached", "released"}).Find(&live).Error; err != nil {
 		return err
 	}
 	if !completeArchiveRounds(live) && len(live) > 0 {
@@ -328,14 +374,7 @@ func MaintainMonthArchives(ctx context.Context, path, task, runner string) error
 	if err := ensureArchiveParts(ctx, path, live); err != nil {
 		return err
 	}
-	var failures []error
-	for _, dataset := range []string{"logs", "billing"} {
-		err := nextArchiveMonth(ctx, db, path, dataset)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", dataset, err))
-		}
-	}
-	return errors.Join(failures...)
+	return nextArchiveMonth(ctx, db, path, "logs")
 }
 
 // Query only the two fixed namespaces. The same predicate is used by
@@ -349,7 +388,7 @@ func archiveRouteScope(db *gorm.DB, dataset string) *gorm.DB {
 
 func nextArchiveMonth(ctx context.Context, db *gorm.DB, path, dataset string) error {
 	var pending []monthArchiveRoute
-	if err := archiveRouteScope(db, dataset).Where("state IN ? AND coalesce(retry_after,0)<=?", []string{"copying", "detached"}, time.Now().Unix()).Order("COALESCE(retry_after,0),month").Limit(1).Find(&pending).Error; err != nil {
+	if err := archiveRouteScope(db, dataset).Where("state='copying' AND coalesce(retry_after,0)<=?", time.Now().Unix()).Order("COALESCE(retry_after,0),month").Limit(1).Find(&pending).Error; err != nil {
 		return err
 	}
 	if len(pending) > 0 && pending[0].RetryAfter == 0 {
@@ -390,7 +429,7 @@ func nextArchiveMonth(ctx context.Context, db *gorm.DB, path, dataset string) er
 		}
 		ready := true
 		for _, r := range rounds {
-			ready = ready && r.State == "released" && !r.Changed
+			ready = ready && (r.State == "detached" || r.State == "released") && !r.Changed
 		}
 		if ready {
 			if !completeArchiveRounds(rounds) {
@@ -409,11 +448,11 @@ func nextArchiveMonth(ctx context.Context, db *gorm.DB, path, dataset string) er
 // A protected or inconsistent source must not starve the following months.
 // File-wide failures still block all publication via the live receipt checks.
 func attemptArchiveMonth(ctx context.Context, db *gorm.DB, path string, month int64, dataset string) error {
-	err := advanceArchiveMonth(ctx, db, path, month, dataset, true)
+	err := advanceArchiveMonth(ctx, db, path, month, dataset)
 	if !errors.Is(err, errArchiveIntegrity) {
 		return err
 	}
-	delay := db.Model(&monthArchiveRoute{}).Where("dataset=? AND month=? AND state IN ?", dataset, month, []string{"copying", "detached"}).
+	delay := db.Model(&monthArchiveRoute{}).Where("dataset=? AND month=? AND state='copying'", dataset, month).
 		Update("retry_after", time.Now().Add(24*time.Hour).Unix())
 	return errors.Join(err, delay.Error)
 }

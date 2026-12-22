@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -62,12 +61,6 @@ func TestImageTaskDeliveryUsesFrozenBillingMode(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, tc.mode, snapshot["billing_mode"])
 
-			statement, err := model.GetBillingCustomerStatement(context.Background(), 41, 1000, 1200, "api_key", 0, "", "")
-			require.NoError(t, err)
-			require.Len(t, statement.Groups, 1)
-			require.Len(t, statement.Groups[0].Models, 1)
-			assert.Equal(t, tc.mode, statement.Groups[0].Models[0].BillingMode)
-			assert.EqualValues(t, tc.quota, statement.Summary.NetQuota)
 		})
 	}
 }

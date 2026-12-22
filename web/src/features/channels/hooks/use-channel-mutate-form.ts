@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -29,20 +30,27 @@ import { createServerError } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { createChannel, updateChannel } from '../api'
-import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import {
+  CHANNEL_TYPE_SEEDANCE_LINK,
+  ERROR_MESSAGES,
+  SUCCESS_MESSAGES,
+} from '../constants'
 import {
   ASSET_TENANT_BOUNDARY_FIELD_LABELS,
+  transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
   transformFormDataToUpdatePayload,
   type AssetTenantBoundaryField,
   type ChannelFormValues,
 } from '../lib'
-import type { Channel } from '../types'
+import { createChannelOperationKey } from '../lib/channel-operation-key'
+import type { Channel, UpdateChannelRequest } from '../types'
 
 type UseChannelMutateFormParams = {
   currentRow?: Channel | null
   isEditing: boolean
   isMultiKeyChannel: boolean
+  editorSnapshot?: Channel
   onSuccess: () => void
 }
 
@@ -103,8 +111,50 @@ function getChangedFields(error: unknown): AssetTenantBoundaryField[] {
   )
 }
 
+// Compare normalized API fields so controls that share a JSON setting
+// cannot submit an untouched snapshot along with an unrelated edit.
+export function seedanceChannelPatch(
+  data: ChannelFormValues,
+  baseline: Channel,
+  id: number
+): UpdateChannelRequest {
+  const current = transformFormDataToUpdatePayload(data, id)
+  const previous = transformFormDataToUpdatePayload(
+    transformChannelToFormDefaults(baseline),
+    id
+  )
+  for (const field of Object.keys(current) as (keyof UpdateChannelRequest)[]) {
+    if (
+      field === 'id' ||
+      field === 'seedance_plugin_version' ||
+      field === 'key' ||
+      field === 'asset_credential'
+    ) {
+      continue
+    }
+    if (JSON.stringify(current[field]) === JSON.stringify(previous[field])) {
+      delete current[field]
+    }
+  }
+  for (const field of [
+    'model_mapping',
+    'remark',
+    'tag',
+    'status_code_mapping',
+    'test_model',
+    'param_override',
+    'header_override',
+  ] as const) {
+    if (field in current && (current[field] == null || current[field] === '')) {
+      current[field] = ''
+    }
+  }
+  return current
+}
+
 export function useChannelMutateForm(props: UseChannelMutateFormParams) {
   const { t } = useTranslation()
+  const saveId = useRef<{ key: string; intent: string } | undefined>(undefined)
   const currentUser = useAuthStore((s) => s.auth.user)
   const canEditSensitive = hasPermission(
     currentUser,
@@ -112,15 +162,32 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
 
+  const operationKey = (payload: unknown) => {
+    const intent = JSON.stringify(payload)
+    if (saveId.current && saveId.current.intent !== intent) {
+      throw createServerError(
+        {
+          message: t('Save result pending confirmation'),
+          error_code: 'save_unconfirmed',
+        },
+        t('Save result pending confirmation')
+      )
+    }
+    saveId.current ??= { key: createChannelOperationKey(), intent }
+    return saveId.current.key
+  }
+
   return useMutation({
     mutationFn: async (
       data: ChannelFormValues
     ): Promise<{ messageKey: string; channelId?: number }> => {
+      const seedance = data.type === CHANNEL_TYPE_SEEDANCE_LINK
       if (props.isEditing && props.currentRow) {
-        const payload = transformFormDataToUpdatePayload(
-          data,
-          props.currentRow.id
-        )
+        const baseline = props.editorSnapshot
+        const payload =
+          seedance && baseline
+            ? seedanceChannelPatch(data, baseline, props.currentRow.id)
+            : transformFormDataToUpdatePayload(data, props.currentRow.id)
         if (!data.key?.trim()) {
           delete payload.key
         }
@@ -141,22 +208,36 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
               }
             : payload
 
-        const response = await updateChannel(props.currentRow.id, {
+        const request = {
           ...payloadWithKeyMode,
           ...(canEditSensitive && props.isMultiKeyChannel
             ? { multi_key_mode: data.multi_key_type }
             : {}),
-        })
+        }
+        const revision = seedance
+          ? props.editorSnapshot?.seedance_revision
+          : undefined
+        const response = await updateChannel(
+          props.currentRow.id,
+          request,
+          seedance ? operationKey({ request, revision }) : undefined,
+          revision
+        )
         if (!response.success) {
           throw createServerError(response, t(ERROR_MESSAGES.UPDATE_FAILED))
         }
-        return { messageKey: data.confirm_asset_tenant_replacement
-          ? 'Channel updated and asset tenant replaced successfully'
-          : SUCCESS_MESSAGES.UPDATED }
+        return {
+          messageKey: data.confirm_asset_tenant_replacement
+            ? 'Channel updated and asset tenant replaced successfully'
+            : SUCCESS_MESSAGES.UPDATED,
+        }
       }
 
       const payload = transformFormDataToCreatePayload(data)
-      const response = await createChannel(payload)
+      const response = await createChannel(
+        payload,
+        seedance ? operationKey(payload) : undefined
+      )
       if (!response.success) {
         throw createServerError(response, t(ERROR_MESSAGES.CREATE_FAILED))
       }
@@ -167,11 +248,38 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
       }
     },
     onSuccess: (result) => {
+      saveId.current = undefined
       toast.success(t(result.messageKey))
       props.onSuccess()
     },
     onError: (error: unknown) => {
       const errorCode = getErrorCode(error)
+      const response =
+        isRecord(error) && isRecord(error.response)
+          ? error.response.data
+          : undefined
+      const requestId =
+        isRecord(response) && typeof response.request_id === 'string'
+          ? response.request_id
+          : undefined
+      // A definite server response permits a corrected request. With no
+      // response, retain the original intent for the idempotent retry.
+      if (response && errorCode !== 'save_unconfirmed') {
+        saveId.current = undefined
+      }
+      if (errorCode === 'save_unconfirmed') {
+        toast.error(t('Save result pending confirmation'), {
+          description: requestId,
+        })
+        return
+      }
+      if (errorCode === 'default_asset_group_unconfirmed') {
+        toast.error(
+          t('Default group preparation failed. Configuration was not saved.'),
+          { description: requestId }
+        )
+        return
+      }
       if (errorCode === 'asset_tenant_boundary_immutable') {
         toast.error(
           t(

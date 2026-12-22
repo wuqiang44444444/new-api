@@ -1,20 +1,23 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestMonthArchiveRecovery(t *testing.T) {
 	db, _, _ := setupBillingReportTest(t)
-	require.NoError(t, migrateBillingStatementVersionDB())
+	require.NoError(t, migrateBillingEvidenceDB())
 	ctx := t.Context()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cold.sqlite")
@@ -41,6 +44,7 @@ func TestMonthArchiveRecovery(t *testing.T) {
 	require.EqualValues(t, 3, current.Events)
 	_, err = CopyArchiveMonth(ctx, db, path, next, "logs")
 	require.Error(t, err)
+	require.NoError(t, db.AutoMigrate(&billingReportHead{}, &billingReportGeneration{}, &billingReportLine{}, &billingReportDayPart{}, &billingReportCustomerDay{}, &billingReportUpstreamDay{}, &dailyReportPayloadPart{}))
 	_, err = CopyArchiveMonth(ctx, db, path, start, "billing")
 	require.ErrorIs(t, err, errArchiveIntegrity)
 	for day := start; day < next; day += billingReportDaySeconds {
@@ -52,36 +56,11 @@ func TestMonthArchiveRecovery(t *testing.T) {
 		require.NoError(t, db.Create(&g).Error)
 		require.NoError(t, db.Create(&billingReportHead{Start: day, Generation: g.ID}).Error)
 	}
-	// The frozen version contains fields intentionally absent from API JSON.
-	// Neither a new draft nor an unfinished upload belongs to this receipt.
-	month := BillingStatementMonth{UserId: 7, PeriodStart: start, Timezone: "Asia/Shanghai"}
-	require.NoError(t, db.Create(&month).Error)
-	version := BillingStatementVersion{MonthId: month.ID, UserId: 7, PeriodStart: start, PeriodEndExclusive: next, DraftPublicId: "old", Status: BillingStatementVersionConfirmed}
-	require.NoError(t, db.Create(&version).Error)
-	require.NoError(t, db.Model(&month).UpdateColumn("current_version_id", version.ID).Error)
-	require.NoError(t, db.Create(&BillingStatementVersion{MonthId: month.ID, UserId: 7, PeriodStart: start, PeriodEndExclusive: next, DraftPublicId: "new", Status: BillingStatementVersionPending}).Error)
-	require.NoError(t, db.Create(&BillingStatementVersionLine{VersionId: version.ID, Sequence: 1, SourceLogId: 20, CreatedAt: next - 1, Quota: 90, Facts: `{"exact":"90.00000001"}`}).Error)
-	require.NoError(t, db.Create(&BillingStatementArtifact{VersionId: version.ID, ObjectKey: "fixture/confirmed", Role: "detail_csv"}).Error)
-	require.NoError(t, db.Create(&BillingStatementArtifact{VersionId: version.ID, ObjectKey: "fixture/staged", Role: "summary_csv", Staged: true}).Error)
 	billing, err := CopyArchiveMonth(ctx, db, path, start, "billing")
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, billing.Events)
 	assert.EqualValues(t, 90, billing.Debits)
 	require.NoError(t, BackupMonthArchive(ctx, path, backup))
-	recovered, closeRecovered, err := openMonthArchive(backup, false)
-	require.NoError(t, err)
-	defer closeRecovered()
-	var metadata []archiveEntry
-	require.NoError(t, recovered.Where("dataset = ? AND month = ? AND kind IN ?", "billing", start, []string{"month", "version", "frozen", "artifact"}).Order("sequence").Find(&metadata).Error)
-	require.Len(t, metadata, 4)
-	for i, kind := range []string{"month", "version", "frozen", "artifact"} {
-		require.Equal(t, kind, metadata[i].Kind)
-	}
-	var frozen map[string]any
-	require.NoError(t, common.Unmarshal(metadata[2].Payload, &frozen))
-	assert.Equal(t, `{"exact":"90.00000001"}`, frozen["facts"])
-	assert.Contains(t, string(metadata[3].Payload), "fixture/confirmed")
-	assert.NotContains(t, string(metadata[3].Payload), "fixture/staged")
 	require.Error(t, BackupMonthArchive(ctx, path, backup))
 	for _, receipt := range []ArchiveReceipt{prior, current, billing} {
 		require.NoError(t, VerifyArchiveMonth(ctx, backup, receipt))
@@ -149,7 +128,7 @@ func TestMonthArchiveBackupResume(t *testing.T) {
 	closeDB()
 	require.NoError(t, VerifyArchiveMonth(ctx, path, a))
 	pages := 0
-	limited := WithDailyReportBatchExecutor(ctx, func(c context.Context, _ bool, run func(context.Context) error) error {
+	limited := WithDailyReportBatchExecutor(ctx, func(c context.Context, run func(context.Context) error) error {
 		pages++
 		if pages == 2 {
 			return ErrDailyReportResourcePressure
@@ -178,4 +157,76 @@ func TestMonthArchiveBackupResume(t *testing.T) {
 	require.True(t, upgraded.Migrator().HasColumn(&archiveEntry{}, "TaskEvent"))
 	closeDB()
 	require.NoError(t, VerifyArchiveMonth(ctx, path, a))
+}
+
+// Read an already pinned month for an authorized customer and exact app. This
+// rehearsal path is independent of online detail authorization. Never fall back
+// to an online-only response if any referenced file or entry is unavailable.
+func previewArchivedLogPage(ctx context.Context, online *gorm.DB, path string, pinned []ArchiveReceipt, user, token int, before int64, limit int) ([]*Log, error) {
+	if len(pinned) == 0 || len(pinned) > 12 || user <= 0 || token < 0 || limit <= 0 || limit > 100 || before < 0 {
+		return nil, errArchiveIntegrity
+	}
+	db, closeDB, err := openMonthArchive(path, false)
+	if err != nil {
+		return nil, err
+	}
+	defer closeDB()
+	codec, err := newBillingDetailCodec()
+	if err != nil {
+		return nil, err
+	}
+	defer codec.close()
+	byID := make(map[int]*Log)
+	err = db.WithContext(ctx).Transaction(func(cold *gorm.DB) error {
+		for i, receipt := range pinned {
+			if receipt.Dataset != "logs" || i > 0 && time.Unix(pinned[i-1].Month, 0).In(UsageAnalyticsZone()).AddDate(0, 1, 0).Unix() != receipt.Month {
+				return errArchiveIntegrity
+			}
+			if err := verifyArchiveCopy(cold, receipt, codec); err != nil {
+				return err
+			}
+			query := cold.Where("dataset = ? AND month = ? AND user_id = ? AND token_id = ?", "logs", receipt.Month, user, token)
+			if before > 0 {
+				query = query.Where("source_id < ?", before)
+			}
+			var entries []archiveEntry
+			if err := query.Order("source_id DESC").Limit(limit).Find(&entries).Error; err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				var l Log
+				if common.Unmarshal(entry.Payload, &l) != nil || l.UserId != user || l.TokenId != token {
+					return errArchiveIntegrity
+				}
+				byID[l.Id] = &l
+			}
+		}
+		end := time.Unix(pinned[len(pinned)-1].Month, 0).In(UsageAnalyticsZone()).AddDate(0, 1, 0).Unix()
+		query := online.WithContext(ctx).Where("created_at >= ? AND created_at < ? AND user_id = ? AND token_id = ?", pinned[0].Month, end, user, token)
+		if before > 0 {
+			query = query.Where("id < ?", before)
+		}
+		var latest []*Log
+		if err := query.Order("id DESC").Limit(limit).Find(&latest).Error; err != nil {
+			return err
+		}
+		for _, row := range latest {
+			if old := byID[row.Id]; old != nil && *old != *row {
+				return errArchiveIntegrity
+			}
+			byID[row.Id] = row
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	list := make([]*Log, 0, len(byID))
+	for _, row := range byID {
+		list = append(list, row)
+	}
+	slices.SortFunc(list, func(a, b *Log) int { return cmp.Compare(b.Id, a.Id) })
+	list = list[:min(len(list), limit)]
+	formatUserLogs(list, 0)
+	return list, nil
 }

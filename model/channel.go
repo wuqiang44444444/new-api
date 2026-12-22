@@ -25,7 +25,7 @@ import (
 )
 
 type Channel struct {
-	ChannelReview `gorm:"embedded"`
+	ChannelReview      `gorm:"embedded"`
 	Id                 int     `json:"id"`
 	Type               int     `json:"type" gorm:"default:0"`
 	Key                string  `json:"key" gorm:"not null"`
@@ -68,7 +68,8 @@ type Channel struct {
 	AlertAssetRevision string                `json:"-" gorm:"-"`
 
 	// Administrative input revision; never persisted as Channel configuration.
-	SeedancePluginVersion string `json:"seedance_plugin_version,omitempty" gorm:"-"`
+	SeedanceSave          *SeedanceSave `json:"-" gorm:"-"`
+	SeedancePluginVersion string        `json:"seedance_plugin_version,omitempty" gorm:"-"`
 	// MinimaxPluginVersion mirrors SeedancePluginVersion for MiniMax Link
 	// channels: the declaration version the admin form was rendered from.
 	MinimaxPluginVersion string `json:"minimax_plugin_version,omitempty" gorm:"-"`
@@ -773,19 +774,27 @@ func WithPluginCredentialRefreshLock(ctx context.Context, channelID int, refresh
 		if deadline, ok := ctx.Deadline(); ok {
 			wait = max(int(time.Until(deadline)/time.Second), 0)
 		}
-		return DB.WithContext(ctx).Connection(func(conn *gorm.DB) error {
+		db := DB.WithContext(ctx)
+		var refreshErr error
+		err := db.Connection(func(conn *gorm.DB) error {
 			var acquired sql.NullInt64
 			if err := conn.Raw("SELECT GET_LOCK(?, ?)", name, wait).Row().Scan(&acquired); err != nil {
 				return err
 			}
 			if acquired.Int64 != 1 {
-				return ErrPluginRefreshLockTimeout
+				refreshErr = ErrPluginRefreshLockTimeout
+				return nil
 			}
 			// The lock belongs to this connection until released, whatever
 			// happened to ctx meanwhile.
 			defer conn.WithContext(context.Background()).Exec("DO RELEASE_LOCK(?)", name)
-			return refresh()
+			refreshErr = refresh()
+			return nil
 		})
+		if err != nil {
+			return reportDirectDatabaseError(db, err)
+		}
+		return refreshErr
 	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
 		// The commit releases the lock; it must not fail because ctx ended
 		// while refresh ran.
@@ -1040,7 +1049,7 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 	return EditChannelByTagWithActor(tag, newTag, modelMapping, models, group, priority, weight, paramOverride, headerOverride, 0)
 }
 
-func EditChannelByTagWithActor(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, paramOverride *string, headerOverride *string, actorID int) error {
+func EditChannelByTagWithActor(tag string, newTag *string, modelMapping *string, models *string, group *string, priority *int64, weight *uint, paramOverride *string, headerOverride *string, actorID int, saves ...map[int]*SeedanceSave) error {
 	if group != nil {
 		if err := ValidateChannelGroupLength(*group); err != nil {
 			return err
@@ -1080,7 +1089,7 @@ func EditChannelByTagWithActor(tag string, newTag *string, modelMapping *string,
 	}
 
 	if shouldReCreateAbilities {
-		return updateChannelsAndAbilitiesByTag(tag, updatedTag, updateData, actorID)
+		return updateChannelsAndAbilitiesByTag(tag, updatedTag, updateData, actorID, saves...)
 	}
 	if err := DB.Model(&Channel{}).Where("tag = ?", tag).Updates(updateData).Error; err != nil {
 		return err

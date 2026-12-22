@@ -251,9 +251,16 @@ export async function getChannelDefaultBaseURLs(): Promise<
  * Supports single, batch, and multi-key modes
  */
 export async function createChannel(
-  data: AddChannelRequest
+  data: AddChannelRequest,
+  saveId?: string
 ): Promise<{ success: boolean; message?: string; data?: { ids?: number[] } }> {
-  const res = await api.post('/api/channel', data, channelActionConfig())
+  const res = await api.post(
+    '/api/channel',
+    data,
+    channelActionConfig(
+      saveId ? { headers: { 'Idempotency-Key': saveId } } : {}
+    )
+  )
   return res.data
 }
 
@@ -262,12 +269,19 @@ export async function createChannel(
  */
 export async function updateChannel(
   id: number,
-  data: UpdateChannelRequest
+  data: UpdateChannelRequest,
+  saveId?: string,
+  revision?: string
 ): Promise<{ success: boolean; message?: string; data?: Channel }> {
   const res = await api.put(
     '/api/channel/',
     { id, ...data },
-    channelActionConfig()
+    channelActionConfig({
+      headers: {
+        ...(saveId ? { 'Idempotency-Key': saveId } : {}),
+        ...(revision ? { 'If-Match': `"${revision}"` } : {}),
+      },
+    })
   )
   return res.data
 }
@@ -429,17 +443,6 @@ export async function getChannelDefaultAssetGroup(
   return res.data
 }
 
-export async function createOrReuseChannelDefaultAssetGroup(
-  id: number
-): Promise<ChannelDefaultAssetGroupResponse> {
-  const res = await api.post(
-    `/api/channel/${id}/default_asset_group`,
-    undefined,
-    channelActionConfig()
-  )
-  return res.data
-}
-
 /**
  * Update channel balance
  */
@@ -471,12 +474,16 @@ export async function fetchUpstreamModels(
  */
 export async function copyChannel(
   id: number,
-  params: CopyChannelParams = {}
+  params: CopyChannelParams = {},
+  saveId?: string
 ): Promise<CopyChannelResponse> {
   const res = await api.post(
     `/api/channel/copy/${id}`,
     null,
-    channelActionConfig({ params })
+    channelActionConfig({
+      params,
+      ...(saveId ? { headers: { 'Idempotency-Key': saveId } } : {}),
+    })
   )
   return res.data
 }

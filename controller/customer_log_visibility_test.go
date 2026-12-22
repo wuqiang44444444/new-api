@@ -53,7 +53,7 @@ func TestHistoricalExportJobHidesOperationalFiltersFromOrdinaryUser(t *testing.T
 		}
 		require.NoError(t, db.Create(&user).Error)
 	}
-	filters := `{"channel_id":9,"upstream_request_id":"provider-1","request_id":"platform-1"}`
+	filters := `{"start_timestamp":100,"end_timestamp":200,"channel_id":9,"upstream_request_id":"provider-1","request_id":"platform-1"}`
 	require.NoError(t, db.Create(&[]model.CustomerExportJob{
 		{JobID: "legacy-own", UserId: 1, TargetUserId: 1, JobType: model.CustomerExportJobTypeUsageLogs, Status: model.CustomerExportJobStatusSucceeded, Filters: filters},
 		{JobID: "legacy-admin", UserId: 10, TargetUserId: 1, JobType: model.CustomerExportJobTypeUsageLogs, Status: model.CustomerExportJobStatusSucceeded, Filters: filters},
@@ -72,12 +72,24 @@ func TestHistoricalExportJobHidesOperationalFiltersFromOrdinaryUser(t *testing.T
 			router.Use(func(c *gin.Context) {
 				c.Set("id", tc.role)
 				c.Set("role", tc.role)
+				c.Set("admin_exports", tc.role == common.RoleAdminUser)
 			})
 			router.GET("/exports", ListSelfCustomerExports)
 			router.GET("/exports/:job_id", GetSelfCustomerExport)
+			router.GET("/exports/:job_id/download", DownloadSelfCustomerExport)
+			if tc.role == common.RoleCommonUser {
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/exports/"+tc.jobID+"/download", nil))
+				assert.Equal(t, http.StatusNotFound, rec.Code)
+			}
 			for _, path := range []string{"/exports", "/exports/" + tc.jobID} {
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				if path != "/exports" && tc.role == common.RoleCommonUser {
+					assert.Equal(t, http.StatusNotFound, rec.Code)
+					assert.NotContains(t, rec.Body.String(), "provider-1")
+					continue
+				}
 				require.Equal(t, http.StatusOK, rec.Code)
 				var response struct {
 					Success bool
@@ -87,19 +99,19 @@ func TestHistoricalExportJobHidesOperationalFiltersFromOrdinaryUser(t *testing.T
 				require.True(t, response.Success)
 				job := response.Data
 				if path == "/exports" {
+					if tc.role == common.RoleCommonUser {
+						assert.Empty(t, job["items"])
+						assert.NotContains(t, rec.Body.String(), "provider-1")
+						continue
+					}
 					items := job["items"].([]any)
 					require.Len(t, items, 1)
 					job = items[0].(map[string]any)
 				}
 				view := job["filters"].(map[string]any)
 				assert.Equal(t, "platform-1", view["request_id"])
-				if tc.role == common.RoleAdminUser {
-					assert.EqualValues(t, 9, view["channel_id"])
-					assert.Equal(t, "provider-1", view["upstream_request_id"])
-				} else {
-					assert.NotContains(t, view, "channel_id")
-					assert.NotContains(t, view, "upstream_request_id")
-				}
+				assert.EqualValues(t, 9, view["channel_id"])
+				assert.Equal(t, "provider-1", view["upstream_request_id"])
 			}
 		})
 	}

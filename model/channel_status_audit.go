@@ -27,8 +27,9 @@ const channelStatusAuditAction = "channel_status_change"
 // ChannelStatusAudit contains frozen observation metadata, never provider text.
 // Optional metadata preserves existing non-request callers without inventing IDs.
 type ChannelStatusAudit struct {
-	RequestID string
-	Trigger   string
+	SeedanceSaves map[int]*SeedanceSave `json:"-"`
+	RequestID     string
+	Trigger       string
 }
 
 // recordChannelStatusTransition writes one audit row for an already committed

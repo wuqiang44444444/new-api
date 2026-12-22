@@ -24,6 +24,11 @@ func PromoteEmbeddedSeedancePlugin(embeddedVersion, sourceHash string) error {
 		if target.SourceHash != sourceHash {
 			return errors.New("embedded Seedance version conflicts with its stored artifact; publish a new version")
 		}
+		// A disabled embedded version can remain available to frozen tasks after
+		// an explicit rollback. Initial bundled registration starts enabled.
+		if !target.Enabled {
+			return nil
+		}
 		var current TaskPlugin
 		err := tx.Where(&TaskPlugin{Key: jsplugin.SeedancePluginKey, Active: true}).First(&current).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {

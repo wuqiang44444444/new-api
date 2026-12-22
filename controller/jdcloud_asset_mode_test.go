@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -281,7 +282,7 @@ func TestJDCloudModeSwitchPreservesHostedResources(t *testing.T) {
 func TestJDCloudDefaultGroupAndMediaShareConfiguredProvider(t *testing.T) {
 	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-tdapi")
 	setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
-	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
+	require.NoError(t, fx.db.AutoMigrate(&model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{}, &model.Ability{}, &model.AuditLog{}))
 	var channel model.Channel
 	require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
 	var calls []string
@@ -309,13 +310,11 @@ func TestJDCloudDefaultGroupAndMediaShareConfiguredProvider(t *testing.T) {
 	settings := dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3,
 		AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloud, AssetMinURLTTLSeconds: 3600, AssetProviderProject: "studio"}
 	channel.SetOtherSettings(settings)
-	_, err := service.CreateOrReuseChannelDefaultAssetGroup(t.Context(), &channel)
-	require.ErrorIs(t, err, service.ErrAssetUpstreamUnavailable)
 	settings.AssetProvider = "tdapi"
 	channel.SetOtherSettings(settings)
 	require.NoError(t, fx.db.Save(&channel).Error)
-	_, err = service.CreateOrReuseChannelDefaultAssetGroup(t.Context(), &channel)
-	require.NoError(t, err)
+	_, ok := seedanceSaveTestRequest(t, "PUT", "/api/channel/", map[string]any{"id": channel.Id, "seedance_plugin_version": plugins.SeedanceVersion()}, "prepare", "", UpdateChannel)
+	require.True(t, ok)
 	for _, media := range []struct{ kind, ext string }{{"image", "png"}, {"video", "mp4"}, {"audio", "mp3"}, {"audio", "wav"}} {
 		_, err := service.UpstreamAssets.CreateAsset(t.Context(), "default", fx.userID, dto.CreateAssetRequest{
 			Model: "customer-video", AssetKind: "general", MediaType: media.kind, Name: "sample",

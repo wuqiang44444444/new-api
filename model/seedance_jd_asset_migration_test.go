@@ -20,7 +20,7 @@ func TestJDAssetPluginUpgradeAndRollbackPreserveTenant(t *testing.T) {
 	// A stored historical artifact advertises only the fixed RY protocol.
 	old := *next
 	old.Id, old.Version, old.Active = 0, "1.8.4", false
-	source := strings.NewReplacer(`videoImageAssetProtocol: "jdcloud_assets_v1",`, "", next.Version, old.Version, "jdcloud_assets_v1", "jdcloud_ry_assets_v1").Replace(string(next.Source))
+	source := strings.NewReplacer(`directJDReferencePair: true,`, "", `videoImageAssetProtocol: "jdcloud_assets_v1",`, "", next.Version, old.Version, "jdcloud_assets_v1", "jdcloud_ry_assets_v1").Replace(string(next.Source))
 	source = regexp.MustCompile(`(?m)^\s*verification: \{\s*modes:[^}]*\},`).ReplaceAllString(source, "")
 	old.Source, old.SourceHash = LongText(source), fmt.Sprintf("%x", common.Sha256Raw([]byte(source)))
 	require.NoError(t, SaveTaskPlugin(&old))
@@ -54,6 +54,8 @@ func TestJDAssetPluginUpgradeAndRollbackPreserveTenant(t *testing.T) {
 	require.NoError(t, DB.Create(&ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: " group-A "}).Error)
 	scope, err := ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
+	require.ErrorContains(t, PromoteEmbeddedSeedancePlugin(next.Version, next.SourceHash), "default_asset_group")
+	require.NoError(t, db.Create(&ChannelDefaultAssetGroup{ChannelID: hosted.Id, ProviderGroupID: "hosted-prepare"}).Error)
 	for _, target := range []*TaskPlugin{next, next, &old, next} {
 		if target == next {
 			require.NoError(t, PromoteEmbeddedSeedancePlugin(target.Version, target.SourceHash))

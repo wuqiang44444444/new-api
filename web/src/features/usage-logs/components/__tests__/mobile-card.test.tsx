@@ -62,14 +62,8 @@ function Fixture(props: {
   logs?: UsageLog[]
   loading?: boolean
   desktopTokens?: boolean
-  statementBilling?: boolean
 }) {
-  const columns = useCommonLogsColumns(
-    props.admin ?? true,
-    false,
-    false,
-    props.statementBilling
-  )
+  const columns = useCommonLogsColumns(props.admin ?? true, false, false)
   const context = useUsageLogsContext()
   const table = useReactTable({
     data: props.logs ?? [log],
@@ -118,29 +112,6 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
     </QueryClientProvider>
   )
 }
-
-it('shows the recorded unit price on billing events on mobile', () => {
-  renderLogs({
-    statementBilling: true,
-    logs: [
-      {
-        ...log,
-        other: JSON.stringify({
-          billing_unit_prices: [
-            {
-              label: 'Input',
-              unit: 'token',
-              unit_price_usd: 0,
-              unit_price_quantity: 1000000,
-            },
-          ],
-        }),
-      },
-    ],
-  })
-  expect(screen.getByText('Unit price')).toBeVisible()
-  expect(screen.getByText(/Input 0 USD.*1,000,000/)).toBeVisible()
-})
 
 it('shows model mismatch evidence when tapping the mobile model badge', async () => {
   const user = userEvent.setup()
@@ -441,4 +412,21 @@ it('shows an unavailable split with a dash and keeps confirmed zero numeric', ()
     )
     expect(split).not.toHaveTextContent('Not recorded')
   }
+})
+
+it('labels a no-output upstream failure apart from other errors', () => {
+  const errorLog = { ...log, type: 5, quota: 0, content: 'status_code=500' }
+  renderLogs({
+    logs: [
+      { ...errorLog, id: 11 },
+      {
+        ...errorLog,
+        id: 12,
+        content: 'status_code=400, Invalid signature',
+        other: JSON.stringify({ empty_failure: true }),
+      },
+    ],
+  })
+  expect(screen.getAllByText('Error')).toHaveLength(1)
+  expect(screen.getAllByText('No-output failure')).toHaveLength(1)
 })

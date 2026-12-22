@@ -74,7 +74,6 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
-import { BillingUnitPriceValues } from '../billing-unit-price-values'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
@@ -355,8 +354,7 @@ function buildTypeDetailSegments(
 export function useCommonLogsColumns(
   isAdmin: boolean,
   isRoot: boolean,
-  showBillingSource = false,
-  statementBilling = false
+  showBillingSource = false
 ): ColumnDef<UsageLog>[] {
   const { t } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
@@ -368,7 +366,7 @@ export function useCommonLogsColumns(
         cell: ({ row }) => {
           const log = row.original
           const timestamp = row.getValue('created_at') as number
-          const config = getLogTypeConfig(log.type)
+          const config = getLogTypeConfig(log.type, parseLogOther(log.other))
 
           return (
             <div className='flex min-w-0 flex-col gap-0.5'>
@@ -681,17 +679,6 @@ export function useCommonLogsColumns(
       },
       size: 160,
     })
-    if (statementBilling) {
-      columns.push({
-        id: 'billing_unit_price',
-        header: t('Unit price'),
-        cell: ({ row }) => (
-          <BillingUnitPriceValues
-            prices={parseLogOther(row.original.other)?.billing_unit_prices}
-          />
-        ),
-      })
-    }
     columns.push(
       {
         accessorKey: 'model_name',
@@ -946,5 +933,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, statementBilling, currency])
+  }, [t, isAdmin, isRoot, showBillingSource, currency])
 }

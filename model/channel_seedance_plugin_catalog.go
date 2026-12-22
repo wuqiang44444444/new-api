@@ -6,8 +6,9 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
-func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelConfiguration, modelName string, protocol dto.VideoUpstreamProtocol, providerModel string, allowServiceTier bool, settings dto.ChannelOtherSettings, reuseScope string) (dto.PublicModelAPI, bool) {
-	if configuration != nil {
+func seedancePublicModelAPIFromPlugin(snapshot *SeedancePluginConfiguration, modelName string, protocol dto.VideoUpstreamProtocol, providerModel string, allowServiceTier bool, settings dto.ChannelOtherSettings, reuseScope string) (dto.PublicModelAPI, bool) {
+	if snapshot != nil && snapshot.Configuration != nil {
+		configuration := snapshot.Configuration
 		for _, video := range configuration.Videos {
 			if video.Protocol != string(protocol) {
 				continue
@@ -19,6 +20,12 @@ func seedancePublicModelAPIFromPlugin(configuration *jsplugin.SeedanceChannelCon
 			api, ok := publicmodel.VideoAPIFromPlugin(modelName, protocol, metadata, allowServiceTier)
 			if !ok {
 				return dto.PublicModelAPI{}, false
+			}
+			if snapshot.draftEnabled && jsplugin.SeedanceModelArkDraftProtocol(protocol) {
+				api.Creation.Parameters = append(api.Creation.Parameters, dto.PublicAPIParameter{Name: "draft", Type: "boolean", DefaultValue: false})
+				api.Creation.ContentTypes = append(api.Creation.ContentTypes, dto.PublicVideoContentType{
+					Type: "draft_task", RequiredFields: []string{"type", "draft_task.id"}, MaxItems: 1,
+				})
 			}
 			assetProtocol := settings.AssetUpstreamProtocol
 			if assetProtocol == "" || assetProtocol == dto.AssetUpstreamProtocolNone || assetProtocol == dto.AssetUpstreamProtocolFunCloudHosted {

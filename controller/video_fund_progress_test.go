@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"net/http/httptest"
+	"testing"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
@@ -8,8 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
-	"net/http/httptest"
-	"testing"
 )
 
 func TestVideoProgressCannotOverrideAuthenticatedApplication(t *testing.T) {

@@ -44,6 +44,7 @@ func applyTaskBillingTarget(task *Task, targetQuota int, exposure *ProviderCostE
 	}
 	tokenKey := ""
 	delta := 0
+	var uncovered int64
 	applied := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockImageTaskBillingTx(tx, task); err != nil {
@@ -112,19 +113,27 @@ func applyTaskBillingTarget(task *Task, targetQuota int, exposure *ProviderCostE
 		delta = targetQuota - locked.Quota
 		if delta != 0 {
 			if locked.PrivateData.BillingSource == "subscription" && locked.PrivateData.SubscriptionId > 0 {
-				var subscription UserSubscription
-				if err := lockForUpdate(tx).Where("id = ?", locked.PrivateData.SubscriptionId).First(&subscription).Error; err != nil {
-					return err
-				}
-				used := subscription.AmountUsed + int64(delta)
-				if used < 0 {
-					used = 0
-				}
-				if subscription.AmountTotal > 0 && used > subscription.AmountTotal {
-					return fmt.Errorf("%w: subscription used exceeds total, used=%d total=%d", ErrTaskBillingInsufficientFunding, used, subscription.AmountTotal)
-				}
-				if err := tx.Model(&subscription).Update("amount_used", used).Error; err != nil {
-					return err
+				if !requireAvailableQuota {
+					appliedDelta, err := settleSubscriptionDeltaTx(tx, locked.PrivateData.SubscriptionId, locked.UserId, int64(delta))
+					if err != nil {
+						return err
+					}
+					uncovered = int64(delta) - appliedDelta
+				} else {
+					var subscription UserSubscription
+					if err := lockForUpdate(tx).Where("id = ?", locked.PrivateData.SubscriptionId).First(&subscription).Error; err != nil {
+						return err
+					}
+					used := subscription.AmountUsed + int64(delta)
+					if used < 0 {
+						used = 0
+					}
+					if subscription.AmountTotal > 0 && used > subscription.AmountTotal {
+						return fmt.Errorf("%w: subscription used exceeds total, used=%d total=%d", ErrTaskBillingInsufficientFunding, used, subscription.AmountTotal)
+					}
+					if err := tx.Model(&subscription).Update("amount_used", used).Error; err != nil {
+						return err
+					}
 				}
 			} else if delta > 0 {
 				query := tx.Model(&User{}).Where("id = ?", locked.UserId)
@@ -232,6 +241,9 @@ func applyTaskBillingTarget(task *Task, targetQuota int, exposure *ProviderCostE
 	})
 	if err != nil {
 		return false, 0, err
+	}
+	if uncovered > 0 {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", locked.PrivateData.SubscriptionId, uncovered))
 	}
 	task.Quota = locked.Quota
 	task.PrivateData = locked.PrivateData

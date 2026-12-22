@@ -18,9 +18,10 @@ func TestPostgresOfflineLogMonthCutover(t *testing.T) {
 	progress := func(phase string, v any) { t.Log(phase, v) }
 	require.NoError(t, db.Create(&[]Log{{Id: 100, CreatedAt: at - 1, UserId: 7, Quota: 100, Other: "retained"}, {Id: 20, CreatedAt: at, UserId: 8, Quota: 77}}).Error)
 	require.NoError(t, db.Exec("SELECT setval(pg_get_serial_sequence('logs','id'),800)").Error)
-	require.NoError(t, db.Create(&dailyReportStage{Start: at, Kind: DailyReportBilling}).Error)
+	require.NoError(t, db.Exec("CREATE TABLE daily_report_stages (id integer)").Error)
+	require.NoError(t, db.Exec("INSERT INTO daily_report_stages VALUES (1)").Error)
 	require.ErrorIs(t, MaintainLogMonths(ctx, db, "apply", progress), ErrLogMonthGate)
-	require.NoError(t, db.Where("start = ?", at).Delete(&dailyReportStage{}).Error)
+	require.NoError(t, db.Exec("DROP TABLE daily_report_stages").Error)
 	// Force a conflict after copying. The whole failed attempt must roll back.
 	require.NoError(t, db.Exec("CREATE TABLE prior_idx_created_at_id (x int)").Error)
 	require.Error(t, MaintainLogMonths(ctx, db, "apply", progress))

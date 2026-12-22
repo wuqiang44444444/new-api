@@ -137,24 +137,3 @@ func TestBuildCustomerExportRowsDiscountFacts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }
-
-func TestNextCustomerExportLogBatchStatementScopeExcludesChannelTests(t *testing.T) {
-	setupCustomerExportTestDB(t)
-
-	logs := []Log{
-		{UserId: 41, CreatedAt: 8000, Type: LogTypeConsume, TokenId: 2, TokenName: "key", ModelName: "m-a", Quota: 10},
-		{UserId: 41, CreatedAt: 8001, Type: LogTypeConsume, TokenId: 0, TokenName: "模型测试", ModelName: "m-a", Quota: 5, Content: "模型测试"},
-		{UserId: 41, CreatedAt: 8002, Type: LogTypeRefund, TokenId: 2, TokenName: "key", ModelName: "m-a", Quota: 2},
-	}
-	require.NoError(t, DB.Create(&logs).Error)
-
-	details, err := NextCustomerExportLogBatch(testContext(), CustomerExportBatchParams{
-		UserId: 41, StartTimestamp: 8000, EndTimestamp: 8003, Limit: 100,
-		LogTypes: []int{LogTypeConsume, LogTypeRefund}, StatementScope: true,
-	})
-	require.NoError(t, err)
-	require.Len(t, details, 2)
-	for _, row := range details {
-		assert.NotEqual(t, "模型测试", row.TokenName)
-	}
-}

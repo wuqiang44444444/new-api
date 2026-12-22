@@ -24,7 +24,6 @@ def fixture(role, serve=False):
         Path(role + ".started").write_text(str(os.getpid()))
         if role == "backend":
             Path("backend.dsn").write_text(os.environ["SQL_DSN"])
-            Path("backend.months").write_text(os.environ.get("BILLING_MONTH_MIGRATION", ""))
             Path("backend.args").write_text(shlex.join(sys.argv[3:]))
         if mode == "fail":
             sys.exit(2)
@@ -94,10 +93,16 @@ class StartScriptTest(unittest.TestCase):
                         SQL_DSN="postgresql://postgres@127.0.0.1:15432/yuan_v51_live")
         self.env.pop("LOCAL_DEV_HTTPS", None)
 
-    def launch(self, *args, **modes):
+    def launch(self, *args, terminal=False, **modes):
         log = open(self.root / "output", "w+")
         self.addCleanup(log.close)
-        proc = subprocess.Popen(["bash", "start.sh", *args], cwd=self.root, env=dict(self.env, **modes), stdout=log, stderr=log)
+        stdin = subprocess.DEVNULL
+        if terminal:
+            master, stdin = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, stdin)
+        proc = subprocess.Popen(["bash", "start.sh", *args], cwd=self.root, env=dict(self.env, **modes),
+                                stdin=stdin, stdout=log, stderr=log)
         self.addCleanup(self.stop, proc)
         return proc
 
@@ -228,23 +233,34 @@ class StartScriptTest(unittest.TestCase):
         self.assertNotEqual(proc.wait(timeout=15), 0)
         self.assert_released()
 
-    def occupy_backend_port(self):
-        # The listener must be a disposable child, never the test runner itself:
-        # start.sh is explicitly expected to terminate existing listeners.
-        child = subprocess.Popen([sys.executable, __file__, "--serve", "backend"],
+    def occupy_port(self, role="backend"):
+        child = subprocess.Popen([sys.executable, __file__, "--serve", role],
                                  env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(child.stdout.close)
         self.addCleanup(self.stop, child)
         self.assertEqual(child.stdout.readline().strip(), "ready")
         return child
 
-    def test_occupied_port_is_stopped_then_restarted(self):
-        child = self.occupy_backend_port()
-        proc = self.launch()
+    def test_terminal_restart_replaces_both_listeners(self):
+        backend = self.occupy_port()
+        frontend = self.occupy_port("frontend")
+        proc = self.launch(terminal=True)
         self.wait_ready(proc)
-        self.assertEqual(child.wait(timeout=5), -signal.SIGTERM)
+        for child in (backend, frontend):
+            self.assertEqual(child.wait(timeout=5), -signal.SIGTERM)
+        self.assertNotIn("--serve", (self.root / "output").read_text())
         self.stop(proc)
         self.assert_released()
+
+    def test_nonterminal_start_preserves_unowned_listener(self):
+        child = self.occupy_port()
+        proc = self.launch()
+        self.assertNotEqual(proc.wait(timeout=15), 0)
+        output = (self.root / "output").read_text()
+        self.assertIn("已被占用", output)
+        self.assertNotIn("--serve", output)
+        self.assertIsNone(child.poll())
+        self.assertFalse((self.root / "backend.started").exists())
 
     def test_backend_uses_compose_postgres_instead_of_inherited_dsn(self):
         proc = self.launch(POSTGRES_ADDRESS="127.0.0.1:55432")
@@ -254,7 +270,6 @@ class StartScriptTest(unittest.TestCase):
             "postgresql://yuan_gateway:test%40%3A%2F%25%20password@127.0.0.1:55432/"
             "yuan_gateway_dev?sslmode=disable&application_name=yuan-gateway-dev",
         )
-        self.assertEqual((self.root / "backend.months").read_text(), "1")
         self.assertEqual((self.root / "backend.args").read_text(), "run -tags yuan_gateway_local_dev .")
         self.assertNotIn("test@:/% password", (self.root / "output").read_text())
 
@@ -266,13 +281,38 @@ class StartScriptTest(unittest.TestCase):
             "postgresql://yuan_gateway:cn%40%3A%2F%25%20password@127.0.0.1:54331/"
             "yuan_gateway_dev_cn?sslmode=disable&application_name=yuan-gateway-dev-cn",
         )
-        self.assertEqual((self.root / "backend.months").read_text(), "1")
         self.assertEqual((self.root / "backend.args").read_text(), "run -tags yuan_gateway_local_dev .")
         self.assertNotIn("cn@:/% password", (self.root / "output").read_text())
 
+    def test_fast_reports_is_opt_in_for_either_dev_database(self):
+        for args, database in [(("--fast-reports",), "yuan_gateway_dev"),
+                               (("cn", "--fast-reports"), "yuan_gateway_dev_cn"),
+                               (("--fast-reports", "cn"), "yuan_gateway_dev_cn")]:
+            with self.subTest(args=args):
+                proc = self.launch(*args)
+                self.wait_ready(proc)
+                self.assertIn(f"/{database}?", (self.root / "backend.dsn").read_text())
+                self.assertEqual(
+                    (self.root / "backend.args").read_text(),
+                    "run -tags yuan_gateway_local_dev,yuan_gateway_fast_reports .",
+                )
+                self.stop(proc)
+                self.assert_released()
+
+    def test_fast_reports_rejects_invalid_arguments_before_stopping_services(self):
+        child = self.occupy_port()
+        for args in [("--redis-only", "--fast-reports"), ("--fast-reports", "--fast-reports"),
+                     ("--fast-reports", "cn", "cn")]:
+            with self.subTest(args=args):
+                proc = self.launch(*args, terminal=True)
+                self.assertNotEqual(proc.wait(timeout=15), 0)
+                self.assertIn("用法", (self.root / "output").read_text())
+                self.assertFalse((self.root / "backend.started").exists())
+                self.assertIsNone(child.poll())
+
     def test_unhealthy_cn_postgres_preserves_existing_process(self):
-        child = self.occupy_backend_port()
-        proc = self.launch("cn", POSTGRES_CN_MODE="unhealthy")
+        child = self.occupy_port()
+        proc = self.launch("cn", terminal=True, POSTGRES_CN_MODE="unhealthy")
         self.assertNotEqual(proc.wait(timeout=15), 0)
         self.assertIn("postgres-cn 服务未就绪", (self.root / "output").read_text())
         self.assertFalse((self.root / "backend.started").exists())
@@ -306,8 +346,8 @@ class StartScriptTest(unittest.TestCase):
                        {"POSTGRES_ADDRESS": "0.0.0.0:54330"},
                        {"POSTGRES_ADDRESS": f"127.0.0.1:{self.ports[0]}"}]:
             with self.subTest(config=config):
-                child = self.occupy_backend_port()
-                proc = self.launch(**config)
+                child = self.occupy_port()
+                proc = self.launch(terminal=True, **config)
                 self.assertNotEqual(proc.wait(timeout=15), 0)
                 self.assertFalse((self.root / "backend.started").exists())
                 self.assertIsNone(child.poll(), "invalid parameters must not stop the running service")

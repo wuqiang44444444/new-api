@@ -90,23 +90,20 @@ func TestArkPrefixCacheHourlyEvidenceIsSettledOnce(t *testing.T) {
 			dueBeforeRetry, err := ArkPrefixCacheLogsDue(ctx, hour+3760)
 			require.NoError(t, err)
 			require.Empty(t, dueBeforeRetry)
-			require.ErrorIs(t, verifyArkCacheStatementSource(DB, user.Id, hour, hour+3600), ErrBillingStatementSourceIncomplete)
+			assert.Zero(t, logs[0].DeliveredAt)
 			require.NoError(t, DeliverArkPrefixCacheLog(ctx, logs[0].ID, hour+3820))
 			if splitLogs {
 				// The log database committed before the main database acknowledged it.
 				require.NoError(t, DB.Model(&logs[0]).UpdateColumn("delivered_at", 0).Error)
 			}
 			require.NoError(t, DeliverArkPrefixCacheLog(ctx, logs[0].ID, hour+3821))
-			require.NoError(t, verifyArkCacheStatementSource(DB, user.Id, hour, hour+3600))
+			require.NoError(t, DB.First(&logs[0], logs[0].ID).Error)
+			assert.Positive(t, logs[0].DeliveredAt)
 			var ledger []Log
 			require.NoError(t, LOG_DB.Find(&ledger).Error)
 			require.Len(t, ledger, 1)
 			assert.EqualValues(t, 10, ledger[0].Quota)
-			_, summary, err := GetUserBillingStatement(user.Id, hour, hour+3599, token.Id, cache.Model)
-			require.NoError(t, err)
-			assert.EqualValues(t, 10, summary.NetQuota)
-			assert.Zero(t, summary.Requests)
-			assert.Zero(t, summary.TotalTokens)
+			assert.Zero(t, ledger[0].PromptTokens+ledger[0].CompletionTokens)
 			fact := upstreamBillingLogFact(ledger[0], ledger[0].Group)
 			parsed := parseBillingReconciliationLog(fact)
 			assert.Equal(t, ArkCacheBillingMode, parsed.billingMode)
@@ -115,8 +112,6 @@ func TestArkPrefixCacheHourlyEvidenceIsSettledOnce(t *testing.T) {
 			customerAmount, known := customerStatementOriginalQuota(fact, parsed)
 			assert.True(t, known)
 			assert.Equal(t, "10", customerAmount.String())
-			_, upstreamReasons := upstreamOriginalQuota(fact, parsed)
-			assert.NotEmpty(t, upstreamReasons)
 			fact.RequestId = ""
 			assert.Equal(t, ArkCacheBillingMode, parseBillingReconciliationLog(fact).billingMode)
 		})

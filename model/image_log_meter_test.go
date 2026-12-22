@@ -27,11 +27,6 @@ func TestImageLogMeterSeparatesDeliveryFromPrice(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.tokens, row.PromptTokens+row.CompletionTokens)
 			assert.NotContains(t, row.Other, "private")
-			fact := customerExportScanFact(customerBillingLogScanRow(&l))
-			parsed := parseBillingReconciliationLog(fact)
-			var provider ProviderBillingUsage
-			accumulateProviderBillingLog(&provider, fact, parsed)
-			assert.EqualValues(t, tc.tokens, provider.InputTokens+provider.OutputTokens)
 			require.NoError(t, attachUsageLogBillingFacts(&l, nil))
 			assert.Equal(t, tc.tokens, l.PromptTokens+l.CompletionTokens)
 			assert.Equal(t, 20000, l.Quota)

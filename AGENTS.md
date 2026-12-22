@@ -104,11 +104,19 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 - 开发过程中，除非用户针对当前任务主动、明确授权，否则不得在 `docs/60-marketing/` 或 `docs/70-research/` 下创建、修改、删除、移动、重命名、格式化或自动同步任何文档。一般性的“更新文档”“维护 docs”或事实收敛请求不构成该授权；只读检查不受影响。
 
 - 架构事实写入 `20-architecture/`，产品行为写入 `10-product/`，工程步骤写入 `30-engineering/`，运维流程写入 `40-operations/`，临时实施记录写入 `50-planning/` 或 `80-dev/`。
-- ADR 编号创建后永不重排、复用或回填缺号。新决策取代旧决策时，保留旧文件并更新为 `status: superseded`，同时填写 `superseded-by`。
+- ADR 编号创建后永不重排、复用或回填缺号。新决策取代旧决策时，保留旧文件并更新为 `status: superseded`，同时填写 `superseded-by`。同一主题只维护[现行决策](docs/20-architecture/decisions/README.md)，被合并的原编号只留直达现行决定的引用。
 - 架构文档必须按当前边界、职责、数据/控制流和不变量组织，不得记录实施流水。
 - 未完成真实 Provider、账单、外部数据库和灰度验证的能力，不得写成生产已发布。
 
 ### Common Code Quality
+
+**先解决根因，避免逐层加码**
+
+- 遇到同一问题反复修补时，先沿实际调用链找出耦合根因，比较删除、合并、替换现有机制的方案。
+  新增校验、状态、锁、重试或扫描前，说明它独立防止的具体故障、已有机制为何不足及最坏成本。
+- 用一次最小业务变更检查影响范围。无关对象不应参与重算、核验或失效。共享输入可以共读，
+  只有必须同时生效的结果才联合提交。替换机制要明确旧职责去向、退出条件及回归验证。
+- 同一问题的讨论、评审、取舍和验收更新到原方案，不另起平行方案。详见[设计与重构评审](docs/30-engineering/人工智能编码指南.md#设计与重构评审)。
 
 **NEWAPI 原生代码最小入侵（最高优先级硬约束）：**
 
@@ -204,6 +212,8 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
 
 **Link 素材库与视频生成：**
 
+- Seedance 的 `model_mapping` 只由管理员配置，系统只解析和校验。管理保存允许持久化最小建组防重与提交结果，
+  未决创建不重发。凭据更换账号按租户替换处理。客户操作不参与管理恢复。
 - 素材库只有「本站托管素材库」和「上游素材库」两类。所有接入统一素材合同的渠道共用前者；
   `/v1/assets` 和 `/v1/asset-groups` 使用客户 `model`，只管理本站托管资源。
   上游库可独立开启，素材和组共用一个上游协议。不同入口禁止互相回退。
@@ -231,7 +241,7 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
   `aigctokenaigeneral` 的内部默认 Provider group ID；它不是客户资源，也不得扩展成通用 AssetGroup
   表、列表、所有权或状态机。通过归属校验的 ID 只发送给客户模型选定的 Provider；失败按脱敏统一错误
   返回，不换渠道。
-- 默认素材组只能由管理员在已保存 Channel 的管理页面手工创建或复用；业务素材请求和升级过程不得自动
+- 管理员保存渠道时按公开组策略和已登记的视频依赖自动创建或复用默认组，首次与后续已存在均直接复用，取不到可信组号则不保存；业务素材请求和升级过程不得自动
   创建。普通 AIGC 素材创建中，裁剪后非空的调用方 `asset_group_id` 必须保持原值并优先使用；仅未传、空
   或空白时使用 Channel 默认组。北向结构不合法时返回 `invalid_request`，不得静默改用默认组；Provider
   拒绝显式 ID 后也不得回退。默认组缺失时返回 `default_asset_group_not_configured`。
@@ -255,7 +265,14 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
   Channel 默认素材组 ID 是渠道基础设施配置，不是客户资源。
 - 主数据库是合同、Task、资金、资源和授权的持久化事实源；Redis、进程缓存和前端状态必须可重建，不得成为唯一权威。
 
+**事后报表开发原则**
+
+- billings 只读已记录的计费事实，负责统计与交付。不得核验或改写原件、重新计费，或为报表改动在线调用、资金、日志、回执及投递。在线路径不得访问或唤醒报表。金额、计量、调度和 Root 单日重算遵守[硬约束第 4.1 节](docs/00-context/硬约束.md#41-在线资金日志写入与事后账单)和 [ADR-0031](docs/20-architecture/decisions/0031-账单报表只汇总展示与导出.md)，改动按 [billings 评审步骤](docs/30-engineering/人工智能编码指南.md#billings-变更评审)验证。
+- 删除仅限确认无依赖的报表专属派生对象。迁移、重算、测试、回退和清退均保护原始业务表、记录、分区、归档及唯一证据。
+
 **Billing expression system:** When working on tiered/dynamic billing (expression-based pricing), MUST read `pkg/billingexpr/expr.md` first. It documents the design philosophy, expression language, full architecture, token normalization rules, quota conversion, and expression versioning. All billing expression changes must follow that document.
+
+For online pricing, pre-consume, settlement, refund, and provider usage changes, also read the [online billing rules](.agents/rules/billing.md).
 
 **Billing safety invariants:** Quota/billing code MUST never produce a negative charge (a credit) from arithmetic overflow or unvalidated input. Apply defense in depth:
 

@@ -75,7 +75,7 @@ func GetLogCursorPage(ctx context.Context, userID int, filter LogFilter, cursor 
 		return result, common.NewMessage("Invalid log pagination")
 	}
 
-	source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: filter, after: after, limit: size + 1}), LOG_DB, "logs", filter.StartTimestamp, filter.EndTimestamp, userID, nil)
+	source, closeSource, err := archiveReadDB(context.WithValue(ctx, archiveLogScopeKey{}, archiveLogScope{filter: filter, after: after, limit: size + 1}), LOG_DB, filter.StartTimestamp, filter.EndTimestamp, userID)
 	if err != nil {
 		return result, err
 	}
@@ -259,7 +259,19 @@ func logRangeStatistics(ctx context.Context, userID int, filter LogFilter, maxRa
 	}
 	observation := observeUsageLogRead("summary")
 	defer func() { observation.finish(ctx, err) }()
-	source, closeSource, err := archiveLogDB(ctx, filter, userID)
+	openSource := archiveLogDB
+	if !includeRate {
+		observation.stage("queue")
+		select {
+		case usageLogSummarySlot <- struct{}{}:
+			defer func() { <-usageLogSummarySlot }()
+		case <-ctx.Done():
+			return result, ctx.Err()
+		}
+		observation.stage("source")
+		openSource = openUsageLogSummarySource
+	}
+	source, closeSource, err := openSource(ctx, filter, userID)
 	if err != nil {
 		return result, err
 	}
@@ -318,7 +330,7 @@ func GetLogCursorDetail(ctx context.Context, userID int, reference string) (*Log
 		return nil, common.NewMessage("Log record is unavailable")
 	}
 	closeSource()
-	if err := attachUsageLogBillingFacts(rows[0], DB.WithContext(ctx)); err != nil {
+	if err := attachUsageLogBillingFacts(rows[0], ctx); err != nil {
 		return nil, err
 	}
 	if userID > 0 {

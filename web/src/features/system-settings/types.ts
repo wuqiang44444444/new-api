@@ -104,28 +104,6 @@ export type SystemTask<
   updated_at: number
 }
 
-export type LogCleanupTaskPayload = {
-  target_timestamp: number
-  batch_size: number
-}
-
-export type LogCleanupTaskState = {
-  total: number
-  processed: number
-  progress: number
-  remaining: number
-}
-
-export type LogCleanupTaskResult = {
-  deleted_count: number
-}
-
-export type LogCleanupTask = SystemTask<
-  LogCleanupTaskPayload,
-  LogCleanupTaskState,
-  LogCleanupTaskResult
->
-
 export type EvidenceCleanupTaskPayload = {
   target_timestamp?: number
   operator_user_id?: number
@@ -429,7 +407,6 @@ PreConsumedQuota: number
 'general_setting.docs_link': string
 'batch_billing_setting.batch_billing_expr'?: string
 'task_billing_setting.preconsume_tokens': string
-'billing_statement_setting.context_thresholds': string
 GroupDescriptions: string
 }
 

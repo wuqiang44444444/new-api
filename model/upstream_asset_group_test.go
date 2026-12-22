@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // Uses the hosted lifecycle's prefixed PostgreSQL, MySQL and SQLite schemas.
@@ -86,8 +87,11 @@ func testDefaultGroupOwnershipConflict(t *testing.T) {
 	scope, err := ChannelAssetReuseScope(channel.Id)
 	require.NoError(t, err)
 	require.NoError(t, channel.RegisterCustomerGroup(7, scope, AssetGroupSummary{ID: "customer", Name: "demo"}, ""))
-	require.Error(t, channel.ConfigureDefaultAssetGroup(t.Context(), func() (string, error) { return "customer", nil }))
-	require.NoError(t, channel.ConfigureDefaultAssetGroup(t.Context(), func() (string, error) { return "internal", nil }))
+	require.NoError(t, DB.AutoMigrate(&SeedanceSaveReceipt{}))
+	channel.SeedanceSave = &SeedanceSave{GroupID: "customer", Receipt: SeedanceSaveReceipt{Operation: "test-binding"}}
+	require.Error(t, DB.Transaction(func(tx *gorm.DB) error { return channel.commitSeedanceSave(tx) }))
+	channel.SeedanceSave.GroupID = "internal"
+	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return channel.commitSeedanceSave(tx) }))
 	require.Error(t, channel.RegisterCustomerGroup(7, scope, AssetGroupSummary{ID: "internal"}, ""))
 	require.NoError(t, RecordAssetVerificationOwner(7, scope, "test-session"))
 	require.Error(t, channel.RegisterCustomerGroup(7, scope, AssetGroupSummary{ID: "internal"}, "test-session"))

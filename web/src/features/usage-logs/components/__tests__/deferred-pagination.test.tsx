@@ -40,7 +40,8 @@ async function renderLogs(
     | 'legacy-count'
     | 'old-status'
     | 'legacy-stat'
-    | 'new-count-error'
+    | 'new-count-error',
+  nextPage?: Promise<void>
 ) {
   useAuthStore
     .getState()
@@ -77,6 +78,7 @@ async function renderLogs(
       requests.push(params)
       const last = params.get('page_total') === 'last'
       const page = last ? 3 : Number(params.get('p'))
+      if (page === 2 && nextPage) await nextPage
       const counted = params.get('page_total') === 'count'
       if (counted && behavior === 'expire-count') {
         return {
@@ -356,4 +358,27 @@ it('keeps the admin rate reading across paging and range statistics without refr
       .filter((params) => params.has('mode'))
       .map((params) => params.get('mode'))
   ).toEqual(['rate', 'summary'])
+})
+
+it('keeps the range result while another page of the same search is loading', async () => {
+  let finishPage!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finishPage = resolve
+  })
+  const user = userEvent.setup()
+  const requests = await renderLogs(undefined, pending)
+  await screen.findByRole('button', { name: 'View total' })
+  await user.click(
+    screen.getByRole('button', { name: 'View range statistics' })
+  )
+  await screen.findByText('Total Count')
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  await waitFor(() => expect(requests.at(-1)?.get('p')).toBe('2'))
+  expect(screen.getByText('Total Count')).toBeVisible()
+  finishPage()
+  await screen.findByText('Page 2')
+  expect(screen.getByText('Total Count')).toBeVisible()
+  expect(
+    requests.filter((params) => params.get('mode') === 'summary')
+  ).toHaveLength(1)
 })

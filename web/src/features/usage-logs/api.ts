@@ -20,10 +20,6 @@ import { api, getFreshAuthHeaders, type ApiRequestConfig } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
 import { usageLogSchema, type UsageLog } from './data/schema'
-import {
-  fetchBillingStatementLogs,
-  fetchBillingStatementStats,
-} from './lib/billing-statement-api'
 import { buildQueryParams } from './lib/query-params'
 import { parseTaskArtifactsResponse } from './lib/task-artifacts'
 import type {
@@ -160,17 +156,12 @@ async function fetchLogStats(
 // ============================================================================
 
 export const getAllLogs = (params: GetLogsParams = {}, signal?: AbortSignal) =>
-  params.billing_statement
-    ? fetchBillingStatementLogs(params, true, signal)
-    : fetchLogs('/api/log', params, true, signal)
+  fetchLogs('/api/log', params, true, signal)
 
 export const getUserLogs = (
   params: Omit<GetLogsParams, 'username' | 'channel'> = {},
   signal?: AbortSignal
-) =>
-  params.billing_statement
-    ? fetchBillingStatementLogs(params, false, signal)
-    : fetchLogs('/api/log', params, false, signal)
+) => fetchLogs('/api/log', params, false, signal)
 
 export async function getUsageLogDetail(
   ref: string,
@@ -222,18 +213,12 @@ export async function getUsageLogDetail(
 export const getLogStats = (
   params: GetLogStatsParams = {},
   signal?: AbortSignal
-) =>
-  params.billing_statement
-    ? fetchBillingStatementStats(params, true)
-    : fetchLogStats('/api/log', params, true, signal)
+) => fetchLogStats('/api/log', params, true, signal)
 
 export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'channel'> = {},
   signal?: AbortSignal
-) =>
-  params.billing_statement
-    ? fetchBillingStatementStats(params, false)
-    : fetchLogStats('/api/log', params, false, signal)
+) => fetchLogStats('/api/log', params, false, signal)
 
 /**
  * Stream the logs matching params, newest first. The server sends one JSON
