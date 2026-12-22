@@ -113,13 +113,13 @@ describe('Vidu channel administration', () => {
       })
       expect(selector).toHaveTextContent('Vidu Drama ModelArk V3')
       const assetSelector = screen.getByRole('combobox', {
-        name: 'Asset library management',
+        name: 'Upstream asset library',
       })
-      expect(assetSelector).toHaveTextContent('Platform Hosted Asset Library')
+      expect(assetSelector).toHaveTextContent('Disabled')
       await userEvent.click(assetSelector)
       const options = await screen.findAllByRole('option')
       expect(options).toHaveLength(1)
-      expect(options[0]).toHaveTextContent('Platform Hosted Asset Library')
+      expect(options[0]).toHaveTextContent('Disabled')
       await userEvent.click(options[0])
       await userEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(save).toHaveBeenCalledTimes(1))

@@ -124,22 +124,21 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
     value: video.protocol,
     labelKey: video.label,
   }))
-  const isVidu = videoProtocol === 'vidu_modelark_v3'
-  const assetOptions = props.configuration.assets.flatMap((asset) => {
-    // Vidu's two stored values use the same library. Keep the form's value on save.
-    if (
-      isVidu &&
-      (asset.protocol === 'none' ||
-        asset.protocol === 'funcloud_material_hosted')
-    ) {
-      return asset.protocol === (assetProtocol || 'none')
-        ? [{ value: asset.protocol, labelKey: 'Platform Hosted Asset Library' }]
-        : []
-    }
-    return [{ value: asset.protocol, labelKey: asset.label }]
-  })
-  const usesAssets = assetProtocol && assetProtocol !== 'none'
-  const usesHostedAssets = assetConfiguration?.groupPolicy === 'hosted'
+  // Preserve the saved value when both hosted-only settings are available.
+  const disabledProtocol =
+    assetProtocol === 'funcloud_material_hosted' ? assetProtocol : 'none'
+  const assetOptions = props.configuration.assets
+    .filter(
+      (asset) =>
+        asset.protocol === disabledProtocol ||
+        (asset.protocol !== 'none' &&
+          asset.protocol !== 'funcloud_material_hosted')
+    )
+    .map((asset) => ({
+      value: asset.protocol,
+      labelKey: asset.protocol === disabledProtocol ? 'Disabled' : asset.label,
+    }))
+  const usesUpstreamAssets = assetProtocol && assetProtocol !== disabledProtocol
   const usesOfficialAssets = assetConfiguration?.credential === 'asset_key_pair'
   const usesVolcengineAssets =
     assetProtocol === 'volcengine_assets_action_v2024_01_01'
@@ -163,7 +162,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
 
   return (
     <>
-      {usesAssets && !(isVidu && usesHostedAssets) ? (
+      {usesUpstreamAssets ? (
         <Alert>
           <AlertTitle>{t('Asset library boundary: this channel')}</AlertTitle>
           <AlertDescription className='space-y-1'>
@@ -320,7 +319,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
 
           return (
             <FormItem>
-              <FormLabel>{t('Asset library management')}</FormLabel>
+              <FormLabel>{t('Upstream asset library')}</FormLabel>
               <Select
                 value={field.value || 'none'}
                 onValueChange={(value) => {
@@ -377,6 +376,11 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              <FormDescription>
+                {t(
+                  'This setting controls upstream Action requests. /v1/assets and /v1/asset-groups always use the platform library.'
+                )}
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )

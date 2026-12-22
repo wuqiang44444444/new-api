@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-13
+last-reviewed: 2026-12-22
 ---
 
 # Seedance 模型接入设计索引
@@ -28,7 +28,7 @@ Provider 专题只记录自身客户价格、第三方报价和履约边界，�
 | BytePlus 官方 | [模型与素材库对接设计](BytePlus官方/BytePlus官方模型与素材库对接设计.md) | `modelark_v3_byteplus` + `byteplus_assets_action_v2024_01_01`；海外 `dreamina-*` 身份与国内 `doubao-*` 隔离，目标账号验收未完成 |
 | 京东云 | [模型与素材库对接设计](京东云/京东云模型与素材库对接设计.md) · [原始资料](京东云/京东云供应商原始技术文档整理.md) · [价格与计费](京东云/京东云模型价格与计费.md) · [能力元数据](京东云/京东云模型与素材能力元数据.md) | `jdcloud_modelark_v3` 配合 `jdcloud_assets_v1` 处理普通图片。RY 有单张真人图片生成验证，其他线路、权益、账单和灰度须按账号分别核实 |
 | 移动云 | [模型与素材库对接设计](移动云/移动云模型与素材库对接设计.md) | `modelark_v3_cmcc` + `cmcc_aicc_assets_v2` 已登记；Standard 的 raw REST 已探测文本、480p/720p/1080p 与 `reference_video`，素材与真实账单仍需验收；Fast、Mini、条件 2.5 仍为无 Provider 证据候选 |
-| FunCloud | [模型与素材库对接设计](FunCloud/FunCloud模型与素材库对接设计.md) | 新配置使用 `funcloud_modelark_v3`。四模型可选择上游素材库或本站托管素材库（`funcloud_material_hosted`、`none`）。旧 V2 只服务冻结任务，V3 真实素材和账单需逐线验收 |
+| FunCloud | [模型与素材库对接设计](FunCloud/FunCloud模型与素材库对接设计.md) | 新配置使用 `funcloud_modelark_v3`。四模型均支持本站托管，可另开上游 Action（`funcloud_material_hosted`、`none` 关闭上游 Action）。旧 V2 只服务冻结任务，V3 真实素材和账单需逐线验收 |
 | 墨行（含 TokenSave 海外转售） | [模型与素材库对接设计](墨行/墨行模型与素材库对接设计.md) | 五个客户模型、三个视频协议和三种素材协议；Fast 有真实终态 usage 与账单一致证据，Mini/2.5 未发布 |
 | 飞彩 | [模型与素材库对接设计](飞彩/飞彩模型与素材库对接设计.md) | 专用 `feicai_videos_v1`；十个代码登记模型，`asset_upstream_protocol=none` 使用本站托管素材库，未接入飞彩上游素材库 |
 

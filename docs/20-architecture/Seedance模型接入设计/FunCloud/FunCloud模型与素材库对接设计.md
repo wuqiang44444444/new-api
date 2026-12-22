@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-22
 ---
 
 # FunCloud 模型与素材库对接设计
@@ -48,7 +48,7 @@ Channel 任一客户模型最终映射到 2.5，则不能选择该素材协议�
 单素材删除端点依据 2026-09-07 Provider 实测，供应商文档尚未登记；当前代码已接入，
 修复版本的北向真实生命周期验收仍待执行。不使用素材组级联删除替代单素材删除。
 
-平台不持久化 Asset/AssetGroup 或 source URL，不提供列表；视频中的 `asset://<opaque-id>` 不查询本地，直接进入 FunCloud 请求，由 Provider 判断存在性、权限和兼容性。2.5 的素材 CRUD 明确不支持。
+平台记录上游素材归属与摘要并提供本地列表，不保存 source URL；视频中的 `asset://<opaque-id>` 通过账号、素材域和媒体类型校验后进入 FunCloud 请求，由 Provider 判断存在性、权限和兼容性。2.5 的素材 CRUD 明确不支持。
 
 2026-08-25 的 Provider 直测和系统 Channel 复测确认：上传响应为 `Active`，系统创建投影为 `ready`；
 同一素材随后出现在 Provider 列表中并带有 `assetUrl`、`isAsset=true`，但列表省略 `assetStatus`。adapter

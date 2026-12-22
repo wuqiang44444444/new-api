@@ -48,16 +48,13 @@ func TestSynlinkSharesHostedImageAndRejectsForeignOrDeletedReferences(t *testing
 	require.Len(t, task.PrivateData.HostedMedia, 1)
 }
 
-func TestSynlinkOpaqueRejectionDoesNotChangeFunCloudPassthrough(t *testing.T) {
+func TestVideoRejectsOpaqueReferencesWithoutAnUpstreamLibrary(t *testing.T) {
 	for _, protocol := range []dto.VideoUpstreamProtocol{dto.VideoUpstreamProtocolFunCloudModelArkV3, dto.VideoUpstreamProtocolSynlinkVideoV1} {
 		c, info := hostedVideoContext(t, true, "asset://provider-opaque")
 		info.ChannelOtherSettings.VideoUpstreamProtocol = protocol
 		err := ValidateFunCloudHostedVideoMedia(c, info)
-		if protocol == dto.VideoUpstreamProtocolSynlinkVideoV1 {
-			require.NotNil(t, err)
-		} else {
-			require.Nil(t, err)
-		}
+		require.NotNil(t, err)
+		assert.Equal(t, "invalid_video_parameter", err.Code)
 		assert.Empty(t, GetFunCloudHostedMediaFacts(c))
 	}
 }

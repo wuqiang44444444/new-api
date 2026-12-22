@@ -7,14 +7,18 @@ import (
 )
 
 func SetAssetRouter(router *gin.Engine) {
+	router.POST("/", middleware.RouteTag("asset"), controller.AssetActionResponse, middleware.ModelTokenAuth(), controller.AssetAction)
+
 	assets := router.Group("/v1")
-	assets.Use(middleware.RouteTag("asset"), middleware.ModelTokenAuth(), middleware.CustomerContractAssetAccess())
+	assets.Use(middleware.RouteTag("asset"), middleware.ModelTokenAuth())
 	{
-		assets.POST("/assets", middleware.TokenModelAccess(), controller.CreateAsset)
-		assets.GET("/assets/:asset_id", middleware.TokenModelAccessFromQuery(), controller.GetAsset)
-		assets.PATCH("/assets/:asset_id", middleware.TokenModelAccess(), controller.UpdateAsset)
-		assets.DELETE("/assets/:asset_id", middleware.TokenModelAccessFromQuery(), controller.DeleteAsset)
-		assets.POST("/asset-groups", middleware.TokenModelAccess(), controller.CreateAssetGroup)
-		assets.GET("/asset-groups/:group_id", middleware.TokenModelAccessFromQuery(), controller.GetAssetGroup)
+		assets.POST("/assets", controller.CreateAsset)
+		assets.GET("/assets", middleware.CustomerContractAssetAccess(), controller.ListHostedAssets)
+		assets.GET("/assets/:asset_id", middleware.CustomerContractAssetAccess(), controller.GetAsset)
+		assets.PATCH("/assets/:asset_id", controller.UpdateAsset)
+		assets.DELETE("/assets/:asset_id", middleware.CustomerContractAssetAccess(), controller.DeleteAsset)
+		assets.POST("/asset-groups", controller.CreateAssetGroup)
+		assets.GET("/asset-groups", middleware.CustomerContractAssetAccess(), controller.ListHostedAssetGroups)
+		assets.GET("/asset-groups/:group_id", middleware.CustomerContractAssetAccess(), controller.GetAssetGroup)
 	}
 }

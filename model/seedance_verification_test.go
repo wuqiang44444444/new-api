@@ -40,7 +40,7 @@ func TestSeedanceVerificationTenantChange(t *testing.T) {
 		catalog, err := GetConfiguredSeedancePublicModels()
 		require.NoError(t, err)
 		require.Len(t, catalog, 1)
-		assets := catalog[0].API.Assets
+		assets := catalog[0].API.UpstreamAssets
 		require.NotNil(t, assets)
 		if mode == dto.AssetVerificationNone {
 			assert.Nil(t, assets.Verification)

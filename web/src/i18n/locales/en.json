@@ -1,5 +1,7 @@
 {
   "translation": {
+    "This setting controls upstream Action requests. /v1/assets and /v1/asset-groups always use the platform library.": "This setting controls upstream Action requests. /v1/assets and /v1/asset-groups always use the platform library.",
+    "Upstream asset library": "Upstream asset library",
     "Use {api_key} for the channel key. Wildcard and regex rules may forward sensitive client headers such as api-key.": "Use {api_key} for the channel key. Wildcard and regex rules may forward sensitive client headers such as api-key.",
     "Proxy settings": "Proxy settings",
     "Review selected": "Review selected",
@@ -1024,7 +1026,6 @@
     "Asset Library": "Asset Library",
     "Asset library boundary: this channel": "Asset library boundary: this channel",
     "Asset library test failed.": "Asset library test failed.",
-    "Asset library management": "Asset library management",
     "Video image processing": "Video image processing",
     "The gateway creates upstream image assets before video submission.": "The gateway creates upstream image assets before video submission.",
     "The upstream video service receives image URLs directly.": "The upstream video service receives image URLs directly.",

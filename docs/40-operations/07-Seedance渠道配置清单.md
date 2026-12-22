@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-22
 ---
 
 # 07 Seedance 渠道配置清单
@@ -15,8 +15,8 @@ Affinity、随机选渠、失败重选和 fallback 均不参与。
 管理员只选择代码协议、填写单 Key、Base URL、Models、Model Mapping、Group 和价格，不填写请求路径
 或 JSON 映射。新模型能完全兼容已有协议时可仅配置上线；不兼容时由技术人员新增代码协议后再交付。
 
-先按[视频输入与素材库管理的职责](../20-architecture/Link视频生成素材处理架构.md#1-统一术语与范围)区分两项职责。管理员选择素材库管理方式，视频协议决定视频生成素材处理方式。
-`api.assets` 只反映客户可管理的素材与组，不能据此判断普通图片会以 URL 还是引用提交。
+先按[视频输入与素材库管理的职责](../20-architecture/Link视频生成素材处理架构.md#1-统一术语与范围)区分两项职责。管理员配置可选的上游素材协议，视频协议决定视频生成素材处理方式。
+`api.assets` 和 `api.upstream_assets` 只反映客户可管理的素材与组，不能据此判断普通图片会以 URL 还是引用提交。
 
 ## 2. 视频协议清单
 
@@ -42,7 +42,7 @@ Affinity、随机选渠、失败重选和 fallback 均不参与。
 京东云按 Provider 和素材域建立独立渠道，视频协议选 `jdcloud_modelark_v3`。填写 JD 授权的上游型号，
 保留原始大小写。同一账号、项目和素材域下的多个型号可在同一渠道配置。价格和合同沿用现有管理入口。
 
-素材库默认选择本站托管素材库（`none`）。`seedance-link` 1.10.1 为京东云声明网关代为入库。
+REST 固定托管。上游 Action 默认关闭（`none`）。`seedance-link` 1.10.1 为京东云声明网关代为入库。
 两种库都要填写授权的素材 Provider，例如 RY 填 `ry`，HZ 标准线路填 `hz_std`。不能从视频型号后缀推断。
 项目留空时省略 `ProjectName`。两种库都要按实际取件要求填写正数 `asset_min_url_ttl_seconds`。
 本站图片签名自签发起有效 24 小时，网关在创建上游素材前按剩余整秒复核，需为准备和排队留出时间。

@@ -245,6 +245,7 @@ func (a *funCloudHostedMaterialAdapter) DeleteAsset(_ context.Context, resourceI
 func hostedAssetResult(record *model.FunCloudHostedAsset) assetadapter.AssetResult {
 	return assetadapter.AssetResult{
 		ResourceID:     record.ID,
+		GroupID:        record.GroupID,
 		BusinessID:     record.ID,
 		ReferenceType:  "asset_uri_id",
 		ReferenceValue: record.ID,

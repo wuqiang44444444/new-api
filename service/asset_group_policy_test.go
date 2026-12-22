@@ -48,7 +48,7 @@ func withAssetGroupPolicyDB(t *testing.T) *gorm.DB {
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelDefaultAssetGroup{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}, &model.UpstreamAsset{}, &model.UpstreamAssetGroup{}))
 	model.DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	t.Cleanup(func() {
@@ -76,6 +76,7 @@ func createMoxingAssetPolicyChannel(t *testing.T, db *gorm.DB, baseURL string) *
 		AssetMinURLTTLSeconds: 1,
 	})
 	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, db.Create(&model.ChannelAssetScopeIdentity{ChannelID: channel.Id, Identity: common.GetUUID()}).Error)
 	return channel
 }
 
@@ -90,19 +91,21 @@ func generalAssetPolicyRequest(groupID string) dto.CreateAssetRequest {
 func TestCreateRemoteAssetUsesConfiguredDefaultGroupForMissingOrBlankID(t *testing.T) {
 	db := withAssetGroupPolicyDB(t)
 	requests := make(chan map[string]any, 2)
+	seq := 0
 	withAssetPolicyHTTPClient(t, func(req *http.Request) (*http.Response, error) {
 		var body map[string]any
 		require.NoError(t, common.DecodeJson(req.Body, &body))
 		requests <- body
-		return assetPolicyHTTPResponse("asset-1"), nil
+		seq++
+		return assetPolicyHTTPResponse(fmt.Sprintf("asset-%d", seq)), nil
 	})
 	channel := createMoxingAssetPolicyChannel(t, db, "https://upstream.example")
 	require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: "system-default-group"}).Error)
 
 	for _, groupID := range []string{"", " \t\n "} {
-		response, err := CreateRemoteAsset(context.Background(), "default", 1, generalAssetPolicyRequest(groupID))
+		response, err := UpstreamAssets.CreateAsset(context.Background(), "default", 1, generalAssetPolicyRequest(groupID))
 		require.NoError(t, err)
-		assert.Equal(t, "asset-1", response.ID)
+		assert.Equal(t, fmt.Sprintf("asset-%d", seq), response.ID)
 		assert.Equal(t, "system-default-group", (<-requests)["GroupId"])
 	}
 }
@@ -116,10 +119,12 @@ func TestCreateRemoteAssetPreservesExplicitGroupWithoutDefault(t *testing.T) {
 		requests <- body
 		return assetPolicyHTTPResponse("asset-2"), nil
 	})
-	createMoxingAssetPolicyChannel(t, db, "https://upstream.example")
-
+	ch := createMoxingAssetPolicyChannel(t, db, "https://upstream.example")
+	scope, err := model.ChannelAssetReuseScope(ch.Id)
+	require.NoError(t, err)
 	explicitID := " provider-opaque-group "
-	response, err := CreateRemoteAsset(context.Background(), "default", 1, generalAssetPolicyRequest(explicitID))
+	require.NoError(t, ch.RegisterCustomerGroup(1, scope, model.AssetGroupSummary{ID: explicitID, Name: "test"}, ""))
+	response, err := UpstreamAssets.CreateAsset(context.Background(), "default", 1, generalAssetPolicyRequest(explicitID))
 
 	require.NoError(t, err)
 	assert.Equal(t, "asset-2", response.ID)
@@ -135,7 +140,7 @@ func TestCreateRemoteAssetFailsClosedWhenDefaultGroupIsMissing(t *testing.T) {
 	})
 	createMoxingAssetPolicyChannel(t, db, "https://upstream.example")
 
-	_, err := CreateRemoteAsset(context.Background(), "default", 1, generalAssetPolicyRequest(""))
+	_, err := UpstreamAssets.CreateAsset(context.Background(), "default", 1, generalAssetPolicyRequest(""))
 
 	require.ErrorIs(t, err, ErrDefaultAssetGroupNotConfigured)
 	assert.Zero(t, requestCount)
@@ -201,7 +206,7 @@ func (hostedPolicyAdapterStub) GeneralAssetGroupPolicy() dto.GeneralAssetGroupPo
 }
 
 func TestCreateAssetGroupRejectsReservedGeneralNameBeforeRouting(t *testing.T) {
-	_, err := CreateAssetGroup(context.Background(), "default", 1, dto.CreateAssetGroupRequest{
+	_, err := UpstreamAssets.CreateAssetGroup(context.Background(), "default", 1, dto.CreateAssetGroupRequest{
 		Name: DefaultAssetGroupName, GroupKind: model.AssetKindGeneral, Model: "customer-model",
 	})
 
@@ -220,9 +225,12 @@ func TestFunCloudMaterialServiceOpensSourceBeforeUpload(t *testing.T) {
 		calls++
 		return nil, fmt.Errorf("unexpected provider request")
 	})
+	scope, err := model.ChannelAssetReuseScope(channel.Id)
+	require.NoError(t, err)
+	require.NoError(t, channel.RegisterCustomerGroup(1, scope, model.AssetGroupSummary{ID: "explicit-group", Name: "test"}, ""))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := CreateRemoteAsset(ctx, "default", 1, generalAssetPolicyRequest("explicit-group"))
+	_, err = UpstreamAssets.CreateAsset(ctx, "default", 1, generalAssetPolicyRequest("explicit-group"))
 	require.ErrorIs(t, err, ErrInvalidAssetRequest)
 	assert.Zero(t, calls)
 }

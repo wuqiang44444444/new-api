@@ -83,6 +83,9 @@ func (channel *Channel) configureDefaultAssetGroup(db *gorm.DB, create func() (s
 		if err := channel.lockAssetGroupTenant(tx); err != nil {
 			return err
 		}
+		if err := channel.checkDefaultGroupOwnership(tx, id); err != nil {
+			return err
+		}
 		record := ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: id}
 		return tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(gormlogger.Silent)}).Create(&record).Error
 	})

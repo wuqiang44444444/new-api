@@ -1,7 +1,7 @@
 ---
 status: current
 owner: Dev Team
-last-reviewed: 2026-12-12
+last-reviewed: 2026-12-22
 ---
 
 # 视频模型 API 调用指南
@@ -169,13 +169,13 @@ curl --fail "$VIDEO_URL" --output result.mp4
 媒体输入形式与组合以模型合同为准；公共结构支持 HTTP/HTTPS URL、Data URL、`asset://<opaque-id>`，
 参考音频另有 §2.2 的 Base64 与附件传输。素材引用由调用方从素材 API 取得，并保存 `model + id + reference`。
 
-`api.assets.management_mode` 说明素材库管理方式。视频使用引用时，按引用来源和目标模型的输入合同处理。
+`api.assets` 描述本站 REST，`api.upstream_assets` 描述可选的上游 Action。视频使用引用时，按引用来源和目标模型的输入合同处理。
 
 - **本站托管素材库**（`platform_hosted`）按账号保存图片、MP3、WAV 和 MP4。将返回的 `asset://fhas_*`
   放入对应的 `image_url.url`、`audio_url.url` 或 `video_url.url`。同账号不同 Key 可以共享。
   目标模型须有访问权限并支持该媒体和角色，即使它选择上游素材库，也能按此规则使用本站引用。
   平台预扣前检查归属、状态和对象可读性。删除只停止新引用，已受理任务继续执行。
-- **上游素材库**（`caller_managed_stateless`）由调用方保存 ID 和引用。仅在非空 `reuse_scope` 相同时
+- **上游素材库**（`upstream_user_scoped`）由调用方保存 ID 和引用。仅在非空 `reuse_scope` 相同时
   尝试跨模型复用。支持已有上游素材引用时平台原样提交，不预查。明确不支持时预扣前拒绝。
 
 视频生成素材处理方式由视频协议决定。客户直接提交符合合同的 URL 或原始引用即可，无需指定处理方式。

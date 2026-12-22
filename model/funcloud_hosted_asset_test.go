@@ -46,20 +46,24 @@ func TestFunCloudHostedAssetDatabaseLifecycle(t *testing.T) {
 			DB = db
 			common.SetMainDatabaseType(databaseType)
 			t.Cleanup(func() {
-				require.NoError(t, db.Migrator().DropTable(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}))
+				require.NoError(t, db.Migrator().DropTable(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}, &UpstreamAsset{}, &UpstreamAssetGroup{}, &Channel{}, &ChannelDefaultAssetGroup{}, &ChannelAssetScopeIdentity{}))
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				require.NoError(t, sqlDB.Close())
 				DB = oldDB
 				common.SetMainDatabaseType(oldType)
 			})
-			require.NoError(t, db.AutoMigrate(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}))
+			require.NoError(t, db.AutoMigrate(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}, &UpstreamAsset{}, &UpstreamAssetGroup{}, &Channel{}, &ChannelDefaultAssetGroup{}, &ChannelAssetScopeIdentity{}))
 			group := &FunCloudHostedAssetGroup{ID: "fhgrp_owner", UserID: 7, Model: "model", Name: "group"}
 			require.NoError(t, CreateFunCloudHostedAssetGroup(group))
 			location := FunCloudHostedStorageLocation{Backend: "s3", Endpoint: "https://store.example", Bucket: "images", Prefix: "prod"}
 			asset := &FunCloudHostedAsset{ID: "fhas_owner", UserID: 7, GroupID: group.ID, Model: "model", Name: "image", ObjectKey: "assets/image.png", StorageLocation: location, MimeType: "image/png", SizeBytes: 24, Status: FunCloudHostedAssetStatusReady}
 			require.NoError(t, CreateFunCloudHostedAsset(asset))
-			require.NoError(t, db.AutoMigrate(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}))
+			require.NoError(t, db.AutoMigrate(&FunCloudHostedAsset{}, &FunCloudHostedAssetGroup{}, &UpstreamAsset{}, &UpstreamAssetGroup{}, &Channel{}, &ChannelDefaultAssetGroup{}, &ChannelAssetScopeIdentity{}))
+			testAssetListIsolation(t)
+			testGroupListIsolation(t)
+			testDefaultGroupOwnershipConflict(t)
+			testUpstreamVideoReferenceOwnership(t)
 			read, err := GetFunCloudHostedAsset(7, asset.ID)
 			require.NoError(t, err)
 			require.NotNil(t, read)

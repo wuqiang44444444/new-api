@@ -1,9 +1,10 @@
 package dto
 
 type PublicModelAPI struct {
-	Image  *PublicImageAPI `json:"image,omitempty"`
-	Video  *PublicVideoAPI `json:"video,omitempty"`
-	Assets *PublicAssetAPI `json:"assets,omitempty"`
+	Image          *PublicImageAPI         `json:"image,omitempty"`
+	Video          *PublicVideoAPI         `json:"video,omitempty"`
+	Assets         *PublicAssetAPI         `json:"assets,omitempty"`
+	UpstreamAssets *PublicUpstreamAssetAPI `json:"upstream_assets,omitempty"`
 }
 
 type PublicImageAPI struct {
@@ -82,7 +83,10 @@ type PublicVideoContentType struct {
 	MaxItems       int      `json:"max_items,omitempty"`
 }
 
-type PublicAssetAPI struct {
+type PublicAssetAPI = AssetContract[PublicAssetCreateExample]
+type PublicUpstreamAssetAPI = AssetContract[PublicAssetActionExample]
+
+type AssetContract[T any] struct {
 	Verification      *PublicAssetVerification `json:"verification,omitempty"`
 	Supported         bool                     `json:"supported"`
 	DocumentationPath string                   `json:"documentation_path"`
@@ -92,7 +96,7 @@ type PublicAssetAPI struct {
 	ReuseScope        string                   `json:"reuse_scope,omitempty"`
 	Media             []PublicAssetMedia       `json:"media"`
 	Operations        []PublicAPIOperation     `json:"operations"`
-	Creation          *PublicAssetCreation     `json:"creation,omitempty"`
+	Creation          *AssetCreation[T]        `json:"creation,omitempty"`
 }
 
 type PublicAssetMedia struct {

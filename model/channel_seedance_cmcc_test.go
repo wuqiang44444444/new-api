@@ -71,11 +71,11 @@ func TestCMCCChannelValidationAndStableAssetScope(t *testing.T) {
 			break
 		}
 	}
-	assert.Equal(t, firstScope, cmcc.API.Assets.ReuseScope)
-	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(cmcc.API.Assets.Media, AssetKindGeneral, "video"))
-	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(cmcc.API.Assets.Media, AssetKindRealPerson, "image"))
-	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(cmcc.API.Assets.Media, AssetKindRealPerson, "video"))
-	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(cmcc.API.Assets.Media, AssetKindRealPerson, "audio"))
+	assert.Equal(t, firstScope, cmcc.API.UpstreamAssets.ReuseScope)
+	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(cmcc.API.UpstreamAssets.Media, AssetKindGeneral, "video"))
+	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(cmcc.API.UpstreamAssets.Media, AssetKindRealPerson, "image"))
+	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(cmcc.API.UpstreamAssets.Media, AssetKindRealPerson, "video"))
+	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(cmcc.API.UpstreamAssets.Media, AssetKindRealPerson, "audio"))
 
 	require.NoError(t, channel.Delete())
 	_, err = ChannelAssetReuseScope(channel.Id)

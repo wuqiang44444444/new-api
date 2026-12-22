@@ -13,7 +13,7 @@ last-reviewed: 2026-11-12
 
 本文描述统一图片北向合同、原生 Gemini/Vertex 图片履约、显式异步执行底座、统一图片中转渠道
 及其代码协议适配。图片创建继续使用 NEWAPI 原生 `POST /v1/images/generations`、
-`POST /v1/images/edits`；Seedance Link 的 ModelArk V3、视频 Task 与无状态素材代理不进入图片入口。
+`POST /v1/images/edits`；Seedance Link 的 ModelArk V3、视频 Task 与素材管理不进入图片入口。
 
 图片执行形态（同一对北向入口）：
 

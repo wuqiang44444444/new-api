@@ -207,12 +207,13 @@ describe('Seedance protocol fields', () => {
       await screen.findByRole('option', { name: 'JD Cloud ModelArk V3' })
     )
     const assets = screen.getByRole('combobox', {
-      name: 'Asset library management',
+      name: 'Upstream asset library',
     })
     expect(
       screen.getByText(/gateway creates upstream image assets/)
     ).toBeTruthy()
     expect(screen.getByRole('textbox', { name: /Asset Provider/ })).toBeTruthy()
+    expect(screen.getByText(/always use the platform library/)).toBeTruthy()
     await user.click(assets)
     await user.click(
       await screen.findByRole('option', { name: 'JD Cloud Asset Library' })
@@ -242,9 +243,7 @@ describe('Seedance protocol fields', () => {
       screen.getByRole('textbox', { name: 'Provider Project' })
     ).toBeTruthy()
     await user.click(assets)
-    await user.click(
-      await screen.findByRole('option', { name: declaredAsset('none').label })
-    )
+    await user.click(await screen.findByRole('option', { name: 'Disabled' }))
     expect(
       screen.getByText(/gateway creates upstream image assets/)
     ).toBeTruthy()
@@ -268,7 +267,7 @@ describe('Seedance protocol fields', () => {
       name: 'Seedance Video Protocol',
     })
     const assetTrigger = screen.getByRole('combobox', {
-      name: 'Asset library management',
+      name: 'Upstream asset library',
     })
     expect(videoTrigger.className).toContain('max-w-2xl')
     expect(assetTrigger.className).toContain('max-w-2xl')
@@ -313,14 +312,14 @@ describe('Seedance protocol fields', () => {
       name: 'Seedance Video Protocol',
     })
     const assetTrigger = screen.getByRole('combobox', {
-      name: 'Asset library management',
+      name: 'Upstream asset library',
     })
 
     await user.click(videoTrigger)
     await user.click(await screen.findByRole('option', { name: feicaiLabel }))
 
     expect(videoTrigger.textContent).toContain(feicaiLabel)
-    expect(assetTrigger.textContent).toContain(declaredAsset('none').label)
+    expect(assetTrigger.textContent).toContain('Disabled')
   })
 
   test('pairs FunCloud ModelArk V3 with the FunCloud material library', async () => {
@@ -331,7 +330,7 @@ describe('Seedance protocol fields', () => {
       name: 'Seedance Video Protocol',
     })
     const assetTrigger = screen.getByRole('combobox', {
-      name: 'Asset library management',
+      name: 'Upstream asset library',
     })
     await user.click(videoTrigger)
     await user.click(

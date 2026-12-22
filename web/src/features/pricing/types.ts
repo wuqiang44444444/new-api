@@ -119,6 +119,10 @@ export type PricingModel = {
       supported?: boolean
       reuse_scope?: string
     }
+    upstream_assets?: {
+      supported?: boolean
+      reuse_scope?: string
+    }
   }
   asset_share_group?: {
     label: string

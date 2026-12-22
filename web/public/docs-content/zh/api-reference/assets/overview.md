@@ -1,7 +1,7 @@
 ---
 page-id: assets-lifecycle
 kind: api-reference
-last-verified: 2026-12-12
+last-verified: 2026-12-22
 operations:
   - createAsset
   - getAsset
@@ -20,25 +20,27 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 提交视频生成时，才按目标模型校验媒体类型、角色、数量、组合和规格。例如，MP3 可以先入库，
 但只能在支持参考音频的模型请求中使用，并须满足该模型的组合规则。
 
-管理员为每个渠道选择上游素材代理或本站托管库。素材与素材组使用同一模式。代理模式下，创建请求指定 `management_mode=platform_hosted` 会返回 HTTP 422 和 `unsupported_asset_operation`。代理模式只在 `api.assets` 发布当前合同。原先读取 `api.hosted_assets` 的客户端应改读 `api.assets.management_mode`。
+## 选择素材库
 
-切换到上游库后，使用原模型查旧托管素材或组，请求会发往所选上游。管理旧资源请使用同账号获授权的托管模式模型；若这是账号唯一的托管模型，切换前应先安排另一个管理入口。已有托管引用仍可按目标视频模型的媒体规则用于生成。
+| 保存位置 | 创建与管理 | 模型字段 | 模型详情 |
+| --- | --- | --- | --- |
+| 本站托管库 | `/v1/assets` 和 `/v1/asset-groups` | `model` | `api.assets` |
+| 上游素材库 | `POST /?Action=...&Version=2024-01-01` | JSON 正文的 `Model` | `api.upstream_assets` |
 
-代理模式可能在素材详情的 `asset_group_id` 中返回与建组时不同的组号。普通组请保存创建返回的 `id`，真人组请保存认证查询成功后的 `group_id`。生成视频使用素材返回的 `reference`。
+同一个模型可同时使用两个库。所有入口使用平台 Bearer 密钥。请保存素材库、模型、资源 ID 和返回的引用。
+查询、更新、删除和使用组 ID 时沿用原库。网关不会根据 ID 切换库，两类库均支持素材列表和素材组列表。
 
-所有操作使用 Bearer 鉴权。路径中的素材 ID 和素材组 ID 都是服务端返回的不透明字符串，客户端不能解析、
-改写或根据前缀判断来源。素材用于视频参考，不是图片生成或图片编辑的任务结果。
-
-创建普通素材时可省略 `asset_group_id`，空字符串也按省略处理。托管素材默认不分组，代理素材按所选
-合同使用默认组或忽略组。需要指定分组时，先取得可用的素材组 ID。
+**已有客户迁移**　此前通过 REST 创建的上游素材和组仍在原上游。未登记归属的旧 ID 无法通过本站管理，
+仅换用 Action 不能认领旧资源。原托管素材和组继续走 REST。未开通上游库的模型调用 Action 会返回 `422 unsupported_asset_operation`。
+新版本不会自动迁移素材，切换前请先确认存量客户端的写入目标。
 
 ## 调用前读取模型能力
 
-调用 `GET /v1/models/{customer_model}`。当前素材合同在 `api.assets`。
+调用 `GET /v1/models/{customer_model}`。分别检查要使用的库。缺少上游合同表示模型未开通该库。
 
 | 字段                           | 用途                                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------------------- |
-| `management_mode`              | `caller_managed_stateless` 为代理模式，`platform_hosted` 为平台托管模式                     |
+| `management_mode`              | `upstream_user_scoped` 为上游素材管理模式，`platform_hosted` 为平台托管模式                     |
 | `supported`                    | `false` 表示该素材合同不可用                                                      |
 | `operations[]`                 | 每个创建、查询、更新、删除、素材组和认证操作是否支持，以及对应方法与路径                    |
 | `verification.redirect` | 可选。真人认证完成后的回跳规则，见下文 |
@@ -52,9 +54,58 @@ Seedance 模型都可复用已有托管素材，无需重新上传。
 `asset_group_requirement=optional` 表示可省略组；`required` 表示该素材类型必须提供专用组；
 `unsupported` 表示普通组不参与该模型履约，省略组即可创建，不能把这个值理解成素材创建也不支持。
 
+## 上游素材库
+
+每次调用都要在 JSON 正文中填写 `Model`，使用已获授权的客户模型 ID。只接受下表列出的字段，区分大小写，
+除分页参数为整数，其余值均为字符串。使用平台密钥，无需官方 SDK 签名。网关按模型权限和渠道协议处理请求，调用方不能指定项目或线路。
+
+```bash
+curl "{{SITE_BASE_URL}}/?Action=CreateAssetGroup&Version=2024-01-01" \
+  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}" \
+  -H "Content-Type: application/json" \
+  -d '{"Model":"{{MODEL_ID_PLACEHOLDER}}","Name":"product-images","Description":"商品图片","GroupType":"AIGC"}'
+```
+
+| Action | 除 `Model` 外的必填字段 | 可选字段 | 成功结果 |
+| --- | --- | --- | --- |
+| `CreateAssetGroup` | `Name` | `Description`、`GroupType`（仅 `AIGC`） | `Result.Id` 为组 ID |
+| `ListAssetGroups` | 无 | `PageNumber`、`PageSize`、`Name`、`GroupType` | `Result.Items`、`TotalCount`、`PageNumber`、`PageSize` |
+| `GetAssetGroup` | `Id` | 无 | `Result.Id` 为查到的组 ID |
+| `CreateAsset` | `Name`、`URL`、`AssetType`（`Image`、`Audio` 或 `Video`） | `GroupId`、`AssetKind` | `Result.Id` 为素材 ID |
+| `ListAssets` | 无 | `PageNumber`、`PageSize`、`Name`、`GroupId`、`AssetType`、`Status` | `Result.Items`、`TotalCount`、`PageNumber`、`PageSize` |
+| `GetAsset` | `Id` | 无 | `Result.Status`，可用时返回 `GroupId` 和 `Reference` |
+| `UpdateAsset` | `Id`、`Name` | 无 | `Result.Id` |
+| `DeleteAsset` | `Id` | 无 | `Result` 为空对象 |
+| `CreateVisualValidateSession` | 按回跳规则填写 `CallbackURL` | 见下方真人认证 | `Result.BytedToken`、`Result.H5Link`，可选 `ExpiresAt` |
+| `GetVisualValidateResult` | `BytedToken` | 无 | `Result.Status`，认证成功时返回 `GroupId` |
+
+操作以 `api.upstream_assets.operations[].supported` 为准。成功返回 HTTP 200，失败查看 `ResponseMetadata.Error.Code`、
+`Message` 和 `ResponseMetadata.RequestId`。请求超时后请核实原操作结果，避免重复创建或删除。
+
+```bash
+curl "{{SITE_BASE_URL}}/?Action=CreateAsset&Version=2024-01-01" \
+  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}" \
+  -H "Content-Type: application/json" \
+  -d '{"Model":"{{MODEL_ID_PLACEHOLDER}}","Name":"商品正面图","AssetType":"Image","GroupId":"example-group-id","URL":"https://example.com/product.png"}'
+```
+
+素材和组名称去除首尾空白后须为 1 到 64 个字符，组说明最多 300 个字符。普通素材可省略 `AssetKind` 或填写 `General`。按模型合同，省略或留空 `GroupId` 时使用默认组或不发送组号。
+需要自定义组时填写原组 ID。请确保公网 HTTPS 地址满足 `creation.source` 的媒体限制和最短有效期，
+有效期由调用方保障。网关不会在两个库之间复制或探测素材。
+
+```bash
+curl "{{SITE_BASE_URL}}/?Action=GetAsset&Version=2024-01-01" \
+  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}" \
+  -H "Content-Type: application/json" \
+  -d '{"Model":"{{MODEL_ID_PLACEHOLDER}}","Id":"example-asset-id"}'
+```
+
+`Processing` 时稍后单查，`Failed` 时停止查询。`Active` 时使用 `Result.Reference` 生成视频。
+查询返回的 ID 和组 ID 可能与创建时不同。只展示本人已登记的组 ID。管理时保留创建返回的 `Id`，视频使用单查返回的 `Reference`，请勿自行拼接引用。
+
 ## 平台托管素材
 
-选择 `platform_hosted` 时，可直接创建素材，再使用返回的 `reference` 生成视频。
+使用本站 REST 时，可直接创建素材，再使用返回的 `reference` 生成视频。
 如需分组，先创建普通素材组，并在创建素材时传入当前账号下的组 ID。同一账号的 API Key 共享素材与素材组。
 
 - 托管库统一接受 JPEG、PNG、WebP、BMP、TIFF、GIF、MP3、WAV 和 MP4。源地址须为当次可读的公开 HTTPS URL，
@@ -93,25 +144,16 @@ curl "{{OPENAI_BASE_URL}}/assets" \
 
 ### 创建请求参数
 
-| 字段                | 类型    | 必填     | 取值与说明                                                                                                                                                             |
-| ------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`              | string  | 是       | 素材名称；去除首尾空白后不能为空，最多 `64` 个字符                                                                                                                     |
-| `asset_kind`        | string  | 是       | `general` 或 `real_person`                                                                                                                                             |
-| `management_mode`   | string  | 否       | 仅托管模式可传 `platform_hosted`。省略时使用当前素材合同 |
-| `media_type`        | string  | 是       | `image`、`video` 或 `audio`，读取所选素材合同的 `media`                                                                                                |
-| `model`             | string  | 是       | 模型目录中的客户模型名，用于访问校验。默认代理模式也用它选择素材服务                                                                                                         |
-| `asset_group_id`    | string  | 条件使用 | AIGC 普通素材可省略；代理模式按模型策略使用默认组，裁剪后非空时原值交给上游；托管模式未填写时不分组，填写时校验当前账号组归属。`real_person` 必须传认证产生的专用组 ID |
-| `source`            | object  | 是       | 本次创建使用的源对象                                                                                                                                                   |
-| `source.type`       | string  | 是       | 当前固定为 `url`                                                                                                                                                       |
-| `source.url`        | string  | 是       | 当次可访问的公网 HTTPS 绝对 URL。托管模式由平台读取，代理模式按素材服务要求提供                                                                                                                                        |
-| `source.expires_at` | integer | 否       | URL 过期时间，Unix 秒。代理模式填写时须满足模型公开的最短剩余有效期；托管模式要求源地址在复制时有效                                                                                                          |
-
-`source.url` 还必须满足以下公共边界：
-
-- 只能使用 HTTPS 和 443 端口，不能包含 URL 用户名、密码或 fragment；
-- 域名或 IP 必须能从公网访问；
-- URL 长度不能超过 `creation.source.max_url_length`；
-- 托管素材遵循上文的统一入库规则。代理素材按所选素材合同的 `creation.source` 提交。
+| 字段 | 要求 |
+| --- | --- |
+| `model` | 必填，客户模型 ID |
+| `name` | 必填，去除首尾空白后非空，最多 64 个字符 |
+| `asset_kind` | 必填，`general` |
+| `media_type` | 必填，`image`、`video` 或 `audio` |
+| `management_mode` | 可选，仅接受 `platform_hosted` |
+| `asset_group_id` | 可选，本站同账号的组 ID，留空时不分组 |
+| `source.type` | 必填，`url` |
+| `source.url` | 必填，复制时有效的公网 HTTPS URL，端口 443，不带用户名、密码或片段 |
 
 ### 创建成功响应
 
@@ -130,15 +172,36 @@ HTTP `201`：
 | 字段         | 类型   | 是否总是存在 | 说明                                                                 |
 | ------------ | ------ | ------------ | -------------------------------------------------------------------- |
 | `object`     | string | 是           | 固定为 `asset`                                                       |
-| `id`         | string | 是           | 素材资源的不透明 ID；用于查询、更新和删除                            |
-| `model`      | string | 是           | 本次请求使用的客户模型名                                             |
-| `reference`  | string | 否           | 可用于视频生成的 `asset://<opaque-id>` 引用；未 ready 时可能暂不返回 |
-| `status`     | string | 是           | `processing`、`ready` 或 `failed`                                    |
-| `error_code` | string | 否           | 素材失败时的脱敏错误码，当前公开值为 `upstream_asset_failed`         |
-| `error`      | string | 否           | 脱敏错误说明；不会返回原始上游错误                                   |
+| `id` | string | 是 | 本站素材 ID，用于查询和删除 |
+| `model` | string | 是 | 当前模型 |
+| `reference` | string | 是 | 视频生成使用的完整引用 |
+| `status` | string | 是 | 复制成功后为 `ready` |
 
-`id` 与 `reference` 中的 opaque ID 可能不同，必须分别保存。`processing` 时使用 `model + id` 查询；
-不要自行拼接 `asset://` 代替尚未返回的 `reference`。
+## 分页列出素材
+
+同一账号的不同密钥可共享素材，每把密钥仍须有对应模型的权限。两类列表都从第 1 页开始，默认每页 20 条，最多 100 条，按创建时间倒序。名称按子串筛选，多个条件同时生效。列表不含已删除素材。
+
+**本站托管库**
+
+```bash
+curl '{{SITE_BASE_URL}}/v1/assets?model={{MODEL_ID_PLACEHOLDER}}&page=1&page_size=20&media_type=image' \
+  -H 'Authorization: Bearer {{API_KEY_PLACEHOLDER}}'
+```
+
+可选筛选参数为 `name`、`asset_group_id`、`media_type` 和 `status`。返回 `data`、`page`、`page_size` 和 `total`。每条包含 `id`、`name`、`media_type`、`status`、`created_at`、`reference`，有组时另含 `asset_group_id`。
+
+**上游库**
+
+```bash
+curl '{{SITE_BASE_URL}}/?Action=ListAssets&Version=2024-01-01' \
+  -H 'Authorization: Bearer {{API_KEY_PLACEHOLDER}}' \
+  -H 'Content-Type: application/json' \
+  -d '{"Model":"{{MODEL_ID_PLACEHOLDER}}","PageNumber":1,"PageSize":20,"AssetType":"Image"}'
+```
+
+`Result.Items` 仅列出当前账号在所选模型对应素材域内通过 `CreateAsset` 成功登记的素材。每条含 `Id`、`Name`、`AssetType`、`Status`、`CreatedAt`，显式指定组时可含 `GroupId`。`Status` 可按 `Processing`、`Active`、`Failed` 筛选。`Result.TotalCount` 为筛选后的总数。
+
+列表显示本站最近记录的状态，不会实时向上游轮询。用 `GetAsset` 刷新状态并获取可用引用。未认领的旧 ID、跨账号、跨素材域或已删除的 ID 不可单查、更新或删除，统一返回 `404 asset_not_found`。视频请求中临时创建的图片不会加入列表。视频中的上游素材引用也须匹配账号、素材域和媒体类型。
 
 ## 查询素材
 
@@ -152,32 +215,14 @@ curl "{{OPENAI_BASE_URL}}/assets/example-asset-id?model={{MODEL_ID_PLACEHOLDER}}
 | 参数       | 位置  | 必填 | 说明                                     |
 | ---------- | ----- | ---- | ---------------------------------------- |
 | `asset_id` | path  | 是   | 创建响应的 `id`，原样 URL 编码后放入路径 |
-| `model`    | query | 是   | 托管素材使用当前 Key 可访问的模型 ID；代理素材使用创建时保存的模型 ID |
+| `model`    | query | 是   | 当前 Key 可访问的模型 ID |
 
 HTTP `200` 返回与创建相同的 `Asset` 对象。
 
 ## 更新素材名称
 
-`PATCH /v1/assets/{asset_id}` · `application/json`
-
-```bash
-curl -X PATCH "{{OPENAI_BASE_URL}}/assets/example-asset-id" \
-  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "{{MODEL_ID_PLACEHOLDER}}",
-    "name": "品牌片头最终版"
-  }'
-```
-
-| 参数       | 位置 | 必填 | 说明                                             |
-| ---------- | ---- | ---- | ------------------------------------------------ |
-| `asset_id` | path | 是   | 要更新的素材 opaque ID                           |
-| `model`    | body | 是   | 创建时使用的客户模型名                           |
-| `name`     | body | 是   | 新名称；去除首尾空白后不能为空，最多 `64` 个字符 |
-
-此示例适用于 `update_asset.supported=true` 的代理素材合同。成功返回 HTTP `200` 和更新后的素材；
-托管素材改名返回 `422 unsupported_asset_operation`。
+托管素材暂不支持改名，`PATCH /v1/assets/{asset_id}` 返回 `422 unsupported_asset_operation`。
+上游素材可按模型能力使用 `UpdateAsset`。
 
 ## 删除素材
 
@@ -216,9 +261,8 @@ curl "{{OPENAI_BASE_URL}}/asset-groups" \
 | `name`         | string | 是       | 素材组名称；最多 `64` 个字符；`aigctokenaigeneral` 为系统保留名称，调用方不得创建 |
 | `description`  | string | 否       | 素材组说明；最多 `300` 个字符                                                     |
 | `management_mode` | string | 否 | 托管模式的普通组可传 `platform_hosted` |
-| `group_kind`   | string | 是       | 普通组使用 `general`；真人认证流程使用 `real_person`                              |
-| `model`        | string | 是       | 客户模型名                                                                        |
-| `redirect_url` | string | 条件使用 | 真人认证完成后的客户端 HTTPS 跳转地址；普通组通常省略                             |
+| `group_kind` | string | 是 | `general` |
+| `model` | string | 是 | 客户模型名 |
 
 ### 普通素材组响应
 
@@ -240,115 +284,48 @@ HTTP `201`：
 | `model`  | string | 创建素材组时使用的客户模型名                                                 |
 | `status` | string | `processing`、`ready` 或 `failed`                                            |
 
-## 创建真人认证会话
+## 分页列出素材组
 
-先在 `api.assets.operations` 中确认 `get_asset_group_verification` 的 `supported` 为 `true`，
-再核对 `media` 中有没有需要的 `real_person` 媒体类型。客户后端调用 `POST /v1/asset-groups`，
-将 `group_kind` 设为 `real_person`。请根据 `api.assets.verification.redirect` 处理回跳地址。
+**本站托管库**按账号列出普通组。支持 `page`、`page_size`、`name` 和 `group_kind=general`。
 
-| 值 | 客户端如何处理 |
-| --- | --- |
-| `required` | 必须传入客户页面的 HTTPS 地址。浏览器回到该页面后，通知客户后端查询原会话。 |
-| `unsupported` | 没有自动回跳。可省略地址，传入合法地址也会被忽略。提供“我已完成认证”按钮触发查询。 |
-| 未提供 | 此模型未声明回跳规则。仍按操作支持情况判断，保留手动查询入口。 |
-
-同一应用可在两种已声明的模式下使用相同的合法地址。请求示例如下。
-
-```json
-{
-  "name": "演员认证",
-  "group_kind": "real_person",
-  "model": "customer-model-name",
-  "redirect_url": "https://client.example.com/verified"
-}
+```bash
+curl "{{SITE_BASE_URL}}/v1/asset-groups?model={{MODEL_ID_PLACEHOLDER}}&page=1&page_size=20" \
+  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}"
 ```
 
-HTTP `201` 示例：
+返回 `data`、`page`、`page_size` 和 `total`。每条含 `id`、`name`、`group_kind`、`created_at`，有描述时含 `description`。
 
-```json
-{
-  "object": "asset_group_verification",
-  "id": "example-session-id",
-  "model": "customer-model-name",
-  "status": "processing",
-  "verification_url": "https://verification.example.com/session-placeholder",
-  "expires_at": 1800000000
-}
+**上游素材库**只列出当前账号在所选模型素材域内登记的组。`GroupType` 可选 `AIGC` 或 `RealPerson`，省略时列出两种组。
+
+```bash
+curl "{{SITE_BASE_URL}}/?Action=ListAssetGroups&Version=2024-01-01" \
+  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}" \
+  -H "Content-Type: application/json" \
+  -d '{"Model":"{{MODEL_ID_PLACEHOLDER}}","PageNumber":1,"PageSize":20,"GroupType":"AIGC"}'
 ```
 
-| 字段               | 类型    | 说明                                                         |
-| ------------------ | ------- | ------------------------------------------------------------ |
-| `object`           | string  | 真人流程固定为 `asset_group_verification`                    |
-| `id`               | string  | 此阶段是上游认证会话 ID，不是最终素材组 ID                   |
-| `model`            | string  | 请求使用的客户模型名                                         |
-| `group_id`         | string  | 仅在查询认证结果为 `ready` 时返回，创建时省略 |
-| `status`           | string  | `processing`、`ready` 或 `failed`                            |
-| `verification_url` | string  | 交给真人本人打开的上游 HTTPS 认证地址；只在有效期内使用      |
-| `expires_at`       | integer | 可选，认证入口截止时间，Unix 秒。省略时请提示本人尽快完成                              |
+`Result.Items` 每条含 `Id`、`Name`、`Description`、`GroupType` 和 `CreatedAt`。两种列表均支持按名称子串筛选，从第 1 页开始，默认每页 20 条，最多 100 条。列表不包含渠道默认组和未完成的认证会话。
 
-中转站不采集人脸、证件、活体或授权表单。调用方只能把 `verification_url` 交给本人，并自行保存
-`model + session id` 以便查询。客户前端在手机上打开链接，或展示二维码供本人扫码。
-授权和扫脸在认证页面完成。请勿在日志、埋点、工单中记录会话 ID、认证链接或回跳查询串。
-入口倒计时结束后，已完成认证的用户仍可尝试按原会话查询。
+普通组创建成功后登记。真人组在发起账号查询认证结果成功后登记。上游组单查、认证结果查询和使用组创建素材均要求同账号、同素材域。普通素材和真人素材须使用各自类型的组。跨账号、跨域、类型不符或未登记的历史组及会话返回 `404 asset_not_found`，不会自动认领或改用默认组。
 
 ## 查询素材组或认证结果
 
-普通素材组：
+本站普通组使用 `GET /v1/asset-groups/{group_id}?model={customer_model}`，成功返回 HTTP 200。
+上游普通组使用 `GetAssetGroup`。查询真人认证结果使用 `GetVisualValidateResult`。
 
-```text
-GET /v1/asset-groups/{group_id}?model={customer_model}
-```
+## 创建真人认证会话
 
-真人认证会话：
+仅支持已开通真人认证的上游库。先核对 `api.upstream_assets.operations` 中的会话创建和认证查询能力，
+再确认 `media` 中有目标 `real_person` 媒体。
 
-```text
-GET /v1/asset-groups/{session_id}?model={customer_model}&verification_session=true
-```
-
-| 参数                      | 位置  | 必填       | 说明                                                 |
-| ------------------------- | ----- | ---------- | ---------------------------------------------------- |
-| `group_id` / `session_id` | path  | 是         | 普通组 ID 或认证会话 ID                              |
-| `model`                   | query | 是         | 创建组或会话时使用的客户模型名                       |
-| `verification_session`    | query | 真人查询是 | 传 `true` 表示按认证会话查询；省略表示查询普通素材组 |
-
-HTTP `200` 返回 `AssetGroup` 对象。真人认证完成后，响应中的 `group_id` 才是创建真人素材时应填写的
-`asset_group_id`。不要把会话 `id` 当作最终素材组 ID。
-
-回跳或按钮只触发查询。客户后端核对登录账号和当前申请，用自己保存的原模型与会话 ID 查询，
-合并重复通知，忽略旧申请的回跳。认证成功的查询示例如下。
-
-```json
-{
-  "object": "asset_group_verification",
-  "id": "example-session-id",
-  "model": "customer-model-name",
-  "status": "ready",
-  "group_id": "example-person-group"
-}
-```
-
-- 部分线路没有 `processing` 中间状态。请在本人完成认证后查组。收到 `processing` 时稍后按需再查同一会话，收到 `failed` 时停止查询，提示本人按需重新申请。
-- **查组返回 502 或 503 时，认证结果仍未确认。** 保留原申请，用原模型、原会话间隔重查，限制重试次数。持续异常时停止自动查询，保留请求号排查。不要自动创建新会话、提示认证失败或覆盖已有组。
-- **收到 `400 verification_session_unavailable` 时保留原会话并停止自动查询。** 例如，二维码刚展示时查组可能还没有结果。待本人点击“我已完成认证”或收到回跳后，用原模型、原会话再查一次。若仍无结果，由本人决定是否重新申请。不要自动新建会话或清除已有真人组。
-- 收到 `429` 时按 `Retry-After` 提示等待。
-- 仅在 `ready` 且取得 `group_id` 后开放上传。用同一模型创建素材，填写 `asset_kind=real_person`、
-  `media_type=image`（须在目录中支持）和 `asset_group_id=example-person-group`，其余字段与普通图片相同。
-  同一人可以向同一组提交多张照片，每张照片都要单独审核。
-- 按每张照片的素材 ID 查询。只有照片自身达到 `ready` 且有 `reference`，才能把该引用用于视频。
-  照片审核失败时可换图。认证成功不保证每张照片都能使用。
-
-普通组使用创建响应的 `id` 作为 `asset_group_id`。
-普通组的单项查询示例：
-
-```bash
-curl --get "{{OPENAI_BASE_URL}}/asset-groups/example-group-id" \
-  -H "Authorization: Bearer {{API_KEY_PLACEHOLDER}}" \
-  --data-urlencode "model={{MODEL_ID_PLACEHOLDER}}"
-```
-
-查询或删除素材时，`model` 同样应进行 URL 查询参数编码；可以用 `--get --data-urlencode` 构造查询。
-
-素材组支持创建和单项查询。素材与素材组均无列表接口。
+1. 使用 `CreateVisualValidateSession` 传入 `Model`。`verification.redirect=required` 时须传 HTTPS `CallbackURL`。
+   `unsupported` 时省略该值，传入合法地址也不会回跳。未声明时请保留手动确认入口。
+2. 保存 `Result.BytedToken`，向本人展示 `Result.H5Link`。会话凭证和认证链接不得写进日志。可选的
+   `ExpiresAt` 是入口有效期（Unix 秒），不能用它判定认证结果。
+3. 回跳或本人确认完成后，使用原 `Model`、`BytedToken` 调用 `GetVisualValidateResult`。
+   `Processing` 可稍后再查，`Failed` 停止。仅 `Active` 且 `GroupId` 非空时可继续。
+4. 每份真人素材使用 `CreateAsset`，显式传 `AssetKind=RealPerson` 和认证返回的 `GroupId`。
+   逐项使用 `GetAsset` 获取审核状态及引用，认证成功不能代替素材审核。
 
 ## 在视频请求中引用素材
 
@@ -362,7 +339,9 @@ curl --get "{{OPENAI_BASE_URL}}/asset-groups/example-group-id" \
 }
 ```
 
-提交前按目标模型检查媒体类型、角色和组合。普通代理引用的有效性和权限由素材服务判定。
+提交前按目标模型检查媒体类型、角色和组合。上游素材必须属于当前账号和目标模型使用的素材域。使用单查返回的完整 `Result.Reference` 生成视频，管理操作继续使用创建时的 ID。
+未登记的历史引用、已删除素材、跨账号、跨域或媒体类型不符的引用会在预扣前返回 `400 invalid_video_parameter`。
+如果历史素材没有归属记录，请在当前账号和目标模型下重新创建。
 
 以下示例使用支持 `reference_image`、5 秒、`720p` 和 `16:9` 的 Seedance 模型。使用 H3 或其他模型时，
 按该模型的 `api.video.creation` 调整参数。
@@ -387,24 +366,19 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
   }'
 ```
 
-将示例引用完整替换为创建或查询返回的 `reference`，不要从 `id` 自行拼接。时长、分辨率、画幅仍按模型
+将示例引用完整替换为本站 `reference` 或上游 `Result.Reference`，不要从 `id` 自行拼接。时长、分辨率、画幅仍按模型
 合同取值。创建成功保存视频任务 `id`，随后按[ModelArk V3 视频](api-reference/videos/modelark)查询与下载。
 
 同账号 API Key 共享托管素材，但不共享视频或图片任务；不要把素材共享规则套用到任务查询。
 
 ## 状态处理
 
-| 状态         | 客户端行为                                                    |
-| ------------ | ------------------------------------------------------------- |
-| `processing` | 保存 `model + id`，有界轮询对应单项查询接口                   |
-| `ready`      | 保存 `reference`，用于视频生成  |
-| `failed`     | 停止轮询，保留 `error_code` 和请求 ID |
-
-素材创建不支持幂等键。超时后请先核查原请求，重复 POST 可能创建多个素材。
+本站素材创建成功即可使用。上游素材按原模型和创建 ID 单查，处理完成后保存完整引用。
+创建不支持幂等键，超时后请核查原请求，重复 POST 可能创建多个素材。
 
 ## 错误响应
 
-素材错误使用以下信封：
+REST 使用以下错误结构，Action 的错误码位于 `ResponseMetadata.Error.Code`。
 
 ```json
 {
@@ -422,7 +396,6 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 | `400`     | `invalid_request`                    | JSON、必填字段、名称、URL、有效期或参数组合无效；修正后再请求                          |
 | `400` | `verification_session_unavailable` | 停止自动查询，保留原会话，待本人完成后再查。不能据此断定已过期或人脸不匹配 |
 | `400`     | `reserved_asset_group_name`          | 普通调用方试图创建系统保留素材组名称；改用其它业务名称                                 |
-| `400`     | `asset_url_ttl_insufficient`         | URL 剩余有效期不足；读取 `error.details.required_min_ttl_seconds` 后换用更长有效期 URL |
 | `404`     | `model_not_found`                    | 客户模型不存在；重新读取模型目录                                                       |
 | `404`     | `asset_not_found`                    | 素材或素材组不存在，或当前账号无权访问该资源                                                 |
 | `409`     | `default_asset_group_not_configured` | 当前模型的默认素材组未配置；联系管理员完成配置，或按业务需要使用已创建的合法组 ID      |

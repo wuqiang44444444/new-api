@@ -39,6 +39,9 @@ func TestJDVideoImageBeforeHold(t *testing.T) {
 	for _, mode := range []dto.AssetUpstreamProtocol{dto.AssetUpstreamProtocolNone, dto.AssetUpstreamProtocolJDCloud} {
 		t.Run(string(mode), func(t *testing.T) {
 			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+			if mode == dto.AssetUpstreamProtocolJDCloud {
+				setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
+			}
 			var creates, queries, videos atomic.Int32
 			ch := jdImageChannel(t, fx, mode, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/task/contents/generations/tasks" {

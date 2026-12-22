@@ -59,7 +59,8 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 	t.Helper()
 	directURL := outcome == "direct_url" || outcome == "direct_url_without_library"
 	mixed := outcome == "mixed_audio" || outcome == "mixed_wrong_slot" || outcome == "mixed_invalid_role"
-	withOpaqueReference := protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && (outcome == "accepted" || outcome == "upstream_library")
+	withOpaqueReference := outcome == "upstream_library"
+	withPreparedImages := protocol == dto.VideoUpstreamProtocolJDCloudModelArkV3 && (outcome == "accepted" || outcome == "upstream_library")
 	objectKey := "assets/hosted.png"
 	if mixed {
 		objectKey = "assets/hosted.mp3"
@@ -270,10 +271,10 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 				require.NotNil(t, payload.Content[3].ImageURL)
 				assert.Equal(t, "asset://provider-opaque", payload.Content[3].ImageURL.URL)
 				assert.Equal(t, "reference_image", payload.Content[3].Role)
-			} else {
+			} else if !withPreparedImages {
 				assert.NotContains(t, string(body), "asset://")
 			}
-			if withOpaqueReference {
+			if withPreparedImages {
 				assert.Equal(t, "asset://hosted-image", payload.Content[1].ImageURL.URL)
 				assert.Equal(t, "asset://external-image", payload.Content[2].ImageURL.URL)
 				assert.False(t, bytes.Contains(body, []byte("X-Amz-")))
@@ -311,7 +312,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 				assert.Equal(t, asset.StorageLocation, sendingFacts[0].StorageLocation)
 				assert.Equal(t, asset.ObjectKey, sendingFacts[0].ObjectKey)
 			}
-			if !withOpaqueReference {
+			if !withPreparedImages {
 				signedURL := ""
 				if mixed {
 					signedURL = payload.Content[1].AudioURL.URL
@@ -407,6 +408,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 		}
 	}
 	if withOpaqueReference {
+		setupUpstreamAssetOwner(t, db, channel.Id, user.Id, "provider-opaque")
 		payload["content"] = append(payload["content"].([]any), map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "asset://provider-opaque"}})
 	}
 	body, err := common.Marshal(payload)
@@ -422,7 +424,7 @@ func testHostedVideoCreation(t *testing.T, protocol dto.VideoUpstreamProtocol, o
 	require.NoError(t, db.Find(&attempts).Error)
 	var finalUser model.User
 	require.NoError(t, db.First(&finalUser, user.Id).Error)
-	if withOpaqueReference {
+	if withPreparedImages {
 		assert.EqualValues(t, 2, imageCreates.Load())
 		assert.EqualValues(t, 2, imageQueries.Load())
 	} else {

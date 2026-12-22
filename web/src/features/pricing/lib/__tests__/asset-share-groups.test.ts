@@ -36,7 +36,10 @@ function model(
     completion_ratio: 0,
     enable_groups: ['default'],
     available,
-    api: { assets: { supported: true, reuse_scope: scope } },
+    api: {
+      assets: { supported: true, reuse_scope: 'platform_hosted_user' },
+      upstream_assets: { supported: true, reuse_scope: scope },
+    },
   }
 }
 

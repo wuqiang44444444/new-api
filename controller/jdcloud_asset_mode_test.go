@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +25,7 @@ func jdAssetTestRouter(userID int) *gin.Engine {
 		c.Set("id", userID)
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	})
+	router.POST("/", AssetActionResponse, AssetAction)
 	router.POST("/v1/assets", CreateAsset)
 	router.GET("/v1/assets/:asset_id", GetAsset)
 	router.POST("/v1/asset-groups", CreateAssetGroup)
@@ -52,7 +54,9 @@ func TestJDCloudAssetManagement(t *testing.T) {
 			if tc.provider == "vy" {
 				detailID = "activated-asset"
 			}
+
 			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, tc.model)
+			setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
 			var calls []string
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls = append(calls, r.URL.Path)
@@ -128,40 +132,37 @@ func TestJDCloudAssetManagement(t *testing.T) {
 				require.Equal(t, wantStatus, w.Code, w.Body.String())
 				require.NoError(t, common.Unmarshal(w.Body.Bytes(), out))
 			}
-			var group, savedGroup dto.AssetGroupResponse
-			call(http.MethodPost, "/v1/asset-groups", groupRequest, http.StatusCreated, &group)
-			require.Equal(t, groupID, group.ID)
-			call(http.MethodGet, "/v1/asset-groups/"+url.PathEscape(group.ID)+"?model=customer-video", nil, http.StatusOK, &savedGroup)
-			require.Equal(t, groupID, savedGroup.ID)
-			explicitGroupID := group.ID
+			var result struct {
+				Result struct{ Id, GroupId, Reference string }
+			}
+			call(http.MethodPost, "/?Action=CreateAssetGroup&Version=2024-01-01", gin.H{"Model": "customer-video", "Name": "test"}, http.StatusOK, &result)
+			require.Equal(t, groupID, result.Result.Id)
+			call(http.MethodPost, "/?Action=GetAssetGroup&Version=2024-01-01", gin.H{"Model": "customer-video", "Id": groupID}, http.StatusOK, &result)
+			require.Equal(t, groupID, result.Result.Id)
+			explicitGroupID := groupID
 			if project != "" {
 				require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
-				require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: group.ID}).Error)
+				require.NoError(t, model.DB.Create(&model.ChannelDefaultAssetGroup{ChannelID: channel.Id, ProviderGroupID: groupID}).Error)
 				explicitGroupID = ""
 			}
-			assetRequest := dto.CreateAssetRequest{Model: "customer-video", AssetKind: "general", MediaType: "image", AssetGroupID: explicitGroupID, Name: "image", Source: dto.AssetSource{Type: "url", URL: "https://1.1.1.1/source.png"}}
-			var asset, detail dto.AssetResponse
-			call(http.MethodPost, "/v1/assets", assetRequest, http.StatusCreated, &asset)
-			require.Equal(t, assetID, asset.ID)
-			call(http.MethodGet, "/v1/assets/"+url.PathEscape(asset.ID)+"?model=customer-video", nil, http.StatusOK, &detail)
-			require.Equal(t, detailID, detail.ID)
-			assert.Equal(t, detailGroupID, detail.AssetGroupID)
+			call(http.MethodPost, "/?Action=CreateAsset&Version=2024-01-01", gin.H{"Model": "customer-video", "Name": "image", "AssetType": "Image", "GroupId": explicitGroupID, "URL": "https://1.1.1.1/source.png"}, http.StatusOK, &result)
+			require.Equal(t, assetID, result.Result.Id)
+			call(http.MethodPost, "/?Action=GetAsset&Version=2024-01-01", gin.H{"Model": "customer-video", "Id": assetID}, http.StatusOK, &result)
+			detail := result.Result
+			require.Equal(t, detailID, detail.Id)
+			assert.Empty(t, detail.GroupId, "unowned upstream group must not be disclosed")
 			require.Equal(t, "asset://"+detailID, detail.Reference)
 			body, err := common.Marshal(map[string]any{"model": "customer-video", "duration": 4, "content": []dto.ModelArkVideoContent{{Type: "image_url", Role: common.GetPointer("reference_image"), ImageURL: &dto.VideoMediaURL{URL: detail.Reference}}}})
 			require.NoError(t, err)
 			require.Contains(t, fx.submitCreateBody(string(body)), "cgt-round-trip")
-			groupRequest.ManagementMode = "platform_hosted"
-			_, err = service.CreateAssetGroup(t.Context(), "default", fx.userID, groupRequest)
-			require.ErrorIs(t, err, service.ErrUnsupportedAssetOperation)
-
 			require.NoError(t, fx.db.AutoMigrate(&model.FunCloudHostedAssetGroup{}))
-			settings.AssetUpstreamProtocol = dto.AssetUpstreamProtocolNone
-			channel.SetOtherSettings(settings)
-			require.NoError(t, fx.db.Save(&channel).Error)
-			groupRequest.ManagementMode = ""
-			hosted, err := service.CreateAssetGroup(t.Context(), "default", fx.userID, groupRequest)
-			require.NoError(t, err)
-			assert.NotEqual(t, group.ID, hosted.ID)
+			var hosted dto.AssetGroupResponse
+			call(http.MethodPost, "/v1/asset-groups", groupRequest, http.StatusCreated, &hosted)
+			require.NotEmpty(t, hosted.ID)
+			assert.NotEqual(t, groupID, hosted.ID)
+			var stored dto.AssetGroupResponse
+			call(http.MethodGet, "/v1/asset-groups/"+hosted.ID+"?model=customer-video", nil, http.StatusOK, &stored)
+			assert.Equal(t, hosted.ID, stored.ID)
 			assert.Equal(t, []string{"/v1/asset/CreateAssetGroup", "/v1/asset/GetAssetGroup", "/v1/asset/CreateAsset", "/v1/asset/GetAsset", "/v1/task/contents/generations/tasks"}, calls)
 		})
 	}
@@ -169,11 +170,17 @@ func TestJDCloudAssetManagement(t *testing.T) {
 
 func TestJDCloudRejectsInvalidAssetAndGroupIDs(t *testing.T) {
 	fx := newSeedanceFundsFixture(t)
+	scope := setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID, "lookup-id")
+
 	router := jdAssetTestRouter(fx.userID)
 
 	var channel model.Channel
 	require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
 	channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolJDCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolJDCloud, AssetMinURLTTLSeconds: 60, AssetProvider: "ry"})
+	require.NoError(t, fx.db.Save(&channel).Error)
+	for _, id := range []string{"lookup-id", "group-A"} {
+		require.NoError(t, channel.RegisterCustomerGroup(fx.userID, scope, model.AssetGroupSummary{ID: id, Name: "test"}, ""))
+	}
 	for _, tc := range []struct{ name, result string }{
 		{"missing", `{"Status":"Active"}`},
 		{"wrong-type", `{"Id":7,"Status":"Active"}`},
@@ -188,21 +195,22 @@ func TestJDCloudRejectsInvalidAssetAndGroupIDs(t *testing.T) {
 			defer upstream.Close()
 			channel.BaseURL = &upstream.URL
 			require.NoError(t, fx.db.Save(&channel).Error)
-			for _, op := range []struct{ method, path, body string }{
-				{http.MethodPost, "/v1/assets", `{"model":"customer-video","asset_kind":"general","media_type":"image","asset_group_id":"group-A","name":"test","source":{"type":"url","url":"https://1.1.1.1/source.png"}}`},
-				{http.MethodGet, "/v1/assets/lookup-id?model=customer-video", ""},
-				{http.MethodPost, "/v1/asset-groups", `{"model":"customer-video","group_kind":"general","name":"test"}`},
-				{http.MethodGet, "/v1/asset-groups/lookup-id?model=customer-video", ""},
+			for _, op := range []struct{ action, body string }{
+				{"CreateAsset", `{"Model":"customer-video","AssetType":"Image","GroupId":"group-A","Name":"test","URL":"https://1.1.1.1/source.png"}`},
+				{"GetAsset", `{"Model":"customer-video","Id":"lookup-id"}`},
+				{"CreateAssetGroup", `{"Model":"customer-video","Name":"test"}`},
+				{"GetAssetGroup", `{"Model":"customer-video","Id":"lookup-id"}`},
 			} {
-				t.Run(op.method+" "+op.path, func(t *testing.T) {
-					req := httptest.NewRequest(op.method, op.path, strings.NewReader(op.body))
+				t.Run(op.action, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, "/?Action="+op.action+"&Version=2024-01-01", strings.NewReader(op.body))
 					req.Header.Set("Content-Type", "application/json")
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 					require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
 					var response map[string]any
 					require.NoError(t, common.Unmarshal(w.Body.Bytes(), &response))
-					assert.Subset(t, response["error"], map[string]any{"code": "asset_upstream_error"})
+					assert.Contains(t, w.Body.String(), `"Code":"asset_upstream_error"`)
+					assert.NotContains(t, response, "Result")
 					assert.NotContains(t, response, "id")
 					assert.NotContains(t, response, "reference")
 				})
@@ -213,6 +221,8 @@ func TestJDCloudRejectsInvalidAssetAndGroupIDs(t *testing.T) {
 
 func TestJDCloudModeSwitchPreservesHostedResources(t *testing.T) {
 	fx := newSeedanceFundsFixture(t)
+	setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
+
 	require.NoError(t, fx.db.AutoMigrate(&model.FunCloudHostedAssetGroup{}, &model.FunCloudHostedAsset{}))
 	var channel model.Channel
 	require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
@@ -226,7 +236,7 @@ func TestJDCloudModeSwitchPreservesHostedResources(t *testing.T) {
 	other.ModelMapping = common.GetPointer(`{"hosted-model":"sdan-2.5-ry"}`)
 	require.NoError(t, fx.db.Create(&other).Error)
 
-	group, err := service.CreateAssetGroup(t.Context(), "default", fx.userID, dto.CreateAssetGroupRequest{Model: "customer-video", GroupKind: "general", Name: "original"})
+	group, err := service.HostedAssets.CreateAssetGroup(t.Context(), "default", fx.userID, dto.CreateAssetGroupRequest{Model: "customer-video", GroupKind: "general", Name: "original"})
 	require.NoError(t, err)
 	const assetID = "fhas_existing"
 	require.NoError(t, model.CreateFunCloudHostedAsset(&model.FunCloudHostedAsset{ID: assetID, UserID: fx.userID, Model: "customer-video", GroupID: group.ID, ObjectKey: "test/image", Status: model.FunCloudHostedAssetStatusReady}))
@@ -247,29 +257,30 @@ func TestJDCloudModeSwitchPreservesHostedResources(t *testing.T) {
 	settings.AssetMinURLTTLSeconds = 60
 	channel.SetOtherSettings(settings)
 	require.NoError(t, fx.db.Save(&channel).Error)
-	_, err = service.GetRemoteAsset(t.Context(), "default", fx.userID, "customer-video", assetID)
+	_, err = service.UpstreamAssets.GetAsset(t.Context(), "default", fx.userID, "customer-video", assetID)
 	require.ErrorIs(t, err, service.ErrAssetNotFound)
-	_, err = service.GetRemoteAssetGroup(t.Context(), "default", fx.userID, "customer-video", group.ID, false)
+	_, err = service.UpstreamAssets.GetAssetGroup(t.Context(), "default", fx.userID, "customer-video", group.ID, false)
 	require.ErrorIs(t, err, service.ErrAssetNotFound)
-	_, err = service.UpdateRemoteAsset(t.Context(), "default", fx.userID, assetID, dto.UpdateAssetRequest{Model: "customer-video", Name: "new-name"})
-	require.ErrorIs(t, err, service.ErrUnsupportedAssetOperation)
-	err = service.DeleteRemoteAsset(t.Context(), "default", fx.userID, "customer-video", assetID)
-	require.ErrorIs(t, err, service.ErrUnsupportedAssetOperation)
+	_, err = service.UpstreamAssets.UpdateAsset(t.Context(), "default", fx.userID, assetID, dto.UpdateAssetRequest{Model: "customer-video", Name: "new-name"})
+	require.ErrorIs(t, err, service.ErrAssetNotFound)
+	err = service.UpstreamAssets.DeleteAsset(t.Context(), "default", fx.userID, "customer-video", assetID)
+	require.ErrorIs(t, err, service.ErrAssetNotFound)
 	stored, err := model.GetFunCloudHostedAsset(fx.userID, assetID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
-	visible, err := service.GetRemoteAssetGroup(t.Context(), "default", fx.userID, "hosted-model", group.ID, false)
+	visible, err := service.HostedAssets.GetAssetGroup(t.Context(), "default", fx.userID, "customer-video", group.ID, false)
 	require.NoError(t, err)
 	assert.Equal(t, group.ID, visible.ID)
-	require.NoError(t, service.DeleteRemoteAsset(t.Context(), "default", fx.userID, "hosted-model", assetID))
+	require.NoError(t, service.HostedAssets.DeleteAsset(t.Context(), "default", fx.userID, "hosted-model", assetID))
 	stored, err = model.GetFunCloudHostedAsset(fx.userID, assetID)
 	require.NoError(t, err)
 	assert.Nil(t, stored)
-	assert.Equal(t, []string{"/v1/asset/GetAsset " + assetID, "/v1/asset/GetAssetGroup " + group.ID}, calls)
+	assert.Empty(t, calls)
 }
 
 func TestJDCloudDefaultGroupAndMediaShareConfiguredProvider(t *testing.T) {
 	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-tdapi")
+	setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
 	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}))
 	var channel model.Channel
 	require.NoError(t, fx.db.First(&channel, fx.channelID).Error)
@@ -288,7 +299,7 @@ func TestJDCloudDefaultGroupAndMediaShareConfiguredProvider(t *testing.T) {
 		case "/v1/asset/CreateAsset":
 			assert.Equal(t, " default-group ", body.GroupId)
 			calls = append(calls, body.AssetType+" "+body.URL)
-			_, _ = w.Write([]byte(`{"Result":{"Id":"asset-id"}}`))
+			_, _ = fmt.Fprintf(w, `{"Result":{"Id":"asset-%d"}}`, len(calls))
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
@@ -306,12 +317,24 @@ func TestJDCloudDefaultGroupAndMediaShareConfiguredProvider(t *testing.T) {
 	_, err = service.CreateOrReuseChannelDefaultAssetGroup(t.Context(), &channel)
 	require.NoError(t, err)
 	for _, media := range []struct{ kind, ext string }{{"image", "png"}, {"video", "mp4"}, {"audio", "mp3"}, {"audio", "wav"}} {
-		_, err := service.CreateRemoteAsset(t.Context(), "default", fx.userID, dto.CreateAssetRequest{
+		_, err := service.UpstreamAssets.CreateAsset(t.Context(), "default", fx.userID, dto.CreateAssetRequest{
 			Model: "customer-video", AssetKind: "general", MediaType: media.kind, Name: "sample",
 			Source: dto.AssetSource{Type: "url", URL: "https://1.1.1.1/sample." + media.ext},
 		})
 		require.NoError(t, err)
 	}
+	f := model.AssetListFilter{Page: 1, PageSize: 20}
+	rows, total, err := service.UpstreamAssets.ListAssets(t.Context(), "default", fx.userID, "customer-video", f)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, total)
+	for _, row := range rows {
+		assert.Empty(t, row.GroupID)
+	}
+	f.GroupID = " default-group "
+	rows, total, err = service.UpstreamAssets.ListAssets(t.Context(), "default", fx.userID, "customer-video", f)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	assert.Zero(t, total)
 	assert.Equal(t, []string{
 		"Image https://1.1.1.1/sample.png", "Video https://1.1.1.1/sample.mp4",
 		"Audio https://1.1.1.1/sample.mp3", "Audio https://1.1.1.1/sample.wav",

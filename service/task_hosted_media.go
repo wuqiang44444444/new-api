@@ -21,8 +21,7 @@ import (
 
 // 已登记本站托管协议的视频引用边界。在 durable hold 与 Provider POST 之前，
 // 校验 asset://fhas_* 的归属、类型和状态，冻结对象事实并预签名；发送阶段
-// 使用当次签名替换引用，接受后不再读取当前素材状态。不带托管前缀的
-// 引用在 FunCloud 原样透传；Synlink 无法消费素材 ID，预扣前拒绝。
+// 使用当次签名替换引用，接受后不再读取当前素材状态。上游引用先按账号和素材域授权。
 
 const funCloudHostedMediaFactsKey = "funcloud_hosted_media_facts"
 const hostedVideoInputsKey = "hosted_video_inputs"
@@ -126,6 +125,9 @@ func ValidateFunCloudHostedVideoMedia(c *gin.Context, info *relaycommon.RelayInf
 	if !ok || contract.ModelArk == nil {
 		return nil
 	}
+	if taskErr := authorizeUpstreamVideoReferences(c, info, contract.ModelArk.Content); taskErr != nil {
+		return taskErr
+	}
 	facts := make(map[string]model.TaskHostedMediaFact)
 	prepared := make(map[string]hostedVideoURL)
 	var storeCtx context.Context
@@ -136,10 +138,6 @@ func ValidateFunCloudHostedVideoMedia(c *gin.Context, info *relaycommon.RelayInf
 			}
 			ref := strings.TrimSpace(media.URL)
 			if !strings.HasPrefix(ref, "asset://"+model.FunCloudHostedAssetIDPrefix) {
-				if (info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolSynlinkVideoV1 || info.ChannelOtherSettings.VideoUpstreamProtocol == dto.VideoUpstreamProtocolViduModelArkV3) && strings.HasPrefix(ref, "asset://") {
-					clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "media_validation", Reason: "unsupported_asset_reference"})
-					return TaskErrorWrapperLocal(errors.New("this video protocol requires a platform-hosted asset or a media URL"), "invalid_video_parameter", http.StatusBadRequest)
-				}
 				continue
 			}
 			mediaType := [...]string{"image", "video", "audio"}[slot]

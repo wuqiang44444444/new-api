@@ -1,5 +1,7 @@
 {
   "translation": {
+    "This setting controls upstream Action requests. /v1/assets and /v1/asset-groups always use the platform library.": "此设置控制上游 Action 接口。/v1/assets 和 /v1/asset-groups 始终使用本站托管素材库。",
+    "Upstream asset library": "上游素材库",
     "Use {api_key} for the channel key. Wildcard and regex rules may forward sensitive client headers such as api-key.": "渠道密钥请使用 {api_key} 引用。通配符和正则规则可能会转发 api-key 等敏感客户端请求头。",
     "Proxy settings": "代理设置",
     "Review selected": "审核",
@@ -1024,7 +1026,6 @@
     "Asset Library": "素材库",
     "Asset library boundary: this channel": "素材库边界：当前渠道",
     "Asset library test failed.": "素材库测试失败。",
-    "Asset library management": "素材库管理方式",
     "Video image processing": "视频生成素材处理方式",
     "The gateway creates upstream image assets before video submission.": "网关代为入库，图片就绪后再提交视频。",
     "The upstream video service receives image URLs directly.": "上游自行处理，视频接口直接接收图片地址。",

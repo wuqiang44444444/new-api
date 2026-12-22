@@ -416,6 +416,8 @@ func migrateDB() error {
 		&UpstreamBalanceAlertDelivery{},
 		&ChannelAssetCredential{},
 		&ChannelAssetScopeIdentity{},
+		&UpstreamAsset{},
+		&UpstreamAssetGroup{},
 		&ChannelDefaultAssetGroup{},
 		&FunCloudHostedAssetGroup{},
 		&FunCloudHostedAsset{},
