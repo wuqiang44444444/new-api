@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -92,5 +93,10 @@ func midjourneyEvidenceOperation(method, path string) string {
 
 // Eligibility comes from the business route, never a model name or parsed body.
 func mediaEvidenceContextKind(c *gin.Context) string {
+	if c.Request.Method == http.MethodPost && c.FullPath() == "/" {
+		if action, _ := dto.ParseAssetActionQuery(c.Request.URL.RawQuery); action != "" {
+			return "media_asset"
+		}
+	}
 	return mediaEvidenceRequestKind(c.Request.Method, c.Request.URL.Path)
 }

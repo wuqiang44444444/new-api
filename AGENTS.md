@@ -61,7 +61,7 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
   内容 hash 等价证明、Link Access Plan 或候选交集。
 - Seedance 的 Channel 模型清单描述其专用路由；它不写入 NEWAPI 原生 Ability 或通用分发缓存。
   模型发现与价格接口只读取等价投影。Task、create attempt、计费和审计快照描述已经发生的事实；
-  上游素材库按调用方自管的单资源代理履约，仅保留显式创建的最小列表索引；每个支持普通 AIGC
+  上游素材和素材组按账号与渠道素材域记录归属，认证会话仅存归属摘要；每个支持普通 AIGC
   素材组的 Channel 可以保存一个内部默认 Provider group ID，但它只是南向履约配置。
 - 本站托管素材库按 `user_id` 保存并共享素材与组，Seedance 与 MiniMax 的 ModelArk V3 模型默认可用。
   素材 API 要求客户模型并检查访问权限。库接受的图片、MP3、WAV 和 MP4 由全站统一定义，生成遵循目标模型媒体合同。
@@ -70,7 +70,7 @@ web/           — Frontend (React 19, Rsbuild, Base UI, Tailwind)
 - 客户模型可使用部署方自定义名称。`model_mapping` 解析客户模型到上游模型，允许的上游 ID 以所选
   插件声明为准。MiniMax Link 的 `configured` 协议由管理员独立维护渠道模型与映射，按客户模型查一次映射，
   上游 ID 原样发送。
-  公开元数据不返回上游身份；当前素材合同读取 `api.assets`，相同非空 `reuse_scope` 仅表示可尝试复用同一素材域。
+  公开元数据不返回上游身份；托管与上游合同分别读取 `api.assets` 和 `api.upstream_assets`，相同非空 `reuse_scope` 仅表示可尝试复用同一素材域。
 
 ## Internationalization (i18n)
 
@@ -214,28 +214,32 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
 
 - Seedance 的 `model_mapping` 只由管理员配置，系统只解析和校验。管理保存允许持久化最小建组防重与提交结果，
   未决创建不重发。凭据更换账号按租户替换处理。客户操作不参与管理恢复。
-- 两个集合 GET 仅按 `user_id + app_id`、获授权模型与库域读取本地显式创建记录。托管资源事务写创建 Key，
-  上游成功后尽力登记，允许缺项。列表不构成单项授权，不建立跨请求解析，排除内部组、视频代建与认证会话。
 - 素材库只有「本站托管素材库」和「上游素材库」两类。所有接入统一素材合同的渠道共用前者；
-  上游支持时管理员可改选后者。素材和组共用一个选择，不按供应商另立类别。
+  `/v1/assets` 和 `/v1/asset-groups` 使用客户 `model`，只管理本站托管资源。
+  上游库可独立开启，素材和组共用一个上游协议。不同入口禁止互相回退。
 - 管理选择只决定素材 API 和公开元数据。视频输入由已选渠道的南向适配器处理，不新增客户参数、
   管理开关或第二套协议。已登记的适配可在当次请求内对图片去重、创建上游素材并查询本次创建结果，边界见
   [硬约束第 5 节](docs/00-context/硬约束.md#5-link-素材与真人认证代理)。
 
-**上游素材库的单项代理：**
+**上游素材库的归属与代理：**
 
-- `/v1/assets` 提供带客户 `model` 的单资源创建、查询、已验证更新或删除；`/v1/asset-groups` 提供
-  创建与单项查询，不提供更新或删除。平台不主动删除素材组；确需清理由 Provider 管理员执行。
-  平台按客户模型选择唯一 Seedance Channel，并由其 `asset_upstream_protocol` adapter 调用 Provider。
+- `POST /?Action=...&Version=2024-01-01` 仅管理上游素材库。正文 `Model` 指定客户模型。
+  素材按协议提供创建、列表、查询、已验证更新或删除。普通组提供创建、列表和单项查询，真人认证会话仅支持
+  创建和单项查询。素材组不支持更新或删除。平台不主动删除素材组；确需清理由 Provider 管理员执行。
+  平台按客户模型选择唯一 Seedance Channel，除列表外由其 `asset_upstream_protocol` adapter 调用 Provider。
 - 素材和素材组 ID 是 Provider 返回的不透明 ID；平台可返回 `asset://<opaque-id>`，但不得返回 Provider
   名称、Channel ID、账号、Region/Project、协议细节或上游原始模型。调用方保存 `model + id + reference`。
-- 视频请求中客户已有的上游引用 `asset://<opaque-id>` 不查询本地数据库，也不验证所有权、应用、状态、模型、Channel、
-  账号或 Provider 作用域；所选视频 adapter 原样接收引用，最终兼容性由 Provider 判定。本站托管素材与
-  Synlink/Vidu 不支持 opaque 引用的已登记例外以 `docs/00-context/硬约束.md` 第 5 节为准。
-- 平台不建立上游全量目录、跨请求映射、resolver 或迁移机制，不探测或回退到其他 Provider。
+- 视频请求中的上游 `asset://<opaque-id>` 必须在预扣前按 `user_id`、当前渠道素材域和媒体类型验证本地归属。
+  未登记、已删除、跨用户、跨域及不支持的引用一律拒绝。通过后原样交给视频适配器，不向上游预查。
+  仅允许为本人已登记的素材绑定创建或单查返回的有效视频引用摘要。引用不授予管理权限。
+- 上游素材和普通组显式创建成功后只记录管理所需的归属和摘要。列表只查本地，按 `user_id` 与渠道素材域过滤后分页。
+  单查、更新、删除先校验归属，未认领旧 ID、已删除或跨用户、跨域均返回同一 404，不调用上游。
+  显式使用组 ID 创建素材前也要验证归属和组类型。仅本人发起的认证会话成功后可登记真人组。
+  会话仅保存带域的不可逆摘要和归属，不保存凭证和认证链接。禁止从视频输入、普通单查或历史记录自动认领，
+  不做跨 Provider 探测、迁移或回退。
   允许每个支持普通 AIGC 素材组的 Channel 保存一个固定名称
-  `aigctokenaigeneraltokenai` 的内部默认 Provider group ID；它不是客户资源，也不得扩展成通用 AssetGroup
-  表、列表、所有权或状态机。错误 Provider ID 只发送给客户模型选定的 Provider；失败按脱敏统一错误
+  `aigctokenaigeneral` 的内部默认 Provider group ID；它不是客户资源，也不得扩展成通用 AssetGroup
+  表、列表、所有权或状态机。通过归属校验的 ID 只发送给客户模型选定的 Provider；失败按脱敏统一错误
   返回，不换渠道。
 - 管理员保存渠道时按公开组策略和已登记的视频依赖自动创建或复用默认组，首次与后续已存在均直接复用，取不到可信组号则不保存；业务素材请求和升级过程不得自动
   创建。普通 AIGC 素材创建中，裁剪后非空的调用方 `asset_group_id` 必须保持原值并优先使用；仅未传、空
@@ -245,7 +249,7 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
   `GeneralAssetGroupPolicy`（`none` / `default_fallback` / `hosted`）同时驱动运行时和公开元数据，不得从
   `GroupAdapter`、requirement 接口或模型名重复推断。`none` 时 adapter 不发送组字段并继续履约；直接
   素材组操作无法履约时继续返回既有 `unsupported_asset_operation`。
-- `aigctokenaigeneraltokenai` 是普通北向素材组创建的系统保留名称。Channel 停用保留默认 ID，复制不继承，
+- `aigctokenaigeneral` 是普通北向素材组创建的系统保留名称。Channel 停用保留默认 ID，复制不继承，
   素材租户替换与删除 Channel 只删除本地默认组配置而不删除 Provider 组；真人素材继续使用 Provider
   认证产生的专用组。
 - source URL 只允许出现在创建请求和当次 Provider 调用中；受保护请求证据按 `docs/00-context/硬约束.md` 第 6 节例外执行，其他持久化字段、普通日志和公开响应不得保留；平台不保存媒体
@@ -257,8 +261,8 @@ SQLite tests alone cannot verify PostgreSQL behavior such as row locking.
 
 - 不得提交、记录或输出密钥、Token、Cookie、支付凭据、生产配置、完整签名 URL、Task 私有数据或原始 Provider 响应。显式启用的私有加密请求证据与 Admin/Root 单条授权读取按 `docs/00-context/硬约束.md` 第 6 节执行；例外不扩展到普通日志、业务字段或公开接口。
   Link 视频结果授权交付的地址例外及日志脱敏边界见硬约束第 6 节。
-- Task 和资金按 `user_id + app_id` 隔离。本站托管素材与组按 `user_id` 隔离。上游素材库不建立平台所有权，
-  由受信应用自行管理其 Provider opaque ID。Channel 默认素材组 ID 是渠道基础设施配置，不是客户资源。
+- Task 和资金按 `user_id + app_id` 隔离。本站托管素材与组按 `user_id` 隔离。上游素材和组按 `user_id` 与渠道素材域隔离。
+  Channel 默认素材组 ID 是渠道基础设施配置，不是客户资源。
 - 主数据库是合同、Task、资金、资源和授权的持久化事实源；Redis、进程缓存和前端状态必须可重建，不得成为唯一权威。
 
 **事后报表开发原则**

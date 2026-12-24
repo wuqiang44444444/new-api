@@ -97,6 +97,10 @@ func (a *PluginAssetAdapter) SupportsDeletion() bool {
 
 func (a *PluginAssetAdapter) CanCheckConnectivity() bool { return a.declaration.Connectivity }
 
+func (a *PluginAssetAdapter) SupportsOperation(operation string) bool {
+	return slices.Contains(a.declaration.Operations, operation)
+}
+
 func (a *PluginAssetAdapter) CanSearchGroups() bool { return a.declaration.GroupSearch }
 
 func (a *PluginAssetAdapter) GeneralAssetGroupPolicy() dto.GeneralAssetGroupPolicy {
@@ -218,7 +222,7 @@ func (a *PluginAssetAdapter) executeWithSource(ctx context.Context, operation st
 	if operation == "list_groups" && !a.declaration.GroupSearch {
 		return ErrAssetOperationUnsupported
 	}
-	if !slices.Contains(a.declaration.Operations, publishedOperations[operation]) {
+	if !a.SupportsOperation(publishedOperations[operation]) {
 		return ErrAssetOperationUnsupported
 	}
 	action, ok := allowedActions[operation]

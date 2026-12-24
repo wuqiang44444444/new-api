@@ -37,7 +37,7 @@ func setupAssetTenantControllerTestDB(t *testing.T) *gorm.DB {
 		&model.Channel{},
 		&model.Ability{},
 		&model.ChannelAssetCredential{},
-		&model.ChannelAssetScopeIdentity{}, &model.ChannelDefaultAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{},
+		&model.ChannelAssetScopeIdentity{}, &model.ChannelDefaultAssetGroup{}, &model.UpstreamAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{},
 		&model.Log{}, &model.AuditLog{},
 	))
 	model.DB = db

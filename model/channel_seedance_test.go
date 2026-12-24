@@ -21,7 +21,7 @@ func withSeedanceChannelDB(t *testing.T) *gorm.DB {
 	previousType := common.MainDatabaseType()
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &ChannelAssetScopeIdentity{}, &ChannelDefaultAssetGroup{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &ChannelAssetScopeIdentity{}, &ChannelDefaultAssetGroup{}, &UpstreamAssetGroup{}))
 	DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	t.Cleanup(func() {
@@ -198,48 +198,57 @@ func TestConfiguredSeedancePublicModelsIncludeDisabledAPIContracts(t *testing.T)
 	official := byModel["seedance-official-disabled"]
 	assert.False(t, official.Enabled)
 	assert.Equal(t, "modelark_v3", official.API.Video.Protocol)
-	assert.True(t, official.API.Assets.Supported)
-	assert.Equal(t, "caller_managed_stateless", official.API.Assets.ManagementMode)
-	assert.True(t, official.API.Assets.RequiresModel)
-	assert.True(t, publicOperationSupported(official.API.Assets.Operations, "list_assets"))
-	assert.False(t, publicOperationExists(official.API.Assets.Operations, "delete_asset_group"))
-	assert.True(t, publicOperationSupported(official.API.Assets.Operations, "get_asset_group_verification"))
-	require.NotNil(t, official.API.Assets.Creation)
-	assert.Equal(t, 3600, int(official.API.Assets.Creation.Source.ExpiresAtMinRemainingSeconds))
-	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(official.API.Assets.Media, AssetKindGeneral, "image"))
-	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(official.API.Assets.Media, AssetKindRealPerson, "image"))
+	require.NotNil(t, official.API.Assets)
+	assert.Equal(t, "platform_hosted", official.API.Assets.ManagementMode)
+	assert.Equal(t, "/v1/assets", official.API.Assets.Creation.Path)
+	assert.Nil(t, official.API.Assets.Verification)
+	assert.Equal(t, hostedPlatformReuseScope, official.API.Assets.ReuseScope)
+	require.NotNil(t, official.API.UpstreamAssets)
+	assert.True(t, official.API.UpstreamAssets.Supported)
+	assert.Equal(t, "upstream_user_scoped", official.API.UpstreamAssets.ManagementMode)
+	assert.True(t, official.API.UpstreamAssets.RequiresModel)
+	assert.True(t, publicOperationSupported(official.API.UpstreamAssets.Operations, "list_assets"))
+	assert.True(t, publicOperationSupported(official.API.UpstreamAssets.Operations, "list_asset_groups"))
+	assert.True(t, publicOperationSupported(official.API.Assets.Operations, "list_asset_groups"))
+	assert.False(t, publicOperationExists(official.API.UpstreamAssets.Operations, "delete_asset_group"))
+	assert.True(t, publicOperationSupported(official.API.UpstreamAssets.Operations, "get_asset_group_verification"))
+	require.NotNil(t, official.API.UpstreamAssets.Creation)
+	assert.Equal(t, 3600, int(official.API.UpstreamAssets.Creation.Source.ExpiresAtMinRemainingSeconds))
+	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(official.API.UpstreamAssets.Media, AssetKindGeneral, "image"))
+	assert.Equal(t, dto.PublicAssetGroupRequired, publicAssetGroupRequirement(official.API.UpstreamAssets.Media, AssetKindRealPerson, "image"))
 
 	funCloud := byModel["seedance-funcloud-disabled"]
-	assert.True(t, funCloud.API.Assets.Supported)
-	assert.False(t, publicOperationSupported(funCloud.API.Assets.Operations, "update_asset"))
-	assert.True(t, publicOperationSupported(funCloud.API.Assets.Operations, "delete_asset"))
-	assert.False(t, publicOperationExists(funCloud.API.Assets.Operations, "delete_asset_group"))
-	require.NotNil(t, funCloud.API.Assets.Creation)
-	assert.NotContains(t, funCloud.API.Assets.Creation.RequiredFields, "asset_group_id")
-	assert.Equal(t, int64(dto.PublicAssetFunCloudMaxBytes), funCloud.API.Assets.Creation.Source.MaxBytes)
-	assert.True(t, funCloud.API.Assets.Creation.Source.ContentTypeMustMatchMedia)
-	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(funCloud.API.Assets.Media, AssetKindGeneral, "image"))
+	assert.True(t, funCloud.API.UpstreamAssets.Supported)
+	assert.False(t, publicOperationSupported(funCloud.API.UpstreamAssets.Operations, "update_asset"))
+	assert.True(t, publicOperationSupported(funCloud.API.UpstreamAssets.Operations, "delete_asset"))
+	assert.False(t, publicOperationExists(funCloud.API.UpstreamAssets.Operations, "delete_asset_group"))
+	require.NotNil(t, funCloud.API.UpstreamAssets.Creation)
+	assert.NotContains(t, funCloud.API.UpstreamAssets.Creation.RequiredFields, "GroupId")
+	assert.Equal(t, int64(dto.PublicAssetFunCloudMaxBytes), funCloud.API.UpstreamAssets.Creation.Source.MaxBytes)
+	assert.True(t, funCloud.API.UpstreamAssets.Creation.Source.ContentTypeMustMatchMedia)
+	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(funCloud.API.UpstreamAssets.Media, AssetKindGeneral, "image"))
 
 	moxing := byModel["seedance-moxing-disabled"]
-	assert.True(t, moxing.API.Assets.Supported)
-	assert.True(t, publicOperationSupported(moxing.API.Assets.Operations, "update_asset"))
-	assert.False(t, publicOperationExists(moxing.API.Assets.Operations, "delete_asset_group"))
-	require.NotNil(t, moxing.API.Assets.Creation)
-	assert.NotContains(t, moxing.API.Assets.Creation.RequiredFields, "asset_group_id")
-	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(moxing.API.Assets.Media, AssetKindGeneral, "image"))
+	assert.True(t, moxing.API.UpstreamAssets.Supported)
+	assert.True(t, publicOperationSupported(moxing.API.UpstreamAssets.Operations, "update_asset"))
+	assert.False(t, publicOperationExists(moxing.API.UpstreamAssets.Operations, "delete_asset_group"))
+	require.NotNil(t, moxing.API.UpstreamAssets.Creation)
+	assert.NotContains(t, moxing.API.UpstreamAssets.Creation.RequiredFields, "GroupId")
+	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(moxing.API.UpstreamAssets.Media, AssetKindGeneral, "image"))
 
 	feicai := byModel["seedance-feicai-disabled"]
+	assert.Nil(t, feicai.API.UpstreamAssets)
 	assert.True(t, feicai.API.Assets.Supported)
 	assert.Equal(t, "platform_hosted", feicai.API.Assets.ManagementMode)
 	assert.True(t, publicOperationSupported(feicai.API.Assets.Operations, "create_asset"))
 	require.NotNil(t, feicai.API.Assets.Creation)
 
 	tokenSave := byModel["seedance-tokensave-disabled"]
-	assert.True(t, tokenSave.API.Assets.Supported)
-	assert.True(t, publicOperationSupported(tokenSave.API.Assets.Operations, "create_asset_group"))
-	require.NotNil(t, tokenSave.API.Assets.Creation)
-	assert.NotContains(t, tokenSave.API.Assets.Creation.RequiredFields, "asset_group_id")
-	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(tokenSave.API.Assets.Media, AssetKindGeneral, "image"))
+	assert.True(t, tokenSave.API.UpstreamAssets.Supported)
+	assert.True(t, publicOperationSupported(tokenSave.API.UpstreamAssets.Operations, "create_asset_group"))
+	require.NotNil(t, tokenSave.API.UpstreamAssets.Creation)
+	assert.NotContains(t, tokenSave.API.UpstreamAssets.Creation.RequiredFields, "GroupId")
+	assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(tokenSave.API.UpstreamAssets.Media, AssetKindGeneral, "image"))
 }
 
 func TestPublishedAssetProtocolsKeepGeneralGroupOptional(t *testing.T) {
@@ -255,8 +264,10 @@ func TestPublishedAssetProtocolsKeepGeneralGroupOptional(t *testing.T) {
 		t.Run(string(protocol), func(t *testing.T) {
 			api := seedancePublicAssetAPI("customer-model", protocol, 3600, "asset-scope")
 			require.NotNil(t, api.Creation)
-			assert.NotContains(t, api.Creation.RequiredFields, "asset_group_id")
-			assert.Empty(t, api.Creation.Example.AssetGroupID)
+			assert.NotContains(t, api.Creation.RequiredFields, "GroupId")
+			example, err := common.Marshal(api.Creation.Example)
+			require.NoError(t, err)
+			assert.NotContains(t, string(example), "GroupId")
 			assert.Equal(t, dto.PublicAssetGroupOptional, publicAssetGroupRequirement(api.Media, AssetKindGeneral, "image"))
 		})
 	}
@@ -529,7 +540,7 @@ func TestSeedancePublicAssetReuseScopeFollowsChannelBoundary(t *testing.T) {
 	require.NoError(t, err)
 	scopes := make(map[string]string)
 	for _, item := range catalog {
-		scopes[item.ModelName] = item.API.Assets.ReuseScope
+		scopes[item.ModelName] = item.API.UpstreamAssets.ReuseScope
 	}
 	assert.Equal(t, firstScope, scopes["public-fast-a"])
 	assert.Equal(t, firstScope, scopes["public-mini-a"])
@@ -540,7 +551,7 @@ func TestSeedancePublicAssetReuseScopeFollowsChannelBoundary(t *testing.T) {
 	require.NoError(t, err)
 	for _, item := range catalog {
 		if item.ModelName == "public-fast-a" || item.ModelName == "public-mini-a" {
-			assert.Empty(t, item.API.Assets.ReuseScope)
+			assert.Empty(t, item.API.UpstreamAssets.ReuseScope)
 		}
 	}
 }

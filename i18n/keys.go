@@ -149,4 +149,7 @@ const (
 const (
 	MsgAssetVerificationUnavailable = "asset.verification_session_unavailable"
 	MsgAssetVerificationLimited     = "asset.verification_rate_limited"
+	MsgAssetActionUnsupported       = "asset.action_unsupported"
+	MsgAssetActionModel             = "asset.action_model"
+	MsgAssetActionTooLarge          = "asset.action_too_large"
 )

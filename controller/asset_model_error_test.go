@@ -22,6 +22,7 @@ func TestCreateAssetDistinguishesUnknownModelFromUnsupportedHostedKind(t *testin
 		body := `{"name":"portrait","asset_kind":"real_person","media_type":"image","model":"` + modelName + `","source":{"type":"url","url":"https://1.1.1.1/portrait.png"}}`
 		recorder := httptest.NewRecorder()
 		context, _ := gin.CreateTestContext(recorder)
+		context.Set("id", 7)
 		context.Request = httptest.NewRequest(http.MethodPost, "/v1/assets", strings.NewReader(body))
 		context.Request.Header.Set("Content-Type", "application/json")
 		common.SetContextKey(context, constant.ContextKeyUsingGroup, "default")

@@ -25,7 +25,7 @@ const jdImageInput = `{"model":"customer-video","duration":4,"seed":0,"generate_
 
 func jdImageChannel(t *testing.T, fx *seedanceFundsFixture, protocol dto.AssetUpstreamProtocol, handler http.HandlerFunc) *model.Channel {
 	t.Helper()
-	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}, &model.AssetCreationRecord{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{}, &model.Ability{}, &model.AuditLog{}))
+	require.NoError(t, fx.db.AutoMigrate(&model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}, &model.UpstreamAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{}, &model.Ability{}, &model.AuditLog{}))
 	var ch model.Channel
 	require.NoError(t, fx.db.First(&ch, fx.channelID).Error)
 	upstream := httptest.NewServer(handler)
@@ -41,6 +41,9 @@ func TestJDVideoImageBeforeHold(t *testing.T) {
 	for _, mode := range []dto.AssetUpstreamProtocol{dto.AssetUpstreamProtocolNone, dto.AssetUpstreamProtocolJDCloud} {
 		t.Run(string(mode), func(t *testing.T) {
 			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+			if mode == dto.AssetUpstreamProtocolJDCloud {
+				setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
+			}
 			var creates, queries, videos atomic.Int32
 			ch := jdImageChannel(t, fx, mode, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/task/contents/generations/tasks" {

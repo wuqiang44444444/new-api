@@ -195,12 +195,13 @@ describe('Seedance protocol fields', () => {
       await screen.findByRole('option', { name: 'JD Cloud' })
     )
     const assets = screen.getByRole('radiogroup', {
-      name: 'Asset library management',
+      name: 'Upstream Asset Library',
     })
+    expect(screen.getByText(/always use the platform library/)).toBeTruthy()
     expect(screen.getByText(/verified image inputs/)).toBeTruthy()
     expect(screen.getByRole('textbox', { name: /Asset Provider/ })).toBeTruthy()
     await user.click(
-      within(assets).getByRole('radio', { name: 'Upstream Asset Library' })
+      within(assets).getByRole('radio', { name: 'Enabled' })
     )
     const provider = screen.getByRole('textbox', { name: /Asset Provider/ })
     expect(provider.getAttribute('aria-required')).toBe('true')
@@ -229,7 +230,7 @@ describe('Seedance protocol fields', () => {
     ).toBeTruthy()
     await user.click(
       within(assets).getByRole('radio', {
-        name: 'Platform Hosted Asset Library',
+        name: 'Disabled',
       })
     )
     expect(screen.getByText(/verified image inputs/)).toBeTruthy()
@@ -250,13 +251,13 @@ describe('Seedance protocol fields', () => {
       name: 'Channel provider',
     })
     const assets = screen.getByRole('radiogroup', {
-      name: 'Asset library management',
+      name: 'Upstream Asset Library',
     })
     const hosted = within(assets).getByRole('radio', {
-      name: 'Platform Hosted Asset Library',
+      name: 'Disabled',
     })
     const upstream = within(assets).getByRole('radio', {
-      name: 'Upstream Asset Library',
+      name: 'Enabled',
     })
     expect(within(assets).getAllByRole('radio')).toHaveLength(2)
     expect(upstream).toBeChecked()
@@ -291,14 +292,14 @@ describe('Seedance protocol fields', () => {
       name: 'Channel provider',
     })
     const assets = screen.getByRole('radiogroup', {
-      name: 'Asset library management',
+      name: 'Upstream Asset Library',
     })
 
     expect(videoTrigger).toHaveTextContent('Feicai')
     expect(within(assets).getAllByRole('radio')).toHaveLength(1)
     expect(
       within(assets).getByRole('radio', {
-        name: 'Platform Hosted Asset Library',
+        name: 'Disabled',
       })
     ).toBeChecked()
   })
@@ -311,7 +312,7 @@ describe('Seedance protocol fields', () => {
       name: 'Channel provider',
     })
     const assets = screen.getByRole('radiogroup', {
-      name: 'Asset library management',
+      name: 'Upstream Asset Library',
     })
     await user.click(videoTrigger)
     await user.click(
@@ -321,11 +322,11 @@ describe('Seedance protocol fields', () => {
     expect(within(assets).getAllByRole('radio')).toHaveLength(2)
     expect(
       within(assets).getByRole('radio', {
-        name: 'Platform Hosted Asset Library',
+        name: 'Disabled',
       })
     ).toBeChecked()
     await user.click(
-      within(assets).getByRole('radio', { name: 'Upstream Asset Library' })
+      within(assets).getByRole('radio', { name: 'Enabled' })
     )
     expect(
       screen.getByText(

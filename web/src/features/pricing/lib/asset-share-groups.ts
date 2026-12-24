@@ -30,10 +30,10 @@ export function buildAssetShareGroups(
 ): Map<string, AssetShareGroup> {
   const modelsByScope = new Map<string, string[]>()
   for (const model of models) {
-    const scope = model.api?.assets?.reuse_scope?.trim()
+    const scope = model.api?.upstream_assets?.reuse_scope?.trim()
     if (
       model.available !== true ||
-      model.api?.assets?.supported !== true ||
+      model.api?.upstream_assets?.supported !== true ||
       !scope
     ) {
       continue

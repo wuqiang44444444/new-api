@@ -124,7 +124,7 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/models" \
 | `api.video.creation.parameters`    | 顶层字段的类型、必填性、固定值、默认值、枚举、推荐值和上下限 |
 | `api.video.creation.content_types` | `content` 允许的媒体类型、角色、子字段和数量边界             |
 | `api.video.operations`             | 创建、列表、查询、删除与内容下载的路径和支持状态             |
-| `api.assets`   | 管理员选定的素材管理合同   |
+| `api.assets`   | 本站托管库。上游库见 `api.upstream_assets`   |
 
 模型名由部署方定义。客户端只能发送目录中的客户模型名，不能从名称推断分辨率、时长、媒体组合、
 上游模型或 Provider。
@@ -342,7 +342,9 @@ curl "{{SITE_BASE_URL}}/api/v3/contents/generations/tasks" \
 
 - `http://` 或 `https://` 绝对 URL，不允许 URL 用户名或密码；
 - 包含逗号分隔负载的 Data URL；
-- 非空的 `asset://<opaque-id>` 引用。
+- 当前账号有权使用的 `asset://<opaque-id>` 引用。托管素材按账号共享，上游素材还须匹配目标模型的素材域。
+  图片、视频和音频均须使用对应类型的引用。请使用素材接口返回的完整引用，保留原始字符。
+  已删除、未登记、跨账号、跨域或类型不符的引用在预扣前返回 `400 invalid_video_parameter`。
 
 具体模型允许哪些 `type + role`、每种内容的数量以及组合规则，以
 `api.video.creation.content_types` 与上述场景说明为准。部分组合由上游异步校验，不能仅凭每种媒体

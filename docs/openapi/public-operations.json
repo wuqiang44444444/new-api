@@ -142,11 +142,6 @@
       "family": "assets"
     },
     {
-      "operationId": "updateAsset",
-      "status": "published",
-      "family": "assets"
-    },
-    {
       "operationId": "deleteAsset",
       "status": "published",
       "family": "assets"

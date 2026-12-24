@@ -23,7 +23,7 @@ func APIRequestEvidence() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		kind := mediaEvidenceRequestKind(c.Request.Method, c.Request.URL.Path)
+		kind := mediaEvidenceContextKind(c)
 		// The inner plugin engine has already identified a registered business
 		// route. Its paths are declared by plugins, not limited to vendor prefixes.
 		if kind == "" && c.FullPath() != "" && c.GetString("route_tag") == "relay" {

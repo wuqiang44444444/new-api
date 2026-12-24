@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,8 +48,7 @@ func TestAssetUpstreamDiagnosticPersistsThroughHandler(t *testing.T) {
 			channel := model.Channel{Type: constant.ChannelTypeSeedanceLink, Status: common.ChannelStatusEnabled, Models: "customer-model", Group: "default", Key: "fixture", BaseURL: common.GetPointer(upstream.URL)}
 			channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolMoxingModelArkV1, AssetUpstreamProtocol: dto.AssetUpstreamProtocolMoxingVolcAssetsV1})
 			require.NoError(t, db.Create(&channel).Error)
-			require.NoError(t, db.AutoMigrate(&model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}))
-			require.NoError(t, db.Create(&model.ChannelAssetScopeIdentity{ChannelID: channel.Id, Identity: "fixture"}).Error)
+			setupUpstreamAssetOwner(t, db, channel.Id, 7, "opaque")
 			sink := logtest.New(t)
 			engine := gin.New()
 			engine.Use(sink.Middleware(), func(c *gin.Context) {
@@ -58,11 +58,11 @@ func TestAssetUpstreamDiagnosticPersistsThroughHandler(t *testing.T) {
 				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 				clienterrlog.MarkAuthPassed(c, clienterrlog.AuthSourceAPIToken)
 			})
-			engine.GET("/v1/assets/:asset_id", GetAsset)
+			engine.POST("/", AssetActionResponse, AssetAction)
 			response := httptest.NewRecorder()
-			engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/assets/opaque?model=customer-model", nil))
+			engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/?Action=GetAsset&Version=2024-01-01", strings.NewReader(`{"Model":"customer-model","Id":"opaque"}`)))
 			require.Equal(t, http.StatusBadGateway, response.Code, response.Body.String())
-			assert.Contains(t, response.Body.String(), `"code":"asset_upstream_error"`)
+			assert.Contains(t, response.Body.String(), `"Code":"asset_upstream_error"`)
 			assert.NotContains(t, response.Body.String(), "private")
 			assert.NotContains(t, response.Body.String(), upstream.URL)
 			require.Eventually(t, func() bool { return sink.Health().Persisted == 1 }, time.Second, time.Millisecond)

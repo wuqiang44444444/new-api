@@ -1,122 +1,118 @@
 ---
 status: accepted
 owner: Dev Team
-last-reviewed: 2026-12-21
+last-reviewed: 2026-12-23
 ---
 
 # Link 素材库管理架构
 
 ## 1. 管理边界
 
-[ADR-0025](decisions/0025-素材库管理与视频生成适配分离.md) 定义渠道保存和素材合同。上游资源单项操作保持调用方自管，集合 GET 只读本地创建记录。
-
-本篇负责素材和素材组的公开合同、存储、组策略与租户边界。管理员为同一渠道的两个 API 选择同一种
-**素材库管理方式**。视频怎样使用素材见[视频生成素材处理架构](Link视频生成素材处理架构.md)。
+本篇负责素材和素材组的公开合同、存储、组策略与租户边界。REST 固定管理本站资源。
+渠道可另行配置上游素材协议，开放 Action。视频怎样使用素材见[视频生成素材处理架构](Link视频生成素材处理架构.md)。
 视频生成不会把请求里的媒体自动保存到本站素材库。
 
 | 公开合同 | 本站托管素材库 | 上游素材库 |
 | --- | --- | --- |
-| 当前 `api.assets.management_mode` | `platform_hosted` | `caller_managed_stateless` |
-| 谁保存资源 | 本站按 `user_id` 管理私有对象、素材和组，同账号不同 Key 共享 | 上游保存资源，调用方保存 `model + id + reference` |
+| 管理模式 | `platform_hosted` | `upstream_user_scoped` |
+| 谁保存资源 | 本站按 `user_id` 管理私有对象、素材和组，同账号不同 Key 共享 | 上游保存媒体，本站记录素材归属和摘要，调用方保存 `model + id + reference` |
 | 哪些模型可管理 | 接入托管合同的 Seedance 与 MiniMax 标准视频模型 | 已选择上游素材协议的 Seedance 模型 |
 | 复用域 | 固定为 `platform_hosted_user`，不因换渠道或更换上游凭据改变 | 按渠道素材租户派生，同一非空域只表示可尝试复用 |
-| 删除单个素材 | 停止新引用，保留对象和已受理任务 | 仅在上游协议支持时代理删除，不管理本地镜像 |
+| 删除单个素材 | 停止新引用，保留对象和已受理任务 | 协议支持时代理删除，成功后本地标记删除 |
 
 [素材服务](../../service/asset_service.go)按客户模型和访问权限定位渠道。Seedance 插件的 `assetProtocols`
-限定可选协议，渠道的 `asset_upstream_protocol` 决定实际分派。`none` 和 `funcloud_material_hosted`
-都进入本站托管分支。选择上游协议时只调用该渠道的素材适配器。管理员配置的 `model_mapping` 只负责视频模型映射，
-不负责素材 ID 转换或素材库选择。客户不能通过请求切换素材库，只有托管库接受显式 `management_mode=platform_hosted`。
+限定可选上游协议。`none` 和 `funcloud_material_hosted` 均关闭公开上游 Action。
+REST 和 Action 分别指定 `HostedAssets`、`UpstreamAssets`。两者共用模型授权，互不回退。
+`model_mapping` 只负责视频模型映射。REST 接受可选的 `management_mode=platform_hosted`。
 
-切换素材库不搬迁、删除或重新解释历史资源。原本站资源仍可通过同账号有权访问的托管模型管理。
+旧 REST 客户端管理上游资源时改用对应的 Action。未登记归属的历史 ID 不可管理，不迁移或双读。
 视频使用本站引用独立于目标模型的素材库选择。素材 API 的访问授权、视频输入授权和结果下载授权分别执行。
 
 ## 2. 公开能力与操作矩阵
 
-模型目录的 [`api.assets` 投影](../../model/channel_seedance_public_catalog.go)描述客户能管理的资源。
+模型目录的 [素材投影](../../model/channel_seedance_public_catalog.go)分别通过 `api.assets` 和可选的 `api.upstream_assets` 描述两套操作。
 具体模型的操作看 `operations[].supported`。媒体类型看 `media`，源地址要求看 `creation.source`。
 `supported=false` 时无法使用该素材服务。生成模型的输入类型、角色、数量与组合另看 `api.video.creation`。
 
-### 2.1 单资源接口
+### 2.1 管理接口
 
-集合 GET 目标见第 2.3 节。
+所有操作均使用平台 Bearer 鉴权，检查客户模型、令牌及合同范围。REST 创建从最终 JSON 读取 `model`，
+查询和删除读取同名查询参数。[上游 Action](../../controller/asset_action.go) 使用
+`POST /?Action=...&Version=2024-01-01`，只接受 JSON 正文中唯一的 `Model`。
 
-所有操作均要求客户 `model`，POST、PATCH 放在 JSON 正文，GET、DELETE 放在查询参数。
-[路由](../../router/asset-router.go)沿用模型访问控制，模型与凭据无权访问时不探测其他渠道。
+| 操作 | 本站托管 REST | 上游 Action |
+| --- | --- | --- |
+| 创建素材 | `POST /v1/assets` | `CreateAsset` |
+| 素材列表 | `GET /v1/assets?model={model}` | `ListAssets` |
+| 查询素材 | `GET /v1/assets/{asset_id}` | `GetAsset` |
+| 更新素材名称 | PATCH 返回 422 | `UpdateAsset` |
+| 删除素材 | `DELETE /v1/assets/{asset_id}` | `DeleteAsset` |
+| 创建普通组 | `POST /v1/asset-groups` | `CreateAssetGroup` |
+| 素材组列表 | `GET /v1/asset-groups?model={model}` | `ListAssetGroups` |
+| 查询普通组 | `GET /v1/asset-groups/{group_id}` | `GetAssetGroup` |
+| 创建真人认证会话 | 不支持 | `CreateVisualValidateSession` |
+| 查询认证结果 | 不支持 | `GetVisualValidateResult` |
 
-| 操作 | 路径 | 本站托管素材库 | 上游素材库 |
-| --- | --- | --- | --- |
-| 创建素材 | `POST /v1/assets` | 校验源文件并保存副本，成功返回 `ready` | 代理创建，允许仍在处理 |
-| 查询素材 | `GET /v1/assets/{asset_id}` | 按账号查询并核对对象可用性 | 只查询该 ID 的当次状态 |
-| 更新素材 | `PATCH /v1/assets/{asset_id}` | 不支持 | 按已发布操作执行 |
-| 删除素材 | `DELETE /v1/assets/{asset_id}` | 停止新引用 | 按已发布操作执行 |
-| 创建组 | `POST /v1/asset-groups` | 本站普通组 | 按已发布操作创建普通组或发起真人认证 |
-| 查询组 | `GET /v1/asset-groups/{group_id}` | 按账号查询 | 按已发布操作查询该组 |
-| 查认证结果 | `GET /v1/asset-groups/{session_id}?model={model}&verification_session=true` | 不支持 | 按原模型和会话 ID 查询一次 |
-
-[集合路由](../../router/asset-router.go)提供 `GET /v1/assets`、`GET /v1/asset-groups`。`list_assets` 与 `list_asset_groups` 的支持状态跟随对应创建能力。
-素材组更新和删除既无公开路由也不登记操作。上游内部的分页查询不能用于发布客户资源列表。
-平台不主动删除上游组。需清理时由上游管理员核实组内资源归属和级联影响。
+Action 由所选渠道声明逐项授权。未配置上游库或缺少操作返回 `422 unsupported_asset_operation`。
+客户不能覆盖项目或线路。两类库均无组更新或组删除。平台不主动删除上游组。
+仅已登记的南向适配器处理上游鉴权与协议差异，客户无需官方 SDK 签名。
+成功响应经公开字段投影后返回 `ResponseMetadata` 和 `Result`，失败使用 `ResponseMetadata.Error`。
+素材与认证结果的 `processing`、`ready`、`failed` 对应 `Processing`、`Active`、`Failed`。
+普通素材可选 `GroupId` 映射至 `asset_group_id`。`AssetKind` 缺省为 `General`，真人用 `RealPerson`。
 
 ### 2.2 资源 ID 与视频引用
 
-单项管理使用响应中的 `id`，视频使用 `reference` 原值。`reference_format` 是统一格式说明，
-调用方不能自行拼接 ID。本站素材和组分别使用 `fhas_*`、`fhgrp_*`，视频引用形如 `asset://fhas_*`。
-上游资源 ID 和引用值可能不同，例如下列合成响应。
+托管资源单查使用 `id`，视频使用 `reference` 原值。本站素材和组分别使用 `fhas_*`、`fhgrp_*`。
+上游创建返回 `Result.Id`，按原模型和 ID 调用 `GetAsset`。网关单次查询，不持续轮询。
+上游资源 ID 和引用可能不同。就绪后使用 `Result.Reference` 原值，不自行拼接。
 
 ```json
 {
-  "object": "asset",
-  "id": "provider-opaque-resource-id",
-  "model": "customer-model-name",
-  "reference": "asset://provider-opaque-reference-id",
-  "status": "ready"
+  "ResponseMetadata": {"Action":"GetAsset","Version":"2024-01-01","RequestId":"example"},
+  "Result": {
+    "Id": "example-resource-id",
+    "Name": "demo",
+    "AssetType": "Image",
+    "ProjectName": "default",
+    "Reference": "asset://example-reference-id",
+    "Status": "Active"
+  }
 }
 ```
 
-公开创建只返回当次结果。上游审核未完成时可能只返回 ID 和 `processing`，不含 `reference`。
-调用方以原模型和 ID 再查，每次查询只取一次状态。网关不在公开 API 持续轮询。
+### 2.3 查询响应与预览
 
-### 2.3 按创建 Key 列表
+素材和组的单查、列表沿用各自的外层结构与分页。Action 使用 `ProjectName`、`CreateTime`、
+`UpdateTime` 等字段，托管库使用 `project_name`、`create_time`、`update_time`。项目统一显示平台逻辑
+项目 `default`。Action 普通组返回 `GroupType=AIGC`，真人组返回 `LivenessFace`，请求筛选仍用 `RealPerson`。
 
-| 集合 GET | 元数据操作 | 返回范围 |
-| --- | --- | --- |
-| `/v1/assets?model=...` | `list_assets` | 本库、本 Key 显式创建且已登记的素材 |
-| `/v1/asset-groups?model=...` | `list_asset_groups` | 本库、本 Key 显式创建且已登记的组，排除认证会话和内部组 |
+时间统一为 UTC RFC 3339。托管库读取本站资源记录。上游库只采用创建或授权单查取得的有效时间，
+缺失时省略，既有 `CreatedAt` 仍表示本站登记时间。素材的 `LastInferenceTime` 取已知的最近使用时间，
+包括上游提供的值和本站正常提交视频并取得任务后的提交时间。后者按原始素材归属尽力记录，
+不改变素材修改时间。没有依据时省略，失败原因仅返回公开错误。
 
-每页从鉴权上下文取 `user_id + app_id`（当前 Token ID），重新校验客户模型、组权限和操作能力，再按当前库、
-素材域和类别查询主库。禁止客户端指定归属。按创建时间、唯一行号倒序，`limit` 默认 20 条，最多 100 条。
-游标绑定主体、Key、模型、域与类别，校验不通过拒绝续页。同域获授权的模型可共用记录，仅返回本次查询模型。
-读失败明确报错，不返回空列表，不拉取上游账号列表。
-
-- 托管资源在创建事务写入创建 `app_id`，覆盖 Seedance、MiniMax 共用入口。按账号共享的单查、删除及视频授权不受影响。
-- 上游只在客户显式创建成功且取得可信 ID 后尽力登记。记录主体、创建 Key、创建时冻结的素材域、类别、创建与当前 ID、
-  稳定行号、删除标记、必需的公开状态及引用、创建时间和最近可信观察时间 `observed_at`（Unix 秒）。禁止保存源地址、密钥、认证 URL、
-  原始响应或内部组 ID。登记失败只报脱敏告警，原创建照常返回成功。不为客户创建写发送记录、补录、重发或扫描。
-- 单查或已验证的变更只刷新同域可唯一关联的原记录。JD 激活可由 A 换为 B，保留创建 ID A，更新当前 ID 和引用，
-  不按 B 认领其他记录。跨库比较须保持协议定义的原值，含 JD 首尾空白。支持删除时先隐藏匹配的已登记记录，再发送远端删除。隐藏失败时不发送。上游拒绝或结果不明可导致列表缺项，迟到查询不得复活。
-  已知变更按原归属更新，即使操作由另一有权 Key 发起也不转移归属。无法唯一关联时不改记录。
-- 旧数据无法确定创建 Key 时不列出。撤权立即失去对应访问，删除重建的 Key 不继承。切换租户不迁移历史。
-  内部组、代建图片、请求附件和认证会话均不列。列表可能缺项、过期，不能据此判断资源是否存在或授权。
-  共享上游账号时，其他有权 Key 持有 ID 仍可能单查、引用或删除。强隔离须使用独立上游账号或项目。
-
-发布前明确 `caller_managed_stateless` 的客户端兼容与替换方案、最小记录保留和清理期限。
-各创建入口和读取均就绪后，才按操作开放 `api.assets`，同时说明发现范围、完整性和观察时间。不得默认为已开放。
+两种列表都只查本站目录，均不返回 URL。就绪素材单查可返回 `URL` 或 `url`，供预览使用。
+[预览入口](../../controller/asset_preview.go)支持 GET、HEAD 和单段 Range。签发要求配置 HTTPS
+站点地址（本机回环地址可用 HTTP）。[授权](../../service/asset_preview.go)最多有效 12 小时，
+持有链接即可读取该素材。每次访问重新核对账号状态、模型路由、归属和素材域。删除素材或上游换域后，
+原链接无法继续读取。托管库按已登记的存储位置签名，京东云素材须具备受支持的签名地址，读取时重新单查。
+网关只转发媒体，不重定向、不公开源 URL、对象键或上游签名。代理和监控必须屏蔽 `access_token` 及完整查询串。
 
 ## 上游真人认证
 
 ### 能力与职责
 
 认证是上游素材组的一种创建流程。客户应用负责把申请人、客户模型和原会话关联起来。
-本人在上游页面完成认证。网关代理当次操作，不维护会话表、人脸档案、证件、授权正文或撤回状态。
+本人在上游页面完成认证。网关只记录会话摘要与账号、素材域的关系，不保存令牌原文、H5 链接、人脸档案、证件、授权正文或撤回状态。
 
 [渠道生效声明](../../pkg/jsplugin/seedance_verification.go)结合当前插件与选定渠道配置，按本次请求
 独立计算，不改写共享插件。管理保存、制品激活、素材适配器和[公开目录](公开模型元数据投影架构.md)
 共用该规则。调用方检查 `get_asset_group_verification`、`real_person` 媒体和可选的
-`api.assets.verification.redirect`，不能从普通组查询能力推断认证可用。
+`api.upstream_assets.verification.redirect`，不能从普通组查询能力推断认证可用。
 
 | 回跳声明 | 北向请求与南向履约 |
 | --- | --- |
-| `required` | 必须传合法 HTTPS `redirect_url`，缺失或非法返回 400 |
+| `required` | 必须传合法 HTTPS `CallbackURL`，缺失或非法返回 400 |
 | `unsupported` | 可省略，合法值不向上游发送，非法值仍返回 400 |
 | 未声明 | 未提供回跳规则，不能推定支持或无回跳 |
 
@@ -132,26 +128,26 @@ sequenceDiagram
     participant G as 网关
     participant P as 上游
     participant U as 本人
-    C->>G: 创建组 group_kind=real_person
+    C->>G: CreateVisualValidateSession
     G->>P: 创建认证会话
     P-->>G: 会话凭证和 H5 链接
-    G-->>C: processing、id、verification_url
+    G-->>C: BytedToken、H5Link
     C-->>U: 展示链接或由应用生成二维码
     U->>P: 在上游页面完成认证
     U-->>C: 浏览器回跳或手动确认
-    C->>G: 原模型、原会话 id、verification_session=true
+    C->>G: GetVisualValidateResult，原模型与 BytedToken
     G->>P: 单查认证结果
     P-->>G: 当次结果
     alt 可信成功且组号非空
-        G-->>C: ready、group_id
+        G-->>C: Active、GroupId
         C->>G: 以该组逐张创建真人图片
         G->>P: 向专用组提交图片
         P-->>G: 素材 ID
-        G-->>C: 素材 id 和当次状态
+        G-->>C: Result.Id
         C->>G: 按原模型和素材 id 单查
         G->>P: 查询指定图片
         P-->>G: 该图片的审核结果
-        G-->>C: 就绪后返回素材 id 和 reference
+        G-->>C: 就绪后返回Result.Id 和 Result.Reference
         C->>G: 视频请求原样使用 reference
     else 未确认成功
         G-->>C: 处理中、失败或错误，不交付组号
@@ -160,14 +156,14 @@ sequenceDiagram
 
 | 客户应用保存的值 | 唯一用途 |
 | --- | --- |
-| 会话 `id` | 回跳或手动确认后，以原模型查询认证结果。普通组查询不会自动识别会话 |
-| 成功响应的 `group_id` | 作为 `asset_group_id` 显式创建 `asset_kind=real_person` 素材，不用普通默认组 |
-| 每张素材的 `id` | 按原模型查询该素材，认证通过不替代逐图审核 |
-| 素材就绪后的 `reference` | 放入视频媒体节点。已有上游引用按视频合同直交选定适配器，不预查或换线 |
+| 会话 `BytedToken` | 回跳或手动确认后，以原模型查询认证结果。普通组查询不会自动识别会话 |
+| 成功响应的 `GroupId` | 作为 `GroupId` 显式创建 `AssetKind=RealPerson` 素材，不用普通默认组 |
+| 每张素材的 `Id` | 按原模型查询该素材，认证通过不替代逐图审核 |
+| 素材就绪后的 `Reference` | 放入视频媒体节点。上游引用按账号、素材域和媒体类型验证后交给选定适配器，不远程预查或换线 |
 
 ### 证据、期限与停用
 
-- 创建只交付有效会话和 HTTPS 链接。`expires_at` 仅描述本次认证入口。适配器优先采用有效的绝对
+- 创建只交付有效会话和 HTTPS 链接。`ExpiresAt` 仅描述本次认证入口。适配器优先采用有效的绝对
   Unix 秒。未提供绝对值时按正整数有效秒数换算。均缺失则省略，非法、溢出、过期或响应自相矛盾时
   返回 502，不发链接。入口到期不证明已完成的结果不可查询。
 - 回跳参数和本人确认仅触发单查。按[认证结果校验](../../service/asset_verification.go)，回显会话须一致。
@@ -196,12 +192,36 @@ sequenceDiagram
 
 ## 4. 上游素材库与租户边界
 
-### 4.1 无状态代理
+### 4.1 上游素材管理归属
 
-上游凭据只在宿主使用。单项代理不依赖本地记录。目标仅增加第 2.3 节的创建记录，不保存媒体副本，
-不建立上游所有权、跨请求引用转换或资源状态机。默认组仅为履约配置。客户在受信应用内维护 ID 和最终用户权限。
+[归属表](../../model/upstream_asset.go)仅记录显式 `CreateAsset` 成功后的账号、渠道素材域、管理 ID、
+名称、显式组、媒体类型、最近状态、失败标记、登记时间及已知的创建、修改与使用时间。域与原始 ID 的字节摘要保证同域唯一，禁止覆盖原归属。
+不保存上游媒体、源地址、凭据、引用地址或原始回包。渠道默认组只作配置。
 
-每次客户显式 POST 都是独立创建意图。未取得可信 ID 或删除结果无法确认时，返回脱敏失败，
+[素材组归属表](../../model/upstream_asset_group.go)按账号和渠道素材域保存普通组及认证成功的真人组。
+显式创建普通组时登记返回的组 ID、名称和描述，创建与单查可补齐上游时间。首次创建认证会话时仅存带域的会话摘要与归属。
+查询认证结果前先核对归属，就绪后将同一记录绑定至唯一组 ID。重复确认同一结果幂等，不允许换组或覆盖其他归属。
+未完成的会话不出现在列表。普通组单查不建立归属。上游单查返回未登记在本人名下的组 ID 时，素材详情不展示该组。
+
+显式使用的组在素材创建前校验账号、域和类型。未登记、跨账号、跨域或类型不符统一返回 404。
+协议忽略普通组字段时仍忽略，省略普通组时沿用原默认组策略。默认组和客户组写入在同一渠道行锁下相互检查，
+不允许同一 ID 兼任两种角色。上游 HTTP 调用不持有渠道行锁。
+
+[列表](../../service/asset_list.go)在主库按账号、上游素材域和筛选条件计数、分页，不拉取共享账号的全量素材。
+两个 Action 列表将 `Filter` 和旧版顶层筛选条件合并，同义字段重复或 `MaxResults` 与 `PageSize` 同传时拒绝。
+省略 `GroupIds` 不限制组，非空数组按当前域内的组摘要精确匹配。素材按组类型筛选时只查本账号同域组，
+未指定客户组的普通素材计入 `AIGC`。使用 `Filter`、`MaxResults` 或排序参数时按上游创建时间排序，
+无该时间时以登记时间参与排序，不据此填充响应时间。旧请求保留登记时间倒序。时间相同按唯一摘要稳定分页。
+同账号不同密钥仍须分别通过模型和合同授权。未知、跨账号、跨域或已删除 ID 单查、更新和删除统一返回
+`404 asset_not_found`，不访问上游。未认领历史 ID 不回填，禁止按查询认领。
+单查刷新状态，更新成功刷新名称。京东云激活后可能返回新的引用 ID，管理归属仍绑定创建 ID，
+不允许借换号认领其他资源。删除成功或上游明确表示删除对象不存在后，标为删除并保留唯一性约束。
+列表不实时校验媒体是否可用。视频引用在预扣前校验本地归属，不登记视频请求内临时素材。
+创建或经授权的单查确认就绪后，若引用与管理 ID 不同，[仅保存带域的引用摘要及原记录摘要](../../model/upstream_video_reference.go)。
+二者共用唯一键空间，引用记录不进入列表、计数和管理接口。同一引用可重复确认，冲突或迟到的已删除记录不可绑定。
+视频授权读取未删除的原记录并校验账号、域和媒体类型。已有不同引用时只能用确认后的引用生成。
+
+每次显式创建都是独立意图。未取得可信 ID 或删除结果无法确认时，返回脱敏失败，
 不重发、不换渠道、不进入视频任务 `unknown` 或自动对账。历史 `ast_*`、`astgrp_*` 无兼容别名或双读。
 升级不自动删除历史表和数据，运行时不从旧表恢复资源。
 
@@ -233,14 +253,14 @@ sequenceDiagram
 | `default_fallback` | 裁剪后非空则保留原值，拒绝后不回退 | 使用渠道默认上游素材组 | 只发送解析后的组 ID |
 | `none` | 结构合法时忽略 | 无需组 | 不发送组字段，直接组操作无能力时明确拒绝 |
 
-组策略 `none` 与素材协议 `none` 含义不同。前者表示不发送普通组字段，后者选择本站托管素材库。
+组策略 `none` 与素材协议 `none` 含义不同。前者表示不发送普通组字段，后者只关闭公开上游 Action。
 真人素材必须使用认证产生的专用组，不使用普通组策略。
 
 ### 5.1 默认上游素材组
 
 [渠道保存服务](../../service/seedance_save.go)在渠道事务外按需准备默认组。管理页只保留状态查询。
 当前 SQLite 采用单实例进程锁，MySQL 和 PostgreSQL 另有数据库会话锁。
-保存时使用固定保留名 **`aigctokenaigeneraltokenai`**。同租户有效旧绑定继续使用，不改名、不按旧名另找组。
+保存时使用固定保留名 **`aigctokenaigeneral`**。同租户有效旧绑定继续使用，不改名、不按旧名另找组。
 
 **触发条件。** 公开上游库采用 `default_fallback`，或[视频代入库](Link视频生成素材处理架构.md#5-网关代为入库)
 在任一绑定型号的任一允许输入场景依赖普通组时，准备当前渠道、当前租户的一个内部组。两项依赖共用一组，若所需租户不同则拒绝该组合。
@@ -281,6 +301,8 @@ JD 缺少完整按名查询，无法证明结果时保留未决记录、返回�
 记录只供有权管理人员核对，不留草稿、凭据或客户素材，不建后台扫描。未决时不得清除防重依据，完成记录的保留期限须在实施前明确。
 管理页显示准备结果和名称。客户创建、单查、列表及错误均过滤回显的内部组 ID。禁止按组批量清理上游资源。
 
+新绑定必须在保存事务中检查当前素材域的客户组归属，已登记的客户组不能用作内部组。
+
 ## 6. 公开错误与安全边界
 
 | 情况 | HTTP/错误码 | 处理原则 |
@@ -293,7 +315,7 @@ JD 缺少完整按名查询，无法证明结果时保留未决记录、返回�
 | Provider 业务拒绝 | `502 asset_upstream_error` | 不改判为平台“不支持” |
 | Provider 暂时不可用 | `503 asset_upstream_unavailable` | 不切换 Channel、不 fallback |
 | `default_fallback` 下无非空显式组且渠道缺少默认组 | `409 default_asset_group_not_configured` | 业务请求不建组，由管理员保存渠道时准备 |
-| 普通调用方尝试创建保留名称 | `400 reserved_asset_group_name` | 保留 `aigctokenaigeneraltokenai`，只允许管理保存使用 |
+| 普通调用方尝试创建保留名称 | `400 reserved_asset_group_name` | 保留 `aigctokenaigeneral`，只允许管理保存使用 |
 | 客户直接请求素材组操作但南向无此能力 | `422 unsupported_asset_operation` | 沿用既有公开错误；素材创建本身仍按统一北向合同履约 |
 
 [素材错误出口](../../controller/asset.go)不返回上游身份、渠道、账号、区域、项目、原始模型、凭据或原始响应。
@@ -302,32 +324,9 @@ JD 缺少完整按名查询，无法证明结果时保留未决记录、返回�
 
 ## 7. 设计依据与接线
 
-素材路由、服务和适配器由 Link 管理，复用原生鉴权和错误底座。主库保存可空创建 Key、最小列表索引和管理防重记录，历史不猜归属。实际可用操作须按渠道和供应商验证。接入与验收见[素材库对接指南](../30-engineering/素材库对接指南.md)
+素材路由、服务和适配器由 Link 管理，复用原生鉴权和错误底座。迁移登记本站托管资源、上游素材与组的归属表及渠道默认组配置，
+不自动认领历史素材。实际可用操作须按渠道和供应商验证。接入与验收见[素材库对接指南](../30-engineering/素材库对接指南.md)
 和[素材库验收手册](../40-operations/04-素材库验收操作手册.md)。
 
-决策依据见 [ADR-0025](decisions/0025-素材库管理与视频生成适配分离.md)。
-
-## 京东云素材单查与视频引用
-
-RY、VY 线路按当前响应返回标识。以下示例使用已配置默认组的上游素材库。
-
-```mermaid
-sequenceDiagram
-    participant C as 客户
-    participant G as 网关
-    participant J as 京东云
-    C->>G: POST /v1/assets，客户模型与图片
-    G->>J: CreateAsset，沿用渠道默认组
-    J-->>G: 创建标识 A
-    G-->>C: id A，processing
-    C->>G: GET /v1/assets/A，携带原客户模型
-    G->>J: GetAsset，输入 A
-    J-->>G: Active，本次标识 B
-    G-->>C: id B，ready，reference asset://B
-    C->>G: 同模型视频请求引用 asset://B
-    G->>J: 原样转发客户提供的引用
-```
-
-上图是换号回归示例。A、B 可以相同。公开单查使用上游本次非空字符串 ID 组装引用，组字段取本次响应并按目标过滤内部组。列表更新不参与 ID 解析，无额外映射、额外探查或换渠道重试。网关仍按北向合同转换状态并脱敏，不能把上游私有响应整体返回客户。JD 单查只对已激活且错误对象恰有 Code、Message 两个空字符串的情况忽略该占位。有效错误、异常字段、无效 ID 或未知状态不能伪造 ready。视频直接引用与网关代为上传普通图片是两条路径，后者仍限制在当次请求创建的素材内。
-
-验证见[控制器测试](../../controller/jdcloud_asset_mode_test.go)和[占位错误测试](../../relay/channel/task/seedance/assets/jdcloud_placeholder_test.go)。
+决策依据见 [ADR-0026](decisions/0026-上游素材归属与列表隔离.md)、
+[ADR-0018](decisions/0018-Channel默认素材组基础设施配置.md) 和 [ADR-0025](decisions/0025-素材库管理与视频生成适配分离.md)。

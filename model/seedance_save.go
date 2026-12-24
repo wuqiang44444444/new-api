@@ -175,6 +175,9 @@ func (ch *Channel) commitSeedanceSave(tx *gorm.DB) error {
 			return err
 		}
 		if binding == nil {
+			if err := ch.checkDefaultGroupOwnership(tx, p.GroupID); err != nil {
+				return err
+			}
 			if err := tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}).Create(&ChannelDefaultAssetGroup{ChannelID: ch.Id, ProviderGroupID: p.GroupID}).Error; err != nil {
 				return err
 			}

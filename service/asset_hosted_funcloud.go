@@ -74,12 +74,11 @@ func (a *funCloudHostedMaterialAdapter) CreateGroup(ctx context.Context, req ass
 		return assetadapter.GroupResult{}, err
 	}
 	record := &model.FunCloudHostedAssetGroup{
-		CreatorAppID: assetCreator(ctx),
-		ID:           groupID,
-		UserID:       a.userID,
-		Model:        a.modelName,
-		Name:         strings.TrimSpace(req.Name),
-		Description:  strings.TrimSpace(req.Description),
+		ID:          groupID,
+		UserID:      a.userID,
+		Model:       a.modelName,
+		Name:        strings.TrimSpace(req.Name),
+		Description: strings.TrimSpace(req.Description),
 	}
 	if err := model.CreateFunCloudHostedAssetGroup(record); err != nil {
 		return assetadapter.GroupResult{}, err
@@ -95,7 +94,11 @@ func (a *funCloudHostedMaterialAdapter) GetGroup(_ context.Context, resourceID s
 	if record == nil {
 		return assetadapter.GroupResult{}, assetadapter.ErrAssetResourceNotFound
 	}
-	return assetadapter.GroupResult{ResourceID: record.ID, BusinessID: record.ID, Name: record.Name, Status: "active"}, nil
+	return assetadapter.GroupResult{
+		ResourceID: record.ID, BusinessID: record.ID, Status: "active",
+		Name: record.Name, Description: record.Description,
+		CreateTime: hostedAssetTimestamp(record.CreatedAt), UpdateTime: hostedAssetTimestamp(record.UpdatedAt),
+	}, nil
 }
 
 // CreateAsset 校验显式素材组归属（跨用户组一律按不存在处理），把源文件
@@ -154,7 +157,6 @@ func (a *funCloudHostedMaterialAdapter) CreateAsset(ctx context.Context, req ass
 		return assetadapter.AssetResult{}, err
 	}
 	record := &model.FunCloudHostedAsset{
-		CreatorAppID:    assetCreator(ctx),
 		ID:              assetID,
 		UserID:          a.userID,
 		GroupID:         groupID,
@@ -225,7 +227,11 @@ func (a *funCloudHostedMaterialAdapter) GetAsset(ctx context.Context, resourceID
 	if err := validateFunCloudHostedObject(ctx, record.StorageLocation, record.ObjectKey); err != nil {
 		return assetadapter.AssetResult{}, err
 	}
-	return hostedAssetResult(record), nil
+	result := hostedAssetResult(record)
+	result.Name, result.MediaType = record.Name, record.MediaType
+	result.CreateTime, result.UpdateTime = hostedAssetTimestamp(record.CreatedAt), hostedAssetTimestamp(record.UpdatedAt)
+	result.LastInferenceTime = model.AssetTimestamp(record.LastInferenceTime)
+	return result, nil
 }
 
 func (*funCloudHostedMaterialAdapter) UpdateAsset(_ context.Context, _, _ string) (assetadapter.AssetResult, error) {
@@ -247,6 +253,7 @@ func (a *funCloudHostedMaterialAdapter) DeleteAsset(_ context.Context, resourceI
 func hostedAssetResult(record *model.FunCloudHostedAsset) assetadapter.AssetResult {
 	return assetadapter.AssetResult{
 		ResourceID:     record.ID,
+		GroupID:        record.GroupID,
 		BusinessID:     record.ID,
 		ReferenceType:  "asset_uri_id",
 		ReferenceValue: record.ID,

@@ -441,7 +441,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
           return (
             <FormItem className='space-y-3 border-t pt-4'>
               <FormLabel id={libraryLabelId}>
-                {t('Asset library management')}
+                {t('Upstream Asset Library')}
                 <span className='text-destructive' aria-hidden='true'>
                   *
                 </span>
@@ -465,7 +465,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                         id={`${libraryLabelId}-hosted`}
                         value={hosted.protocol}
                       />
-                      {t('Platform Hosted Asset Library')}
+                      {t('Disabled')}
                     </Label>
                   )}
                   {upstream && (
@@ -477,7 +477,7 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
                         id={`${libraryLabelId}-upstream`}
                         value={upstream.protocol}
                       />
-                      {t('Upstream Asset Library')}
+                      {t('Enabled')}
                     </Label>
                   )}
                 </RadioGroup>
@@ -504,13 +504,9 @@ export function SeedanceProtocolFields(props: SeedanceProtocolFieldsProps) {
               )}
               {(isHosted || selectedUpstream) && (
                 <FormDescription>
-                  {isHosted
-                    ? t(
-                        'This account shares hosted assets. Lists show only records created with the current API key.'
-                      )
-                    : t(
-                        'Upstream lists show recorded creations for this API key. Keep your IDs and references.'
-                      )}
+                  {t(
+                    'This setting controls upstream Action requests. /v1/assets and /v1/asset-groups always use the platform library.'
+                  )}
                 </FormDescription>
               )}
               <FormMessage />

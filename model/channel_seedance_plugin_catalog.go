@@ -41,7 +41,8 @@ func seedancePublicModelAPIFromPlugin(snapshot *SeedancePluginConfiguration, mod
 				return dto.PublicModelAPI{}, false
 			}
 			assets := seedancePublicAssetAPIWithDeclaration(modelName, assetProtocol, settings.AssetMinURLTTLSeconds, reuseScope, effective)
-			return dto.PublicModelAPI{Video: api, Assets: &assets}, true
+			hosted := publicHostedAssetAPI(modelName)
+			return dto.PublicModelAPI{Video: api, Assets: &hosted, UpstreamAssets: &assets}, true
 		}
 	}
 	return dto.PublicModelAPI{}, false

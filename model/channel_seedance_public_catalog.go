@@ -171,10 +171,43 @@ func mergePublicModelGroups(existing, additional []string) []string {
 const hostedPlatformReuseScope = "platform_hosted_user"
 
 func publicHostedAssetAPI(modelName string) dto.PublicAssetAPI {
-	return seedancePublicAssetAPIWithDeclaration(modelName, dto.AssetUpstreamProtocolFunCloudHosted, 0, "", nil)
+	hostedMedia := dto.PlatformHostedAssetMedia()
+	media := make([]dto.PublicAssetMedia, 0, len(hostedMedia))
+	for _, item := range hostedMedia {
+		media = append(media, dto.PublicAssetMedia{Kind: AssetKindGeneral, MediaType: item.MediaType, AssetGroupRequirement: dto.PublicAssetGroupOptional})
+	}
+	return dto.PublicAssetAPI{
+		Supported: true, DocumentationPath: "/docs/api-reference/assets", ManagementMode: "platform_hosted",
+		RequiresModel: true, ReferenceFormat: "asset://{asset_id}", ReuseScope: hostedPlatformReuseScope, Media: media,
+		Operations: []dto.PublicAPIOperation{
+			publicAPIOperation("create_asset", http.MethodPost, "/v1/assets", true),
+			publicAPIOperation("list_assets", http.MethodGet, "/v1/assets?model={model}", true),
+			publicAPIOperation("get_asset", http.MethodGet, "/v1/assets/{asset_id}?model={model}", true),
+			publicAPIOperation("update_asset", http.MethodPatch, "/v1/assets/{asset_id}", false),
+			publicAPIOperation("delete_asset", http.MethodDelete, "/v1/assets/{asset_id}?model={model}", true),
+			publicAPIOperation("create_asset_group", http.MethodPost, "/v1/asset-groups", true),
+			publicAPIOperation("list_asset_groups", http.MethodGet, "/v1/asset-groups?model={model}", true),
+			publicAPIOperation("get_asset_group", http.MethodGet, "/v1/asset-groups/{group_id}?model={model}", true),
+		},
+		Creation: &dto.PublicAssetCreation{
+			Method: http.MethodPost, Path: "/v1/assets", ContentType: "application/json",
+			RequiredFields:    []string{"name", "asset_kind", "media_type", "model", "source.type", "source.url"},
+			NameMaxCharacters: dto.PublicAssetNameMaxCharacters,
+			Source: dto.PublicAssetSourceContract{
+				Type: "url", URLScheme: "https", PublicNetworkOnly: true, Port: 443,
+				MaxURLLength: asset_setting.Current().RemoteURLMaxLength, AcceptedContentTypes: hostedMedia,
+				MaxPixels: dto.PublicAssetHostedMaxPixels, MaxBytes: dto.PublicAssetFunCloudMaxBytes,
+				RedirectLimit: dto.PublicAssetFunCloudRedirectLimit, ContentTypeMustMatchMedia: true,
+			},
+			Example: dto.PublicAssetCreateExample{
+				ManagementMode: "platform_hosted", Name: "example-asset", AssetKind: AssetKindGeneral, MediaType: "image", Model: modelName,
+				Source: dto.PublicAssetSourceExample{Type: "url", URL: "https://cdn.example.com/path/to/image.png"},
+			},
+		},
+	}
 }
 
-func seedancePublicAssetAPIWithDeclaration(modelName string, protocol dto.AssetUpstreamProtocol, assetMinURLTTLSeconds int64, reuseScope string, declaration *jsplugin.SeedanceAssetConfiguration) dto.PublicAssetAPI {
+func seedancePublicAssetAPIWithDeclaration(modelName string, protocol dto.AssetUpstreamProtocol, assetMinURLTTLSeconds int64, reuseScope string, declaration *jsplugin.SeedanceAssetConfiguration) dto.PublicUpstreamAssetAPI {
 
 	assetCreate, assetRead, assetUpdate, assetDelete := false, false, false, false
 	groupCreate, groupRead := false, false
@@ -202,73 +235,36 @@ func seedancePublicAssetAPIWithDeclaration(modelName string, protocol dto.AssetU
 		}
 	}
 
-	supported := protocol != "" && protocol != dto.AssetUpstreamProtocolNone
-	managementMode := "caller_managed_stateless"
-	reuseScopeForModel := reuseScope
-	if protocol == dto.AssetUpstreamProtocolFunCloudHosted {
-		assetCreate, assetRead, assetDelete = true, true, true
-		assetUpdate, realPerson = false, false
-		groupCreate, groupRead = true, true
-		hostedMedia := dto.PlatformHostedAssetMedia()
-		media = make([]dto.PublicAssetMedia, 0, len(hostedMedia))
-		for _, item := range hostedMedia {
-			media = append(media, dto.PublicAssetMedia{Kind: AssetKindGeneral, MediaType: item.MediaType, AssetGroupRequirement: dto.PublicAssetGroupOptional})
-		}
-		managementMode = "platform_hosted"
-		reuseScopeForModel = hostedPlatformReuseScope
-	}
-	api := dto.PublicAssetAPI{
-		Supported:         supported,
+	api := dto.PublicUpstreamAssetAPI{
+		Supported:         declaration != nil,
 		DocumentationPath: "/docs/api-reference/assets",
-		ManagementMode:    managementMode,
-		RequiresModel:     true,
-		ReferenceFormat:   "asset://{opaque_upstream_asset_id}",
-		ReuseScope:        reuseScopeForModel,
-		Media:             media,
+		ManagementMode:    "upstream_user_scoped", RequiresModel: true,
+		ReferenceFormat: "asset://{opaque_upstream_asset_id}", ReuseScope: reuseScope, Media: media,
 		Operations: []dto.PublicAPIOperation{
-			publicAPIOperation("create_asset", http.MethodPost, "/v1/assets", assetCreate),
-			publicAPIOperation("list_assets", http.MethodGet, "/v1/assets?model={model}", assetCreate),
-			publicAPIOperation("get_asset", http.MethodGet, "/v1/assets/{asset_id}?model={model}", assetRead),
-			publicAPIOperation("update_asset", http.MethodPatch, "/v1/assets/{asset_id}", assetUpdate),
-			publicAPIOperation("delete_asset", http.MethodDelete, "/v1/assets/{asset_id}?model={model}", assetDelete),
-			publicAPIOperation("create_asset_group", http.MethodPost, "/v1/asset-groups", groupCreate),
-			publicAPIOperation("list_asset_groups", http.MethodGet, "/v1/asset-groups?model={model}", groupCreate),
-			publicAPIOperation("get_asset_group", http.MethodGet, "/v1/asset-groups/{group_id}?model={model}", groupRead),
-			publicAPIOperation("get_asset_group_verification", http.MethodGet, "/v1/asset-groups/{session_id}?model={model}&verification_session=true", realPerson),
+			publicAssetAction("create_asset", "CreateAsset", assetCreate),
+			publicAssetAction("list_assets", "ListAssets", assetCreate),
+			publicAssetAction("get_asset", "GetAsset", assetRead),
+			publicAssetAction("update_asset", "UpdateAsset", assetUpdate),
+			publicAssetAction("delete_asset", "DeleteAsset", assetDelete),
+			publicAssetAction("create_asset_group", "CreateAssetGroup", groupCreate),
+			publicAssetAction("list_asset_groups", "ListAssetGroups", groupCreate || realPerson),
+			publicAssetAction("get_asset_group", "GetAssetGroup", groupRead),
+			publicAssetAction("create_visual_validate_session", "CreateVisualValidateSession", realPerson),
+			publicAssetAction("get_asset_group_verification", "GetVisualValidateResult", realPerson),
 		},
-	}
-	if assetCreate || groupCreate {
-		api.ListScope = "creating_api_key"
-		api.ListCompleteness = "best_effort"
-		if managementMode == "platform_hosted" {
-			api.ListCompleteness = "recorded_creators"
-		}
-		api.ObservedAt = "last_observation_unix_seconds"
 	}
 	if realPerson && declaration.Verification != nil && declaration.Verification.Redirect != "" {
 		api.Verification = &dto.PublicAssetVerification{Redirect: declaration.Verification.Redirect}
 	}
 	if assetCreate {
 		config := asset_setting.Current()
-		requiredFields := []string{"name", "asset_kind", "media_type", "model", "source.type", "source.url"}
-		example := dto.PublicAssetCreateExample{
-			Name: "example-asset", AssetKind: AssetKindGeneral, MediaType: "image", Model: modelName,
-			Source: dto.PublicAssetSourceExample{Type: "url", URL: "https://cdn.example.com/path/to/image.png"},
-		}
+		requiredFields := []string{"Model", "Name", "AssetType", "URL"}
+		path := assetActionPath("CreateAsset")
+		const sampleURL = "https://cdn.example.com/path/to/image.png"
+		example := dto.PublicAssetActionExample{Model: modelName, Name: "example-asset", AssetType: "Image", URL: sampleURL}
 		source := dto.PublicAssetSourceContract{
 			Type: "url", URLScheme: "https", PublicNetworkOnly: true, Port: 443,
 			MaxURLLength: config.RemoteURLMaxLength, ExpiresAtMinRemainingSeconds: assetMinURLTTLSeconds,
-		}
-		if protocol == dto.AssetUpstreamProtocolFunCloudHosted {
-			// Hosted creation copies the source into platform storage during the
-			// create call, so no Provider fetch window is required from the caller.
-			example.ManagementMode = "platform_hosted"
-			source.ExpiresAtMinRemainingSeconds = 0
-			source.AcceptedContentTypes = dto.PlatformHostedAssetMedia()
-			source.MaxPixels = dto.PublicAssetHostedMaxPixels
-			source.MaxBytes = dto.PublicAssetFunCloudMaxBytes
-			source.RedirectLimit = dto.PublicAssetFunCloudRedirectLimit
-			source.ContentTypeMustMatchMedia = true
 		}
 		if protocol == dto.AssetUpstreamProtocolFunCloudMaterial {
 			source.MaxBytes = dto.PublicAssetFunCloudMaxBytes
@@ -280,8 +276,8 @@ func seedancePublicAssetAPIWithDeclaration(modelName string, protocol dto.AssetU
 				{MediaType: "audio", ContentTypes: []string{"audio/mpeg", "audio/wav", "audio/x-wav"}},
 			}
 		}
-		api.Creation = &dto.PublicAssetCreation{
-			Method: http.MethodPost, Path: "/v1/assets", ContentType: "application/json",
+		api.Creation = &dto.AssetCreation[dto.PublicAssetActionExample]{
+			Method: http.MethodPost, Path: path, ContentType: "application/json",
 			RequiredFields: requiredFields, NameMaxCharacters: dto.PublicAssetNameMaxCharacters,
 			Source: source, Example: example,
 		}
@@ -305,4 +301,12 @@ func publicAssetMedia(realPerson bool, generalGroupRequirement string) []dto.Pub
 
 func publicAPIOperation(operation, method, path string, supported bool) dto.PublicAPIOperation {
 	return dto.PublicAPIOperation{Operation: operation, Method: method, Path: path, Supported: supported}
+}
+
+func assetActionPath(action string) string {
+	return "/?Action=" + action + "&Version=" + dto.AssetActionVersion
+}
+
+func publicAssetAction(operation, action string, supported bool) dto.PublicAPIOperation {
+	return publicAPIOperation(operation, http.MethodPost, assetActionPath(action), supported)
 }

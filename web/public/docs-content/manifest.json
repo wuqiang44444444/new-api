@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contentVersion": "2026-12-20.1",
+  "contentVersion": "2026-12-23.6",
   "defaultLocale": "zh",
   "locales": {
     "zh": {
@@ -259,8 +259,8 @@
               "title": "素材与素材组",
               "slug": "api-reference/assets",
               "file": "zh/api-reference/assets/overview.md",
-              "description": "创建素材和可选素材组，查询模型支持的托管类型并在视频中引用",
-              "keywords": ["AIGC 素材", "素材组", "托管素材", "MP3", "WAV", "MP4"],
+              "description": "对照平台托管库与上游素材库的请求和响应，管理素材与素材组并在视频中引用素材",
+              "keywords": ["AIGC 素材", "素材组", "托管素材", "上游素材库", "真人认证", "MP3", "WAV", "MP4"],
               "assets": []
             }
           ]

@@ -11,14 +11,16 @@ const (
 	PublicAssetGroupUnsupported = "unsupported"
 )
 
-type PublicAssetCreation struct {
+type PublicAssetCreation = AssetCreation[PublicAssetCreateExample]
+
+type AssetCreation[T any] struct {
 	Method            string                    `json:"method"`
 	Path              string                    `json:"path"`
 	ContentType       string                    `json:"content_type"`
 	RequiredFields    []string                  `json:"required_fields"`
 	NameMaxCharacters int                       `json:"name_max_characters"`
 	Source            PublicAssetSourceContract `json:"source"`
-	Example           PublicAssetCreateExample  `json:"example"`
+	Example           T                         `json:"example"`
 }
 
 type PublicAssetSourceContract struct {
@@ -53,4 +55,13 @@ type PublicAssetCreateExample struct {
 type PublicAssetSourceExample struct {
 	Type string `json:"type"`
 	URL  string `json:"url"`
+}
+
+const AssetActionVersion = "2024-01-01"
+
+type PublicAssetActionExample struct {
+	Model     string
+	Name      string
+	AssetType string
+	URL       string
 }

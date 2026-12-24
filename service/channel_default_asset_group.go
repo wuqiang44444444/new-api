@@ -11,7 +11,7 @@ import (
 	assetadapter "github.com/QuantumNous/new-api/relay/channel/task/seedance/assets"
 )
 
-const DefaultAssetGroupName = "aigctokenaigeneraltokenai"
+const DefaultAssetGroupName = "aigctokenaigeneral"
 
 const (
 	defaultAssetGroupPageSize = 100

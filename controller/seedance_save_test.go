@@ -41,7 +41,7 @@ func TestSeedanceSaveDefaultGroupAndReceipt(t *testing.T) {
 				assert.Equal(t, "tdapi", r.URL.Query().Get("provider"))
 				var body struct{ Name string }
 				assert.NoError(t, common.DecodeJson(r.Body, &body))
-				assert.Equal(t, "aigctokenaigeneraltokenai", body.Name)
+				assert.Equal(t, "aigctokenaigeneral", body.Name)
 				w.WriteHeader(409)
 				switch kind {
 				case "existing_id":
@@ -252,7 +252,7 @@ func TestSeedanceSaveReceiptBindsPatchAndReadRevision(t *testing.T) {
 }
 
 func TestSeedanceConcurrentChannelSavesSearchOneTarget(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.Channel{}, &model.Ability{}, &model.ChannelAssetCredential{}, &model.ChannelAssetScopeIdentity{}, &model.ChannelDefaultAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{}, &model.User{}, &model.Log{}, &model.AuditLog{}, &model.SystemTask{}, &model.TaskPlugin{})
+	db, dialect := openTaskDialectDatabase(t, &model.Channel{}, &model.Ability{}, &model.ChannelAssetCredential{}, &model.ChannelAssetScopeIdentity{}, &model.ChannelDefaultAssetGroup{}, &model.UpstreamAssetGroup{}, &model.SeedanceGroupDispatch{}, &model.SeedanceSaveReceipt{}, &model.User{}, &model.Log{}, &model.AuditLog{}, &model.SystemTask{}, &model.TaskPlugin{})
 	previous, oldLog := model.DB, model.LOG_DB
 	oldMain, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	oldMemory, oldRedis := common.MemoryCacheEnabled, common.RedisEnabled
@@ -274,7 +274,7 @@ func TestSeedanceConcurrentChannelSavesSearchOneTarget(t *testing.T) {
 		case "ListAssetGroups":
 			queries.Add(1)
 			if exists.Load() {
-				fmt.Fprint(w, `{"Result":{"Items":[{"Id":"shared","Name":"aigctokenaigeneraltokenai","GroupType":"AIGC"}],"TotalCount":1}}`)
+				fmt.Fprint(w, `{"Result":{"Items":[{"Id":"shared","Name":"aigctokenaigeneral","GroupType":"AIGC"}],"TotalCount":1}}`)
 			} else {
 				fmt.Fprint(w, `{"Result":{"Items":[],"TotalCount":0}}`)
 			}
@@ -340,18 +340,16 @@ func TestSeedanceConcurrentChannelSavesSearchOneTarget(t *testing.T) {
 	assert.Equal(t, "shared", groups[1].ProviderGroupID)
 }
 
-func TestSeedanceAssetDeleteHidesIndexBeforeProvider(t *testing.T) {
+func TestSeedanceDeleteRequiresOwnershipAndRevokesAccess(t *testing.T) {
 	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolNexhinaModelArkV3, "doubao-seedance-2-0-mini-260615")
-	require.NoError(t, fx.db.AutoMigrate(&model.AssetCreationRecord{}, &model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}))
+	require.NoError(t, fx.db.AutoMigrate(&model.UpstreamAsset{}, &model.ChannelDefaultAssetGroup{}, &model.ChannelAssetScopeIdentity{}))
 	var ch model.Channel
 	require.NoError(t, fx.db.First(&ch, fx.channelID).Error)
 	require.NoError(t, fx.db.Create(&model.ChannelAssetScopeIdentity{ChannelID: ch.Id, Identity: "fixture"}).Error)
 	var deletes atomic.Int32
-	var countAtProvider int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "DeleteAsset", r.URL.Query().Get("Action"))
 		deletes.Add(1)
-		assert.NoError(t, fx.db.Model(&model.AssetCreationRecord{}).Where("removed = ?", false).Count(&countAtProvider).Error)
 		fmt.Fprint(w, `{"Result":{}}`)
 	}))
 	defer upstream.Close()
@@ -360,19 +358,16 @@ func TestSeedanceAssetDeleteHidesIndexBeforeProvider(t *testing.T) {
 	require.NoError(t, fx.db.Save(&ch).Error)
 	scope, err := model.ChannelAssetReuseScope(ch.Id)
 	require.NoError(t, err)
-	caller := model.AssetListScope{User: fx.userID, App: 95, Kind: "asset", Domain: scope}
+	const id = "id"
 	ctx := t.Context()
-	require.NoError(t, fx.db.Migrator().DropTable(&model.AssetCreationRecord{}))
-	require.ErrorIs(t, service.DeleteRemoteAsset(service.WithAssetCaller(ctx, 95), "default", fx.userID, "customer-video", "id"), service.ErrAssetLibraryUnavailable)
+	require.NoError(t, fx.db.Migrator().DropTable(&model.UpstreamAsset{}))
+	require.ErrorIs(t, service.UpstreamAssets.DeleteAsset(ctx, "default", fx.userID, "customer-video", id), service.ErrAssetLibraryUnavailable)
 	assert.Zero(t, deletes.Load())
-	require.NoError(t, fx.db.AutoMigrate(&model.AssetCreationRecord{}))
-	require.NoError(t, caller.Observe(ctx, "", model.AssetListItem{ID: "id", Status: "ready"}, false))
-	require.NoError(t, service.DeleteRemoteAsset(service.WithAssetCaller(ctx, 95), "default", fx.userID, "customer-video", "id"))
+	require.NoError(t, fx.db.AutoMigrate(&model.UpstreamAsset{}))
+	require.NoError(t, model.RecordUpstreamAsset(fx.userID, scope, model.AssetSummary{ID: id, MediaType: "image", Status: "ready"}))
+	require.NoError(t, service.UpstreamAssets.DeleteAsset(ctx, "default", fx.userID, "customer-video", id))
+	require.ErrorIs(t, service.UpstreamAssets.DeleteAsset(ctx, "default", fx.userID, "customer-video", id), service.ErrAssetNotFound)
 	assert.EqualValues(t, 1, deletes.Load())
-	assert.Zero(t, countAtProvider)
-	page, err := service.ListAssetRecords(ctx, "default", fx.userID, 95, "customer-video", "asset", "", 10)
-	require.NoError(t, err)
-	assert.Empty(t, page.Data)
 }
 
 func TestSeedanceViduSaveSkipsDefaultGroup(t *testing.T) {

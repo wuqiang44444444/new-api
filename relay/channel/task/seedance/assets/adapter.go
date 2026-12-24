@@ -27,11 +27,14 @@ type GroupRequest struct {
 }
 
 type GroupResult struct {
-	ResourceID string
-	BusinessID string
-	Name       string
-	Status     string
-	RequestID  string
+	CreateTime  string
+	UpdateTime  string
+	Description string
+	ResourceID  string
+	BusinessID  string
+	Name        string
+	Status      string
+	RequestID   string
 }
 
 type AssetRequest struct {
@@ -46,15 +49,21 @@ type AssetRequest struct {
 }
 
 type AssetResult struct {
-	GroupID        string
-	ResourceID     string
-	BusinessID     string
-	ReferenceType  string
-	ReferenceValue string
-	Status         string
-	ErrorCode      string
-	ErrorMessage   string
-	RequestID      string
+	CreateTime        string
+	UpdateTime        string
+	LastInferenceTime string
+	PreviewURL        string // transport only, never copy to a public DTO
+	Name              string
+	MediaType         string
+	GroupID           string
+	ResourceID        string
+	BusinessID        string
+	ReferenceType     string
+	ReferenceValue    string
+	Status            string
+	ErrorCode         string
+	ErrorMessage      string
+	RequestID         string
 }
 
 type VerificationRequest struct {

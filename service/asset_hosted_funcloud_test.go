@@ -275,7 +275,7 @@ func TestValidateFunCloudHostedVideoMediaOwnershipAndFreeze(t *testing.T) {
 	assert.Equal(t, "invalid_video_parameter", taskErr.Code)
 
 	passthrough, passthroughInfo := hostedVideoContext(t, true, "asset://opaque-upstream-id")
-	require.Nil(t, ValidateFunCloudHostedVideoMedia(passthrough, passthroughInfo))
+	require.NotNil(t, ValidateFunCloudHostedVideoMedia(passthrough, passthroughInfo))
 	assert.Empty(t, GetFunCloudHostedMediaFacts(passthrough))
 
 	notHosted, notHostedInfo := hostedVideoContext(t, false, "asset://"+model.FunCloudHostedAssetIDPrefix+"known")

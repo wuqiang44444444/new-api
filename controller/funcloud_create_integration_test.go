@@ -117,8 +117,9 @@ func TestFunCloudCreateRouteCommitsHoldBeforeProviderBytes(t *testing.T) {
 			}))
 			defer server.Close()
 			channel := model.Channel{Id: 8190, Type: constant.ChannelTypeSeedanceLink, Name: "fixture", Key: "provider-fixture-key", BaseURL: &server.URL, Status: common.ChannelStatusEnabled, Models: "customer-funcloud", Group: "default", ModelMapping: common.GetPointer(`{"customer-funcloud":"seedance-2-0"}`)}
-			channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolFunCloudModelArkV3})
+			channel.SetOtherSettings(dto.ChannelOtherSettings{VideoUpstreamProtocol: dto.VideoUpstreamProtocolFunCloudModelArkV3, AssetUpstreamProtocol: dto.AssetUpstreamProtocolFunCloudMaterial})
 			require.NoError(t, db.Create(&channel).Error)
+			setupUpstreamAssetOwner(t, db, channel.Id, user.Id, "opaque-reference")
 			engine := gin.New()
 			engine.POST("/api/v3/contents/generations/tasks", middleware.TokenAuth(), middleware.TaskClientProtocol("modelark_v3"),
 				middleware.TaskCreateResponseContract(), middleware.ModelArkVideoCreateConvert(), middleware.ResolveSeedanceChannel(), RelayTask)

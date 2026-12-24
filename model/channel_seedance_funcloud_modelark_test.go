@@ -25,9 +25,9 @@ func TestFunCloudModelArkSharesExistingMaterialAcrossFourModels(t *testing.T) {
 	for _, name := range channel.GetModels() {
 		api, ok := seedancePublicModelAPI(name, dto.VideoUpstreamProtocolFunCloudModelArkV3, "seedance-2-5", false, dto.AssetUpstreamProtocolFunCloudMaterial, 3600, scope)
 		require.True(t, ok)
-		require.NotNil(t, api.Assets)
+		require.NotNil(t, api.UpstreamAssets)
 		// Equal inputs to the existing asset projection preserve its opaque reuse scope.
-		assert.Equal(t, seedancePublicAssetAPI(name, dto.AssetUpstreamProtocolFunCloudMaterial, 3600, scope), *api.Assets)
+		assert.Equal(t, seedancePublicAssetAPI(name, dto.AssetUpstreamProtocolFunCloudMaterial, 3600, scope), *api.UpstreamAssets)
 	}
 	channel.ModelMapping = common.GetPointer(`{"v3-standard":"seedance-2","v3-fast":"seedance-2-0-fast","v3-mini":"seedance-2-0-mini","v3-next":"seedance-2-5"}`)
 	require.ErrorContains(t, validateSeedancePublishedChannelConfiguration(DB, channel), "mapped Provider model")

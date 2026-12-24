@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -68,16 +69,12 @@ func TestMiniMaxHostedAssetGroupAndUnsupportedOperations(t *testing.T) {
 		c.Set("id", fx.userID)
 		c.Set("token_id", key)
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
-		ListAssetGroups(c)
+		ListHostedAssetGroups(c)
 		require.Equal(t, http.StatusOK, w.Code)
-		var page struct{ Data []model.AssetListItem }
+		var page struct{ Data []model.AssetGroupSummary }
 		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &page))
-		if key == fx.userID {
-			require.Len(t, page.Data, 1)
-			assert.Equal(t, "customer-video", page.Data[0].Model)
-		} else {
-			assert.Empty(t, page.Data)
-		}
+		require.Len(t, page.Data, 1)
+		assert.Equal(t, "example", page.Data[0].Name)
 	}
 	assert.Equal(t, seedanceFundsInitialQuota, fx.userQuota())
 }
@@ -122,6 +119,11 @@ func TestStandardVideoUsesHostedAssetFromAnotherModel(t *testing.T) {
 			require.NoError(t, fx.db.First(&task).Error)
 			require.Len(t, task.PrivateData.HostedMedia, 1)
 			assert.Equal(t, "fhas_cross_model", task.PrivateData.HostedMedia[0].AssetID)
+			record, err := model.GetFunCloudHostedAsset(fx.userID, "fhas_cross_model")
+			require.NoError(t, err)
+			require.NotNil(t, record)
+			assert.Positive(t, record.LastInferenceTime)
+			assert.Equal(t, time.Unix(task.SubmitTime, 0).UnixMicro(), record.LastInferenceTime)
 			snapshot, err := common.Marshal(task.PrivateData)
 			require.NoError(t, err)
 			assert.NotContains(t, string(snapshot), "X-Amz-Signature")

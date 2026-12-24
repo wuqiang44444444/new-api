@@ -16,11 +16,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestJDVerificationToVideo(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+	setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
 	var calls, lookups atomic.Int32
 	ch := jdImageChannel(t, fx, dto.AssetUpstreamProtocolJDCloud, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -80,61 +82,77 @@ func TestJDVerificationToVideo(t *testing.T) {
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{Language: "zh-CN"})
 	})
-	engine.POST("/v1/asset-groups", CreateAssetGroup)
-	engine.GET("/v1/asset-groups/:group_id", GetAssetGroup)
-	engine.POST("/v1/assets", CreateAsset)
-	engine.GET("/v1/assets/:asset_id", GetAsset)
-	request := func(path, body string, status int) string {
+	engine.POST("/", AssetActionResponse, AssetAction)
+	request := func(action, body string, status int) string {
 		t.Helper()
-		method := "GET"
-		if body != "" {
-			method = "POST"
-		}
 		rec := httptest.NewRecorder()
-		engine.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/?Action="+action+"&Version=2024-01-01", strings.NewReader(body)))
 		require.Equal(t, status, rec.Code, rec.Body.String())
 		assert.NotContains(t, rec.Body.String(), "private")
 		assert.NotContains(t, rec.Body.String(), "Visual Face")
 		return rec.Body.String()
 	}
-	const group = `{"name":"me","group_kind":"real_person","model":"customer-video"}`
-	const lookup = "/v1/asset-groups/sample?model=customer-video&verification_session=true"
-	const photo = `{"name":"portrait","model":"customer-video","asset_kind":"real_person","asset_group_id":"person","media_type":"image","source":{"type":"url","url":"https://1.1.1.1/p.jpg"}}`
-	assert.Contains(t, request("/v1/asset-groups", group, 422), "unsupported_asset_operation")
-	request(lookup, "", 422)
-	assert.Contains(t, request("/v1/assets", photo, 422), "unsupported_asset_type")
+	const group = `{"Model":"customer-video"}`
+	const lookup = `{"Model":"customer-video","BytedToken":"sample"}`
+	const photo = `{"Name":"portrait","Model":"customer-video","AssetKind":"RealPerson","GroupId":"person","AssetType":"Image","URL":"https://1.1.1.1/p.jpg"}`
+	assert.Contains(t, request("CreateVisualValidateSession", group, 422), "unsupported_asset_operation")
+	request("GetVisualValidateResult", lookup, 422)
+	assert.Contains(t, request("CreateAsset", photo, 422), "unsupported_asset_type")
 	settings := ch.GetOtherSettings()
 	settings.AssetProvider = "ry"
 	settings.AssetVerificationMode = dto.AssetVerificationH5Redirect
 	ch.SetOtherSettings(settings)
 	require.NoError(t, fx.db.Save(ch).Error)
-	request("/v1/asset-groups", group, 400)
-	request("/v1/asset-groups", strings.TrimSuffix(group, "}")+`,"redirect_url":"http://client.example"}`, 400)
-	request("/v1/assets", strings.Replace(photo, `"image"`, `"video"`, 1), 422)
-	request("/v1/assets", strings.Replace(photo, `"asset_group_id":"person"`, `"asset_group_id":" "`, 1), 400)
+	request("CreateVisualValidateSession", group, 400)
+	request("CreateVisualValidateSession", strings.TrimSuffix(group, "}")+`,"CallbackURL":"http://client.example"}`, 400)
+	request("CreateAsset", strings.Replace(photo, "Image", "Video", 1), 422)
+	request("CreateAsset", strings.Replace(photo, `"GroupId":"person"`, `"GroupId":" "`, 1), 400)
 	assert.Zero(t, calls.Load())
-	created := request("/v1/asset-groups", strings.TrimSuffix(group, "}")+`,"redirect_url":"https://client.example/return"}`, 201)
-	assert.JSONEq(t, `{"object":"asset_group_verification","id":"sample","model":"customer-video","status":"processing","verification_url":"https://verify.example/start"}`, created)
+	created := request("CreateVisualValidateSession", strings.TrimSuffix(group, "}")+`,"CallbackURL":"https://client.example/return"}`, 200)
+	assert.JSONEq(t, `{"BytedToken":"sample","H5Link":"https://verify.example/start"}`, gjson.Get(created, "Result").Raw)
+	assert.Zero(t, gjson.Get(request("ListAssetGroups", group, 200), "Result.TotalCount").Int())
+	other := jdAssetTestRouter(fx.userID + 1)
+	rec := httptest.NewRecorder()
+	other.ServeHTTP(rec, httptest.NewRequest("POST", "/?Action=GetVisualValidateResult&Version=2024-01-01", strings.NewReader(lookup)))
+	require.Equal(t, 404, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "sample")
+	request("CreateAsset", photo, 404)
 	for range 2 {
-		early := request(lookup, "", 400)
+		early := request("GetVisualValidateResult", lookup, 400)
 		assert.Contains(t, early, "verification_session_unavailable")
 		assert.Contains(t, early, "保留原会话")
-		assert.NotContains(t, early, "group_id")
+		assert.NotContains(t, early, "GroupId")
 	}
-	assert.Contains(t, request(lookup, "", 502), "asset_upstream_error")
-	assert.JSONEq(t, `{"object":"asset_group_verification","id":"sample","model":"customer-video","status":"ready","group_id":"person"}`, request(lookup, "", 200))
-	assert.Contains(t, request("/v1/assets", photo, 201), `"status":"processing"`)
-	assert.Contains(t, request("/v1/assets/photo?model=customer-video", "", 200), `"reference":"asset://photo"`)
+	assert.Contains(t, request("GetVisualValidateResult", lookup, 502), "asset_upstream_error")
+	assert.JSONEq(t, `{"GroupId":"person","Status":"Active"}`, gjson.Get(request("GetVisualValidateResult", lookup, 200), "Result").Raw)
+	listed := request("ListAssetGroups", `{"Model":"customer-video","GroupType":"RealPerson"}`, 200)
+	assert.EqualValues(t, 1, gjson.Get(listed, "Result.TotalCount").Int())
+	assert.Equal(t, "person", gjson.Get(listed, "Result.Items.0.Id").String())
+	assert.Equal(t, "LivenessFace", gjson.Get(listed, "Result.Items.0.GroupType").String())
+	assert.NotContains(t, listed, "sample")
+	assert.NotContains(t, listed, "H5Link")
+	request("CreateAsset", strings.Replace(photo, "RealPerson", "General", 1), 404)
+	assert.Contains(t, request("CreateAsset", photo, 200), `"Id":"photo"`)
+	const queryPhoto = `{"Model":"customer-video","Id":"photo"}`
+	assert.Contains(t, request("GetAsset", queryPhoto, 200), `"Reference":"asset://photo"`)
 	var count int64
 	require.NoError(t, fx.db.Model(&model.TaskCreateAttempt{}).Count(&count).Error)
 	assert.Zero(t, count)
 	settings.AssetVerificationMode = dto.AssetVerificationNone
 	ch.SetOtherSettings(settings)
 	require.NoError(t, fx.db.Save(ch).Error)
-	request(lookup, "", 422)
-	assert.Contains(t, request("/v1/assets/photo?model=customer-video", "", 200), "asset://photo")
+	request("GetVisualValidateResult", lookup, 422)
+	assert.Contains(t, request("GetAsset", queryPhoto, 200), "asset://photo")
 	video := jdVideoRequest(fx, http.MethodPost, jdVideoTasks, `{"model":"customer-video","duration":4,"content":[{"type":"image_url","role":"reference_image","image_url":{"url":"asset://photo"}},{"type":"text","text":"walk"}]}`)
 	require.Equal(t, 200, video.Code, video.Body.String())
+	assert.EqualValues(t, 9, calls.Load())
+	settings.AssetVerificationMode = dto.AssetVerificationH5Redirect
+	ch.SetOtherSettings(settings)
+	require.NoError(t, fx.db.Save(ch).Error)
+	require.NoError(t, fx.db.Model(&model.ChannelAssetScopeIdentity{}).Where("channel_id = ?", ch.Id).Update("identity", "new-tenant").Error)
+	request("GetVisualValidateResult", lookup, 404)
+	request("CreateAsset", photo, 404)
+	assert.Zero(t, gjson.Get(request("ListAssetGroups", group, 200), "Result.TotalCount").Int())
 	assert.EqualValues(t, 9, calls.Load())
 }
 
@@ -171,6 +189,7 @@ func TestCopyChannelClearsAssetVerification(t *testing.T) {
 func TestVerificationPublicErrors(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-ry")
+	setupUpstreamAssetOwner(t, fx.db, fx.channelID, fx.userID)
 	var calls atomic.Int32
 	ch := jdImageChannel(t, fx, dto.AssetUpstreamProtocolJDCloud, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -196,6 +215,8 @@ func TestVerificationPublicErrors(t *testing.T) {
 			fmt.Fprint(w, `{"Result":{"GroupId":"  "}}`)
 		case "conflict":
 			fmt.Fprint(w, `{"Result":{"GroupId":"g","Status":"Failed"}}`)
+		case "echo":
+			fmt.Fprint(w, `{"Result":{"GroupId":" echo ","Status":"Active"}}`)
 		case "mismatch":
 			fmt.Fprint(w, `{"Result":{"GroupId":"g","BytedToken":"different-session"}}`)
 		case "pending":
@@ -209,6 +230,8 @@ func TestVerificationPublicErrors(t *testing.T) {
 	settings.AssetVerificationMode = dto.AssetVerificationH5NoRedirect
 	ch.SetOtherSettings(settings)
 	require.NoError(t, fx.db.Save(ch).Error)
+	scope, err := model.ChannelAssetReuseScope(ch.Id)
+	require.NoError(t, err)
 	for i, tc := range []struct {
 		id          string
 		status      int
@@ -221,21 +244,23 @@ func TestVerificationPublicErrors(t *testing.T) {
 		{"broken", 502, "asset_upstream_error", ""},
 		{"conflict", 502, "asset_upstream_error", ""},
 		{"mismatch", 502, "asset_upstream_error", ""},
-		{"pending", 200, `"status":"processing"`, ""},
-		{"failed", 200, `"status":"failed"`, ""},
+		{"echo", 502, "asset_upstream_error", ""},
+		{"pending", 200, `"Status":"Processing"`, ""},
+		{"failed", 200, `"Status":"Failed"`, ""},
 	} {
+		require.NoError(t, model.RecordAssetVerificationOwner(fx.userID, scope, tc.id))
 		rec := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(rec)
-		c.Set("id", fx.userID)
-		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
-		common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{Language: "zh-CN"})
-		c.Params = gin.Params{{Key: "group_id", Value: tc.id}}
-		c.Request = httptest.NewRequest("GET", "/v1/asset-groups/"+tc.id+"?model=customer-video&verification_session=true", nil)
-		GetAssetGroup(c)
+		engine := gin.New()
+		engine.POST("/", func(c *gin.Context) {
+			c.Set("id", fx.userID)
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+			common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{Language: "zh-CN"})
+		}, AssetActionResponse, AssetAction)
+		engine.ServeHTTP(rec, httptest.NewRequest("POST", "/?Action=GetVisualValidateResult&Version=2024-01-01", strings.NewReader(fmt.Sprintf(`{"Model":"customer-video","BytedToken":%q}`, tc.id))))
 		require.Equal(t, tc.status, rec.Code)
 		assert.Contains(t, rec.Body.String(), tc.code)
 		assert.NotContains(t, rec.Body.String(), "private")
-		assert.NotContains(t, rec.Body.String(), "group_id")
+		assert.NotContains(t, rec.Body.String(), "GroupId")
 		assert.NotContains(t, rec.Body.String(), "C400999")
 		assert.NotContains(t, rec.Body.String(), "different-session")
 		assert.Empty(t, rec.Header().Get("Private-Header"))

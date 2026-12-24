@@ -18,11 +18,14 @@ import (
 func TestSeedanceConfigurationNativeStorageContract(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "configuration.db")), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	previousDB, previousType := DB, common.MainDatabaseType()
 	DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	t.Cleanup(func() { DB = previousDB; common.SetMainDatabaseType(previousType) })
-	require.NoError(t, db.AutoMigrate(&Channel{}, &TaskPlugin{}, &ChannelAssetCredential{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &TaskPlugin{}, &ChannelAssetCredential{}, &SystemTask{}))
 	assert.False(t, db.Migrator().HasColumn(&Channel{}, "seedance_plugin_version"))
 	candidate := func(version, providerModel string) TaskPlugin {
 		source := fmt.Sprintf(`export const meta = {apiVersion:2,key:"seedance-link",name:"Test",version:%q,author:{name:"test"},seedanceProtocols:["feicai_videos_v1"],channelConfiguration:{videos:[{protocol:"feicai_videos_v1",label:"Video",models:[%q],modelMetadata:{%q:{minDuration:4,maxDuration:15}},assetProtocols:["none"],defaultAssetProtocol:"none"}],assets:[{protocol:"none",label:"None",groupPolicy:"none",credential:"none"}]}}; export const seedance={feicai_videos_v1:{buildCreate(){},parseCreateResponse(){},parseTaskObservation(){}}};`, version, providerModel, providerModel)

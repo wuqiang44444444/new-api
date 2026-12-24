@@ -22,13 +22,20 @@ type UpdateAssetRequest struct {
 }
 
 type AssetResponse struct {
-	Object    string `json:"object"`
-	ID        string `json:"id"`
-	Model     string `json:"model"`
-	Reference string `json:"reference,omitempty"`
-	Status    string `json:"status"`
-	ErrorCode string `json:"error_code,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Name              string `json:"name,omitempty"`
+	MediaType         string `json:"media_type,omitempty"`
+	ProjectName       string `json:"project_name,omitempty"`
+	CreateTime        string `json:"create_time,omitempty"`
+	UpdateTime        string `json:"update_time,omitempty"`
+	LastInferenceTime string `json:"last_inference_time,omitempty"`
+	URL               string `json:"url,omitempty"`
+	Object            string `json:"object"`
+	ID                string `json:"id"`
+	Model             string `json:"model"`
+	Reference         string `json:"reference,omitempty"`
+	Status            string `json:"status"`
+	ErrorCode         string `json:"error_code,omitempty"`
+	Error             string `json:"error,omitempty"`
 
 	AssetGroupID string `json:"asset_group_id,omitempty"`
 }
@@ -43,6 +50,12 @@ type CreateAssetGroupRequest struct {
 }
 
 type AssetGroupResponse struct {
+	Name            string `json:"name,omitempty"`
+	Description     string `json:"description,omitempty"`
+	GroupKind       string `json:"group_kind,omitempty"`
+	ProjectName     string `json:"project_name,omitempty"`
+	CreateTime      string `json:"create_time,omitempty"`
+	UpdateTime      string `json:"update_time,omitempty"`
 	Object          string `json:"object"`
 	ID              string `json:"id"`
 	Model           string `json:"model"`

@@ -137,11 +137,11 @@ describe('Vidu channel administration', () => {
       })
       expect(selector).toHaveTextContent('Vidu')
       const assetSelector = screen.getByRole('radiogroup', {
-        name: 'Asset library management',
+        name: 'Upstream Asset Library',
       })
       const options = within(assetSelector).getAllByRole('radio')
       expect(options).toHaveLength(1)
-      expect(options[0]).toHaveAccessibleName('Platform Hosted Asset Library')
+      expect(options[0]).toHaveAccessibleName('Disabled')
       expect(options[0]).toBeChecked()
       await userEvent.click(options[0])
       await userEvent.click(screen.getByRole('button', { name: 'Save' }))

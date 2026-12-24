@@ -12,7 +12,7 @@ import (
 // FunCloud 托管素材（funcloud_material_hosted）是已登记素材协议对应的平台
 // 持久化事实：素材组只是官方素材流程所需的组织关系，素材对象保存在本站
 // 私有对象存储中。按部署决策，托管素材组和素材仅按 user_id 隔离与共享
-// （同账号所有 API Key 共享）；仅列表按创建 Key 过滤，不绑定 Channel 或 FunCloud
+// （同账号所有 API Key 共享）；不绑定创建时的 API Key、Channel 或 FunCloud
 // 上游账号，上游凭据轮换不影响已保存素材。
 
 const (
@@ -29,31 +29,30 @@ const (
 )
 
 type FunCloudHostedAssetGroup struct {
-	CreatorAppID *int   `json:"-" gorm:"index"`
-	ID           string `json:"id" gorm:"type:varchar(64);primaryKey"`
-	UserID       int    `json:"user_id" gorm:"index;not null;autoIncrement:false"`
-	Model        string `json:"model" gorm:"type:varchar(255);not null"`
-	Name         string `json:"name" gorm:"type:varchar(255);not null"`
-	Description  string `json:"description" gorm:"type:varchar(512)"`
-	CreatedAt    int64  `json:"created_at" gorm:"bigint;not null"`
-	UpdatedAt    int64  `json:"updated_at" gorm:"bigint;not null"`
+	ID          string `json:"id" gorm:"type:varchar(64);primaryKey"`
+	UserID      int    `json:"user_id" gorm:"index;not null;autoIncrement:false"`
+	Model       string `json:"model" gorm:"type:varchar(255);not null"`
+	Name        string `json:"name" gorm:"type:varchar(255);not null"`
+	Description string `json:"description" gorm:"type:varchar(512)"`
+	CreatedAt   int64  `json:"created_at" gorm:"bigint;not null"`
+	UpdatedAt   int64  `json:"updated_at" gorm:"bigint;not null"`
 }
 
 type FunCloudHostedAsset struct {
-	CreatorAppID    *int                          `json:"-" gorm:"index"`
-	ID              string                        `json:"id" gorm:"type:varchar(64);primaryKey"`
-	UserID          int                           `json:"user_id" gorm:"index;not null;autoIncrement:false"`
-	GroupID         string                        `json:"group_id" gorm:"type:varchar(64);index"`
-	Model           string                        `json:"model" gorm:"type:varchar(255);not null"`
-	Name            string                        `json:"name" gorm:"type:varchar(255);not null"`
-	ObjectKey       string                        `json:"object_key" gorm:"type:varchar(512);not null"`
-	StorageLocation FunCloudHostedStorageLocation `json:"storage_location" gorm:"embedded;embeddedPrefix:storage_"`
-	MediaType       string                        `json:"media_type" gorm:"type:varchar(16);not null;default:image"`
-	MimeType        string                        `json:"mime_type" gorm:"type:varchar(127);not null"`
-	SizeBytes       int64                         `json:"size_bytes" gorm:"bigint;not null"`
-	Status          string                        `json:"status" gorm:"type:varchar(31);not null;index"`
-	CreatedAt       int64                         `json:"created_at" gorm:"bigint;not null"`
-	UpdatedAt       int64                         `json:"updated_at" gorm:"bigint;not null"`
+	LastInferenceTime int64                         `json:"-" gorm:"type:bigint"`
+	ID                string                        `json:"id" gorm:"type:varchar(64);primaryKey"`
+	UserID            int                           `json:"user_id" gorm:"index;not null;autoIncrement:false"`
+	GroupID           string                        `json:"group_id" gorm:"type:varchar(64);index"`
+	Model             string                        `json:"model" gorm:"type:varchar(255);not null"`
+	Name              string                        `json:"name" gorm:"type:varchar(255);not null"`
+	ObjectKey         string                        `json:"object_key" gorm:"type:varchar(512);not null"`
+	StorageLocation   FunCloudHostedStorageLocation `json:"storage_location" gorm:"embedded;embeddedPrefix:storage_"`
+	MediaType         string                        `json:"media_type" gorm:"type:varchar(16);not null;default:image"`
+	MimeType          string                        `json:"mime_type" gorm:"type:varchar(127);not null"`
+	SizeBytes         int64                         `json:"size_bytes" gorm:"bigint;not null"`
+	Status            string                        `json:"status" gorm:"type:varchar(31);not null;index"`
+	CreatedAt         int64                         `json:"created_at" gorm:"bigint;not null"`
+	UpdatedAt         int64                         `json:"updated_at" gorm:"bigint;not null"`
 }
 
 // Object location excludes credentials and survives credential rotation. An

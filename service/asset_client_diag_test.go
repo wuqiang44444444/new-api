@@ -226,6 +226,9 @@ func TestAssetBusinessFailuresRetainResolvedContext(t *testing.T) {
 	db := withAssetGroupPolicyDB(t)
 	require.NoError(t, db.AutoMigrate(&model.ChannelAssetScopeIdentity{}))
 	channel := createMoxingAssetPolicyChannel(t, db, "https://provider.invalid")
+	scope, scopeErr := model.ChannelAssetReuseScope(channel.Id)
+	require.NoError(t, scopeErr)
+	require.NoError(t, model.RecordUpstreamAsset(7, scope, model.AssetSummary{ID: "opaque-secret", Status: "ready"}))
 	providerCalls := 0
 	withAssetPolicyHTTPClient(t, func(*http.Request) (*http.Response, error) {
 		providerCalls++
@@ -238,15 +241,15 @@ func TestAssetBusinessFailuresRetainResolvedContext(t *testing.T) {
 		resolved     bool
 	}{
 		{"model missing", "model_not_found", ErrAssetModelNotFound, func(ctx context.Context) error {
-			_, err := GetRemoteAsset(ctx, "default", 7, "missing-model", "opaque-secret")
+			_, err := UpstreamAssets.GetAsset(ctx, "default", 7, "missing-model", "opaque-secret")
 			return err
 		}, false},
 		{"default group missing", "default_asset_group_not_configured", ErrDefaultAssetGroupNotConfigured, func(ctx context.Context) error {
-			_, err := CreateRemoteAsset(ctx, "default", 7, generalAssetPolicyRequest(""))
+			_, err := UpstreamAssets.CreateAsset(ctx, "default", 7, generalAssetPolicyRequest(""))
 			return err
 		}, true},
 		{"upstream not found", "resource_not_found", ErrAssetNotFound, func(ctx context.Context) error {
-			_, err := GetRemoteAsset(ctx, "default", 7, "customer-model", "opaque-secret")
+			_, err := UpstreamAssets.GetAsset(ctx, "default", 7, "customer-model", "opaque-secret")
 			return err
 		}, true},
 	} {
@@ -292,6 +295,9 @@ func TestAssetBusinessFailuresRetainResolvedContext(t *testing.T) {
 func TestNormalizeAssetAdapterErrorAttachesUpstreamDiagEvent(t *testing.T) {
 	db := withAssetGroupPolicyDB(t)
 	channel := createMoxingAssetPolicyChannel(t, db, "https://provider.invalid")
+	scope, scopeErr := model.ChannelAssetReuseScope(channel.Id)
+	require.NoError(t, scopeErr)
+	require.NoError(t, model.RecordUpstreamAsset(7, scope, model.AssetSummary{ID: "opaque-secret", Status: "ready"}))
 
 	scenarios := []struct {
 		name         string
@@ -329,7 +335,7 @@ func TestNormalizeAssetAdapterErrorAttachesUpstreamDiagEvent(t *testing.T) {
 			engine := gin.New()
 			engine.POST("/v1/assets", logtest.New(t).Middleware(), func(c *gin.Context) {
 				clienterrlog.MarkAuthPassed(c, clienterrlog.AuthSourceAPIToken)
-				_, gotErr = GetRemoteAsset(c.Request.Context(), "default", 7, "customer-model", "opaque-secret")
+				_, gotErr = UpstreamAssets.GetAsset(c.Request.Context(), "default", 7, "customer-model", "opaque-secret")
 				report, _ = clienterrlog.PeekReport(c.Request.Context())
 				c.Status(http.StatusBadGateway)
 			})
