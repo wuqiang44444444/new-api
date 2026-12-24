@@ -56,29 +56,40 @@ func (row *UpstreamAsset) bindVideoReference(tx *gorm.DB, referenceID string) er
 
 // A late provider response must not grant video access after deletion.
 func ConfirmUpstreamAssetReference(userID int, scope, id, referenceID string) error {
+	return ConfirmUpstreamAssetDetails(userID, scope, id, referenceID, AssetSummary{})
+}
+
+func ConfirmUpstreamAssetDetails(userID int, scope, id, referenceID string, item AssetSummary) error {
+	item.Status = "ready"
 	return assetCatalogDB().Transaction(func(tx *gorm.DB) error {
 		var row UpstreamAsset
 		result := lockForUpdate(tx).Where("scope_id = ? AND user_id = ? AND scope = ? AND reference_parent IS NULL AND status <> ?", assetRecordKey(scope, id), userID, scope, "deleted").Limit(1).Find(&row)
 		if result.Error != nil {
 			return result.Error
 		}
-		if result.RowsAffected != 1 {
+		if result.RowsAffected != 1 || (item.ProviderUpdateTime > 0 && row.ProviderUpdateTime > item.ProviderUpdateTime) {
 			return ErrAssetReferenceConflict
 		}
 		if err := row.bindVideoReference(tx, referenceID); err != nil {
 			return err
 		}
-		return tx.Model(&row).Where("status <> ?", "deleted").Update("status", "ready").Error
+		return tx.Model(&row).Where("status <> ?", "deleted").Updates(item.detailUpdates()).Error
 	})
 }
 
 // Authorize the whole request on the selected connection. No remote operation
 // runs while the channel is locked. Keys are opaque and byte-exact.
 func (channel *Channel) OwnsVideoReferences(ctx context.Context, userID int, refs map[string]string) (bool, error) {
+	keys, err := channel.AuthorizedVideoAssetKeys(ctx, userID, refs)
+	return len(keys) > 0 && err == nil, err
+}
+
+// Return only the immutable, scope-specific parent keys for an accepted request.
+func (channel *Channel) AuthorizedVideoAssetKeys(ctx context.Context, userID int, refs map[string]string) ([]string, error) {
 	if userID <= 0 || channel.Id <= 0 || len(refs) == 0 {
-		return false, nil
+		return nil, nil
 	}
-	allowed := false
+	var keysForUse []string
 	err := assetCatalogDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := channel.lockAssetGroupTenant(tx); err != nil {
 			return err
@@ -101,9 +112,9 @@ func (channel *Channel) OwnsVideoReferences(ctx context.Context, userID int, ref
 			Where("user_id = ? AND scope = ? AND reference_parent IS NULL AND status <> ?", userID, scope, "deleted")
 		aliases := tx.Model(&UpstreamAsset{}).Select("scope_id", "reference_parent").
 			Where("user_id = ? AND scope = ? AND reference_parent IS NOT NULL", userID, scope)
-		var owned []UpstreamAsset
+		var owned []struct{ ScopeID, ParentKey, MediaType string }
 		if err := tx.Table("(?) AS a", parents).
-			Select("COALESCE(v.scope_id, a.scope_id) AS scope_id, a.media_type").
+			Select("COALESCE(v.scope_id, a.scope_id) AS scope_id, a.scope_id AS parent_key, a.media_type").
 			Joins("LEFT JOIN (?) AS v ON v.reference_parent = a.scope_id", aliases).
 			Where("(a.scope_id IN ? AND v.scope_id IS NULL) OR v.scope_id IN ?", keys, keys).
 			Find(&owned).Error; err != nil {
@@ -117,8 +128,10 @@ func (channel *Channel) OwnsVideoReferences(ctx context.Context, userID int, ref
 				return nil
 			}
 		}
-		allowed = true
+		for _, a := range owned {
+			keysForUse = append(keysForUse, a.ParentKey)
+		}
 		return nil
 	})
-	return allowed, err
+	return keysForUse, err
 }

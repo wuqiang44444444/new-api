@@ -49,14 +49,14 @@ func TestAssetActionJDCloud(t *testing.T) {
 			fmt.Fprint(w, `{"Result":{"Id":" group "}}`)
 		case "/v1/asset/GetAssetGroup":
 			assert.Equal(t, map[string]string{"Id": " group "}, body)
-			fmt.Fprint(w, `{"Result":{"Id":" group ","ProjectName":"private"}}`)
+			fmt.Fprint(w, `{"Result":{"Id":" group ","ProjectName":"private","CreateTime":"2026-12-01T08:02:03+08:00","UpdateTime":"2026-12-05T10:00:00.123456Z"}}`)
 		case "/v1/asset/CreateAsset":
 			assert.Equal(t, map[string]string{"Name": "test", "AssetType": "Image", "GroupId": " group ", "URL": "https://1.1.1.1/first.png"}, body)
-			fmt.Fprint(w, `{"Result":{"Id":"created"}}`)
+			fmt.Fprint(w, `{"Result":{"Id":"created","CreateTime":123,"UpdateTime":false}}`)
 		case "/v1/asset/GetAsset":
 			switch body["Id"] {
 			case "created":
-				fmt.Fprint(w, `{"Result":{"Id":"activated","Status":"Active","GroupId":" group ","URL":"private","ProjectName":"private"}}`)
+				fmt.Fprint(w, `{"Result":{"Id":"activated","Status":"Active","GroupId":" group ","URL":"private","ProjectName":"private","CreateTime":"2026-12-04T09:00:00Z","UpdateTime":"2026-12-05T10:00:00.123456Z","LastInferenceTime":"2026-12-05T10:30:00Z"}}`)
 			case "pending":
 				fmt.Fprint(w, `{"Result":{"Id":"pending","Status":"Processing"}}`)
 			case "failed":
@@ -84,11 +84,11 @@ func TestAssetActionJDCloud(t *testing.T) {
 	engine.POST("/", AssetActionResponse, AssetAction)
 	for _, tc := range []struct{ action, body, result string }{
 		{"CreateAssetGroup", `{"Model":"customer-video","Name":"demo","Description":"test","GroupType":"AIGC"}`, `{"Id":" group "}`},
-		{"GetAssetGroup", `{"Model":"customer-video","Id":" group "}`, `{"Id":" group "}`},
+		{"GetAssetGroup", `{"Model":"customer-video","Id":" group "}`, `{"Id":" group ","Name":"demo","Description":"test","ProjectName":"default","GroupType":"AIGC","CreateTime":"2026-12-01T00:02:03Z","UpdateTime":"2026-12-05T10:00:00.123456Z"}`},
 		{"CreateAsset", `{"Model":"customer-video","Name":"test","AssetType":"Image","GroupId":" group ","URL":"https://1.1.1.1/first.png"}`, `{"Id":"created"}`},
-		{"GetAsset", `{"Model":"customer-video","Id":"created"}`, `{"Id":"activated","GroupId":" group ","Status":"Active","Reference":"asset://activated"}`},
-		{"GetAsset", `{"Model":"customer-video","Id":"pending"}`, `{"Id":"pending","Status":"Processing"}`},
-		{"GetAsset", `{"Model":"customer-video","Id":"failed"}`, `{"Id":"failed","Status":"Failed","Error":{"Code":"upstream_asset_failed","Message":"asset operation failed"}}`},
+		{"GetAsset", `{"Model":"customer-video","Id":"created"}`, `{"Id":"activated","Name":"test","AssetType":"Image","ProjectName":"default","CreateTime":"2026-12-04T09:00:00Z","UpdateTime":"2026-12-05T10:00:00.123456Z","LastInferenceTime":"2026-12-05T10:30:00Z","GroupId":" group ","Status":"Active","Reference":"asset://activated"}`},
+		{"GetAsset", `{"Model":"customer-video","Id":"pending"}`, `{"Id":"pending","Name":"sample","AssetType":"Image","ProjectName":"default","Status":"Processing"}`},
+		{"GetAsset", `{"Model":"customer-video","Id":"failed"}`, `{"Id":"failed","Name":"sample","AssetType":"Image","ProjectName":"default","Status":"Failed","Error":{"Code":"upstream_asset_failed","Message":"asset operation failed"}}`},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/?Action="+tc.action+"&Version=2024-01-01", strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -115,6 +115,16 @@ func TestAssetActionJDCloud(t *testing.T) {
 	require.Equal(t, 200, list.Code)
 	assert.Contains(t, list.Body.String(), `"Id":"created"`)
 	assert.NotContains(t, list.Body.String(), "activated")
+	assert.NotContains(t, list.Body.String(), `"URL"`)
+	assert.Contains(t, list.Body.String(), `"CreateTime":"2026-12-04T09:00:00Z"`)
+	assert.Contains(t, list.Body.String(), `"UpdateTime":"2026-12-05T10:00:00.123456Z"`)
+	assert.Contains(t, list.Body.String(), `"LastInferenceTime":"2026-12-05T10:30:00Z"`)
+	groups := httptest.NewRecorder()
+	engine.ServeHTTP(groups, httptest.NewRequest("POST", "/?Action=ListAssetGroups&Version=2024-01-01", strings.NewReader(`{"Model":"customer-video"}`)))
+	require.Equal(t, http.StatusOK, groups.Code)
+	assert.Contains(t, groups.Body.String(), `"CreateTime":"2026-12-01T00:02:03Z"`)
+	assert.Contains(t, groups.Body.String(), `"UpdateTime":"2026-12-05T10:00:00.123456Z"`)
+	assert.NotContains(t, groups.Body.String(), "private")
 	lookup := func(id string, status int) {
 		t.Helper()
 		res := httptest.NewRecorder()

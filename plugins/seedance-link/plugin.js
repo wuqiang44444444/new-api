@@ -562,7 +562,7 @@ export const meta = {
     en: "Seedance Link southbound protocol adapters",
     zh: "Seedance Link 南向协议适配",
   },
-  version: "1.12.0",
+  version: "1.13.0",
   author: { name: "yuan-gateway" },
   seedanceProtocols: [
     "vidu_modelark_v3",
@@ -1464,6 +1464,15 @@ function parseOfficialAssetResponse(input, raw = JSON.parse(input.body)) {
     case "get_asset":
     case "update_asset": {
       const asset = officialAssetResult(item);
+      if (!input.request?.videoImage && input.operation !== "update_asset") {
+        asset.CreateTime = typeof item.CreateTime === "string" ? item.CreateTime : "";
+        asset.UpdateTime = typeof item.UpdateTime === "string" ? item.UpdateTime : "";
+        asset.LastInferenceTime = typeof item.LastInferenceTime === "string" ? item.LastInferenceTime : "";
+        if (input.operation === "get_asset" && asset.Status === "active") {
+          if (typeof item.URL === "string") asset.PreviewURL = item.URL;
+        }
+        if (asset.Status === "failed" && !asset.ErrorCode && typeof item.Error?.Code === "string") asset.ErrorCode = item.Error.Code;
+      }
       if (input.operation === "update_asset" && !asset.ResourceID) {
         asset.ResourceID = input.request.id;
         asset.BusinessID = input.request.id;
@@ -1473,7 +1482,11 @@ function parseOfficialAssetResponse(input, raw = JSON.parse(input.body)) {
     }
     case "create_group":
     case "get_group":
-      return { result: officialGroupResult(item) };
+      return { result: {
+        ...officialGroupResult(item),
+        CreateTime: typeof item.CreateTime === "string" ? item.CreateTime : "",
+        UpdateTime: typeof item.UpdateTime === "string" ? item.UpdateTime : "",
+      } };
     case "list_assets":
     case "list_groups": {
       if (item.Items != null && !Array.isArray(item.Items)) throw new Error("invalid asset list response");

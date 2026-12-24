@@ -25,9 +25,9 @@ func ParseAssetActionQuery(raw string) (string, []string) {
 	case "CreateAsset":
 		return action, []string{"Model", "Name", "GroupId", "AssetType", "URL", "AssetKind"}
 	case "ListAssetGroups":
-		return action, []string{"Model", "PageNumber", "PageSize", "Name", "GroupType"}
+		return action, []string{"Model", "PageNumber", "PageSize", "Name", "GroupType", "Filter", "MaxResults", "SortBy", "SortOrder", "ProjectName"}
 	case "ListAssets":
-		return action, []string{"Model", "PageNumber", "PageSize", "Name", "GroupId", "AssetType", "Status"}
+		return action, []string{"Model", "PageNumber", "PageSize", "Name", "GroupId", "AssetType", "Status", "Filter", "MaxResults", "SortBy", "SortOrder", "ProjectName"}
 	case "UpdateAsset":
 		return action, []string{"Model", "Id", "Name"}
 	case "CreateVisualValidateSession":

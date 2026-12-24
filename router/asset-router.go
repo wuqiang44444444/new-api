@@ -9,6 +9,9 @@ import (
 func SetAssetRouter(router *gin.Engine) {
 	router.POST("/", middleware.RouteTag("asset"), controller.AssetActionResponse, middleware.ModelTokenAuth(), controller.AssetAction)
 
+	router.GET("/v1/asset-preview", middleware.RouteTag("asset"), controller.AssetPreview)
+	router.HEAD("/v1/asset-preview", middleware.RouteTag("asset"), controller.AssetPreview)
+
 	assets := router.Group("/v1")
 	assets.Use(middleware.RouteTag("asset"), middleware.ModelTokenAuth())
 	{

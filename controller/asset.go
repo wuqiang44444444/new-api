@@ -66,6 +66,9 @@ func GetAsset(c *gin.Context) {
 		writeAssetServiceError(c, err)
 		return
 	}
+	if response.URL != "" {
+		c.Header("Cache-Control", "private, no-store")
+	}
 	c.JSON(http.StatusOK, response)
 }
 

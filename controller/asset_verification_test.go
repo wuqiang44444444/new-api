@@ -128,6 +128,7 @@ func TestJDVerificationToVideo(t *testing.T) {
 	listed := request("ListAssetGroups", `{"Model":"customer-video","GroupType":"RealPerson"}`, 200)
 	assert.EqualValues(t, 1, gjson.Get(listed, "Result.TotalCount").Int())
 	assert.Equal(t, "person", gjson.Get(listed, "Result.Items.0.Id").String())
+	assert.Equal(t, "LivenessFace", gjson.Get(listed, "Result.Items.0.GroupType").String())
 	assert.NotContains(t, listed, "sample")
 	assert.NotContains(t, listed, "H5Link")
 	request("CreateAsset", strings.Replace(photo, "RealPerson", "General", 1), 404)

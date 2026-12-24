@@ -94,7 +94,11 @@ func (a *funCloudHostedMaterialAdapter) GetGroup(_ context.Context, resourceID s
 	if record == nil {
 		return assetadapter.GroupResult{}, assetadapter.ErrAssetResourceNotFound
 	}
-	return assetadapter.GroupResult{ResourceID: record.ID, BusinessID: record.ID, Name: record.Name, Status: "active"}, nil
+	return assetadapter.GroupResult{
+		ResourceID: record.ID, BusinessID: record.ID, Status: "active",
+		Name: record.Name, Description: record.Description,
+		CreateTime: hostedAssetTimestamp(record.CreatedAt), UpdateTime: hostedAssetTimestamp(record.UpdatedAt),
+	}, nil
 }
 
 // CreateAsset 校验显式素材组归属（跨用户组一律按不存在处理），把源文件
@@ -223,7 +227,11 @@ func (a *funCloudHostedMaterialAdapter) GetAsset(ctx context.Context, resourceID
 	if err := validateFunCloudHostedObject(ctx, record.StorageLocation, record.ObjectKey); err != nil {
 		return assetadapter.AssetResult{}, err
 	}
-	return hostedAssetResult(record), nil
+	result := hostedAssetResult(record)
+	result.Name, result.MediaType = record.Name, record.MediaType
+	result.CreateTime, result.UpdateTime = hostedAssetTimestamp(record.CreatedAt), hostedAssetTimestamp(record.UpdatedAt)
+	result.LastInferenceTime = model.AssetTimestamp(record.LastInferenceTime)
+	return result, nil
 }
 
 func (*funCloudHostedMaterialAdapter) UpdateAsset(_ context.Context, _, _ string) (assetadapter.AssetResult, error) {

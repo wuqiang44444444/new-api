@@ -22,7 +22,9 @@ func TestUpstreamVideoReferencesRejectedBeforePreparation(t *testing.T) {
 			fx := seedanceDraftFixture(t, dto.VideoUpstreamProtocolJDCloudModelArkV3, "sdan-2.5-tdapi")
 			var calls atomic.Int32
 			ch := jdImageChannel(t, fx, dto.AssetUpstreamProtocolJDCloud, func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); w.WriteHeader(500) })
-			scope := setupUpstreamAssetOwner(t, fx.db, ch.Id, fx.userID)
+			require.NoError(t, fx.db.AutoMigrate(&model.UpstreamAsset{}))
+			scope, err := model.ChannelAssetReuseScope(ch.Id)
+			require.NoError(t, err)
 			require.NoError(t, fx.db.Create(&model.ChannelDefaultAssetGroup{ChannelID: ch.Id, ProviderGroupID: "internal"}).Error)
 			owner := fx.userID
 			if tc.name == "foreign" {

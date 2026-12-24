@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -44,11 +43,12 @@ func ListHostedAssets(c *gin.Context) {
 	}
 	type hostedItem struct {
 		model.AssetSummary
+		hostedAssetDates
 		Reference string `json:"reference"`
 	}
 	data := make([]hostedItem, 0, len(items))
 	for _, item := range items {
-		data = append(data, hostedItem{item, "asset://" + item.ID})
+		data = append(data, hostedItem{item, hostedDates(item.AssetTimes, item.LastInferenceTime), "asset://" + item.ID})
 	}
 	c.JSON(http.StatusOK, gin.H{"object": "list", "data": data, "page": f.Page, "page_size": f.PageSize, "total": total})
 }
@@ -56,20 +56,7 @@ func ListHostedAssets(c *gin.Context) {
 var actionAssetStatuses = map[string]string{"ready": "Active", "failed": "Failed", "processing": "Processing"}
 var actionAssetTypes = map[string]string{"image": "Image", "audio": "Audio", "video": "Video"}
 
-func listAssetAction(c *gin.Context, publicModel string, input map[string]string) {
-	page, hasPage := input["PageNumber"]
-	size, hasSize := input["PageSize"]
-	f := model.AssetListFilter{Page: assetPage(page, hasPage, 1), PageSize: assetPage(size, hasSize, 20),
-		Name: input["Name"], GroupID: input["GroupId"], MediaType: strings.ToLower(input["AssetType"])}
-	for status, label := range actionAssetStatuses {
-		if input["Status"] == label {
-			f.Status = status
-		}
-	}
-	if input["Status"] != actionAssetStatuses[f.Status] || input["AssetType"] != actionAssetTypes[f.MediaType] {
-		writeAssetServiceError(c, service.ErrInvalidAssetRequest)
-		return
-	}
+func listAssetAction(c *gin.Context, publicModel string, f model.AssetListFilter) {
 	items, total, err := service.UpstreamAssets.ListAssets(c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), publicModel, f)
 	if err != nil {
 		writeAssetServiceError(c, err)
@@ -78,6 +65,10 @@ func listAssetAction(c *gin.Context, publicModel string, input map[string]string
 	data := make([]gin.H, 0, len(items))
 	for _, item := range items {
 		row := gin.H{"Id": item.ID, "Name": item.Name, "AssetType": actionAssetTypes[item.MediaType], "Status": actionAssetStatuses[item.Status], "CreatedAt": item.CreatedAt}
+		addActionTimes(row, model.AssetTimestamp(item.ProviderCreateTime), model.AssetTimestamp(item.ProviderUpdateTime), model.AssetTimestamp(item.LastInferenceTime))
+		if item.Status == "failed" && item.FailedWithError {
+			row["Error"] = gin.H{"Code": "upstream_asset_failed", "Message": "asset operation failed"}
+		}
 		if item.GroupID != "" {
 			row["GroupId"] = item.GroupID
 		}

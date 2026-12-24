@@ -26,6 +26,7 @@ func TrackVideoCreateDelivery(c *gin.Context, t *model.Task) func() {
 	if !model.IsVideoFundTask(t) || t.ID == 0 {
 		return func() {}
 	}
+	recordAssetInference(c, t)
 	c.Set("video_delivery_task_row", t.ID)
 	if c.GetBool("video_delivery_tracking") {
 		return func() {}

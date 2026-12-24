@@ -47,14 +47,15 @@ func authorizeUpstreamVideoReferences(c *gin.Context, info *relaycommon.RelayInf
 	}
 	selected := model.Channel{Id: info.ChannelId, Type: info.ChannelType, BaseURL: &info.ChannelBaseUrl, Key: info.ApiKey}
 	selected.SetOtherSettings(settings)
-	allowed, err := selected.OwnsVideoReferences(c.Request.Context(), info.UserId, refs)
+	keys, err := selected.AuthorizedVideoAssetKeys(c.Request.Context(), info.UserId, refs)
 	if err != nil {
 		clienterrlog.Attach(c.Request.Context(), clienterrlog.Report{Stage: "media_validation", Reason: "asset_scope_unavailable"})
 		return TaskErrorWrapperLocal(errors.New("asset authorization unavailable"), "internal_error", http.StatusServiceUnavailable)
 	}
-	if !allowed {
+	if len(keys) == 0 {
 		return rejectVideoAssetReference(c, "upstream_reference_unavailable")
 	}
+	c.Set("authorized_video_asset_keys", keys)
 	return nil
 }
 

@@ -145,7 +145,11 @@ func (library AssetLibrary) CreateAsset(ctx context.Context, group string, userI
 		if strings.Contains(response.ID, remoteURL) {
 			return dto.AssetResponse{}, ErrAssetUpstreamError
 		}
-		item := model.AssetSummary{ID: response.ID, Name: req.Name, MediaType: req.MediaType, Status: response.Status, GroupID: req.AssetGroupID}
+		item := model.AssetSummary{
+			AssetTimes:        providerTimes(result.CreateTime, result.UpdateTime),
+			LastInferenceTime: assetTimeMicros(result.LastInferenceTime), FailedWithError: response.ErrorCode != "",
+			ID: response.ID, Name: req.Name, MediaType: req.MediaType, Status: response.Status, GroupID: req.AssetGroupID,
+		}
 		if strings.TrimSpace(item.GroupID) == "" || assetGroupID == "" {
 			item.GroupID = ""
 		}
@@ -173,9 +177,14 @@ func (library AssetLibrary) GetAsset(ctx context.Context, group string, userID i
 	}
 	protocol := channel.GetOtherSettings().AssetUpstreamProtocol
 	resourceID = assetProtocolID(protocol, resourceID)
+	var item *model.AssetSummary
 	if library == UpstreamAssets {
-		if err := requireAssetOwner(userID, scope, resourceID); err != nil {
-			return dto.AssetResponse{}, err
+		item, err = model.OwnedAssetSummary(userID, scope, resourceID)
+		if err != nil {
+			return dto.AssetResponse{}, ErrAssetLibraryUnavailable
+		}
+		if item == nil {
+			return dto.AssetResponse{}, ErrAssetNotFound
 		}
 	}
 	startedAt := time.Now()
@@ -186,7 +195,22 @@ func (library AssetLibrary) GetAsset(ctx context.Context, group string, userID i
 	}
 	observeAssetChannelAlert(ctx, "asset_get", modelName, channel, nil)
 	response := assetResponse(protocol, modelName, resourceID, result)
+	response.ProjectName = "default"
+	response.Name, response.MediaType = result.Name, result.MediaType
+	times := providerTimes(result.CreateTime, result.UpdateTime)
+	last := assetTimeMicros(result.LastInferenceTime)
 	if library == UpstreamAssets {
+		response.Name, response.MediaType = item.Name, item.MediaType
+		if response.AssetGroupID == "" {
+			response.AssetGroupID = item.GroupID
+		}
+		if times.ProviderUpdateTime > 0 && item.ProviderUpdateTime > times.ProviderUpdateTime {
+			return dto.AssetResponse{}, ErrAssetUpstreamError
+		}
+		times = mergeAssetTimes(item.AssetTimes, times)
+		last = max(last, item.LastInferenceTime)
+		item.AssetTimes, item.LastInferenceTime = times, last
+		item.Status, item.FailedWithError = response.Status, response.ErrorCode != ""
 		if strings.TrimSpace(result.ResourceID) == "" {
 			return dto.AssetResponse{}, ErrAssetUpstreamError
 		}
@@ -205,16 +229,21 @@ func (library AssetLibrary) GetAsset(ctx context.Context, group string, userID i
 			}
 		}
 		if response.Status == "ready" && response.Reference != "" {
-			err = model.ConfirmUpstreamAssetReference(userID, scope, resourceID, strings.TrimPrefix(response.Reference, "asset://"))
+			err = model.ConfirmUpstreamAssetDetails(userID, scope, resourceID, strings.TrimPrefix(response.Reference, "asset://"), *item)
 			if errors.Is(err, model.ErrAssetReferenceConflict) {
 				return dto.AssetResponse{}, ErrAssetUpstreamError
 			}
 		} else {
-			err = model.RefreshUpstreamAsset(userID, scope, resourceID, "", response.Status)
+			err = model.RefreshAssetDetails(userID, scope, resourceID, *item)
 		}
 		if err != nil {
 			return dto.AssetResponse{}, ErrAssetLibraryUnavailable
 		}
+	}
+	response.CreateTime, response.UpdateTime = model.AssetTimestamp(times.ProviderCreateTime), model.AssetTimestamp(times.ProviderUpdateTime)
+	response.LastInferenceTime = model.AssetTimestamp(last)
+	if response.Status == "ready" && (library == HostedAssets || (protocol == dto.AssetUpstreamProtocolJDCloud && validJDPreviewURL(result.PreviewURL))) {
+		response.URL = assetPreviewLink(assetPreviewGrant{UserID: userID, Group: group, Model: modelName, Scope: scope, ID: resourceID, ResultID: response.ID, Media: response.MediaType, Library: library})
 	}
 	return response, nil
 }
@@ -368,7 +397,7 @@ func (library AssetLibrary) CreateAssetGroup(ctx context.Context, group string, 
 	observeAssetChannelAlert(ctx, "asset_group_create", req.Model, channel, nil)
 	response := assetGroupResponse(channel.GetOtherSettings().AssetUpstreamProtocol, req.Model, result.ResourceID, result)
 	if library == UpstreamAssets {
-		item := model.AssetGroupSummary{ID: response.ID, Name: req.Name, Description: req.Description}
+		item := model.AssetGroupSummary{AssetTimes: providerTimes(result.CreateTime, result.UpdateTime), ID: response.ID, Name: req.Name, Description: req.Description}
 		if err := channel.RegisterCustomerGroup(userID, scope, item, ""); err != nil {
 			return dto.AssetGroupResponse{}, ErrAssetLibraryUnavailable
 		}
@@ -441,9 +470,14 @@ func (library AssetLibrary) GetAssetGroup(ctx context.Context, group string, use
 	if !ok {
 		return dto.AssetGroupResponse{}, ErrUnsupportedAssetOperation
 	}
+	var item *model.AssetGroupSummary
 	if library == UpstreamAssets {
-		if err := requireAssetGroupOwner(userID, scope, resourceID, ""); err != nil {
-			return dto.AssetGroupResponse{}, err
+		item, err = model.OwnedGroupSummary(userID, scope, resourceID)
+		if err != nil {
+			return dto.AssetGroupResponse{}, ErrAssetLibraryUnavailable
+		}
+		if item == nil {
+			return dto.AssetGroupResponse{}, ErrAssetNotFound
 		}
 	}
 	startedAt := time.Now()
@@ -456,7 +490,19 @@ func (library AssetLibrary) GetAssetGroup(ctx context.Context, group string, use
 		return dto.AssetGroupResponse{}, ErrAssetUpstreamError
 	}
 	observeAssetChannelAlert(ctx, "asset_group_get", modelName, channel, nil)
-	return assetGroupResponse(protocol, modelName, resourceID, result), nil
+	response := assetGroupResponse(protocol, modelName, resourceID, result)
+	response.ProjectName = "default"
+	response.Name, response.Description, response.GroupKind = result.Name, result.Description, model.AssetKindGeneral
+	times := providerTimes(result.CreateTime, result.UpdateTime)
+	if item != nil {
+		response.Name, response.Description, response.GroupKind = item.Name, item.Description, item.GroupKind
+		times = mergeAssetTimes(item.AssetTimes, times)
+		if times != item.AssetTimes && model.RefreshAssetGroupTimes(userID, scope, resourceID, times) != nil {
+			return dto.AssetGroupResponse{}, ErrAssetLibraryUnavailable
+		}
+	}
+	response.CreateTime, response.UpdateTime = model.AssetTimestamp(times.ProviderCreateTime), model.AssetTimestamp(times.ProviderUpdateTime)
+	return response, nil
 }
 
 func CheckAssetChannelConnectivity(ctx context.Context, channel *model.Channel) error {

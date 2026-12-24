@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -118,6 +119,11 @@ func TestStandardVideoUsesHostedAssetFromAnotherModel(t *testing.T) {
 			require.NoError(t, fx.db.First(&task).Error)
 			require.Len(t, task.PrivateData.HostedMedia, 1)
 			assert.Equal(t, "fhas_cross_model", task.PrivateData.HostedMedia[0].AssetID)
+			record, err := model.GetFunCloudHostedAsset(fx.userID, "fhas_cross_model")
+			require.NoError(t, err)
+			require.NotNil(t, record)
+			assert.Positive(t, record.LastInferenceTime)
+			assert.Equal(t, time.Unix(task.SubmitTime, 0).UnixMicro(), record.LastInferenceTime)
 			snapshot, err := common.Marshal(task.PrivateData)
 			require.NoError(t, err)
 			assert.NotContains(t, string(snapshot), "X-Amz-Signature")

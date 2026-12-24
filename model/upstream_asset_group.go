@@ -10,6 +10,7 @@ import (
 )
 
 type AssetGroupSummary struct {
+	AssetTimes  `gorm:"embedded" json:"-"`
 	ID          string `json:"id" gorm:"type:text;not null"`
 	Name        string `json:"name" gorm:"type:varchar(255);not null"`
 	Description string `json:"description,omitempty" gorm:"type:varchar(512)"`
@@ -51,7 +52,7 @@ func (channel *Channel) RegisterCustomerGroup(userID int, scope string, item Ass
 		if session != "" {
 			return confirmVerifiedAssetGroup(tx, userID, scope, session, item.ID)
 		}
-		return recordUpstreamAssetGroup(tx, userID, scope, item.ID, item.Name, item.Description)
+		return registerAssetGroupSummary(tx, userID, scope, item)
 	})
 }
 
@@ -84,13 +85,19 @@ func (channel *Channel) checkDefaultGroupOwnership(tx *gorm.DB, id string) error
 }
 
 func recordUpstreamAssetGroup(tx *gorm.DB, userID int, scope, id, name, description string) error {
+	return registerAssetGroupSummary(tx, userID, scope, AssetGroupSummary{ID: id, Name: name, Description: description})
+}
+
+func registerAssetGroupSummary(tx *gorm.DB, userID int, scope string, item AssetGroupSummary) error {
+	id := item.ID
+	item.GroupKind = AssetKindGeneral
 	if userID <= 0 || scope == "" || strings.TrimSpace(id) == "" {
 		return errors.New("invalid asset group owner")
 	}
 	key := assetRecordKey(scope, id)
 	return tx.Create(&UpstreamAssetGroup{
 		RecordKey: key, GroupKey: &key, UserID: userID, Scope: scope,
-		AssetGroupSummary: AssetGroupSummary{ID: id, Name: name, Description: description, GroupKind: AssetKindGeneral},
+		AssetGroupSummary: item,
 	}).Error
 }
 
@@ -147,6 +154,7 @@ func OwnsUpstreamAssetGroup(userID int, scope, id, kind string) (bool, error) {
 }
 
 type AssetGroupListFilter struct {
+	UpstreamListOptions
 	Page, PageSize  int
 	Name, GroupKind string
 }
@@ -156,6 +164,7 @@ func ListUpstreamAssetGroups(userID int, scope string, f AssetGroupListFilter) (
 		return nil, 0, errors.New("missing asset scope")
 	}
 	q := assetCatalogDB().Model(&UpstreamAssetGroup{}).Where("scope = ? AND group_key IS NOT NULL", scope)
+	q = f.filterGroups(q, scope)
 	if f.GroupKind != "" {
 		q = q.Where("group_kind = ?", f.GroupKind)
 	}
@@ -179,13 +188,15 @@ func listAssetGroups(q *gorm.DB, userID int, f AssetGroupListFilter, hosted bool
 		return nil, 0, err
 	}
 	columns := []string{"id", "name", "description", "created_at"}
-	order := "id DESC"
 	if !hosted {
-		columns = append(columns, "group_kind")
-		order = "group_key DESC"
+		columns = append(columns, "group_kind", "provider_create_time", "provider_update_time")
+		q = f.order(q, "group_key")
+	} else {
+		columns = append(columns, "created_at * 1000000 AS provider_create_time", "updated_at * 1000000 AS provider_update_time")
+		q = q.Order("created_at DESC").Order("id DESC")
 	}
 	rows := make([]AssetGroupSummary, 0)
-	err := q.Select(columns).Order("created_at DESC").Order(order).Offset((f.Page - 1) * f.PageSize).Limit(f.PageSize).Find(&rows).Error
+	err := q.Select(columns).Offset((f.Page - 1) * f.PageSize).Limit(f.PageSize).Find(&rows).Error
 	if hosted {
 		for i := range rows {
 			rows[i].GroupKind = AssetKindGeneral

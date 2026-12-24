@@ -91,9 +91,32 @@ func TestFunCloudHostedAssetDatabaseLifecycle(t *testing.T) {
 			assert.Equal(t, FunCloudHostedAssetStatusDeleted, historical.Status)
 			assert.Equal(t, location, historical.StorageLocation)
 			assert.Equal(t, asset.ObjectKey, historical.ObjectKey)
+			// A catalog upgrade cannot invent provider timestamps from registration time.
+			require.NoError(t, RecordUpstreamAsset(7, "legacy", AssetSummary{ID: "old", Name: "before", Status: "ready", MediaType: "image"}))
+			require.NoError(t, recordUpstreamAssetGroup(assetCatalogDB(), 7, "legacy", "old-group", "before", ""))
+			for _, col := range []string{"provider_create_time", "provider_update_time"} {
+				require.NoError(t, db.Migrator().DropColumn(&UpstreamAsset{}, col))
+				require.NoError(t, db.Migrator().DropColumn(&UpstreamAssetGroup{}, col))
+			}
+			for _, col := range []string{"last_inference_time", "failed_with_error"} {
+				require.NoError(t, db.Migrator().DropColumn(&UpstreamAsset{}, col))
+			}
+			require.NoError(t, db.AutoMigrate(&UpstreamAsset{}, &UpstreamAssetGroup{}))
+			assets, _, err := ListUpstreamAssets(7, "legacy", AssetListFilter{Page: 1, PageSize: 10})
+			require.NoError(t, err)
+			require.Len(t, assets, 1)
+			assert.Equal(t, "before", assets[0].Name)
+			assert.Positive(t, assets[0].CreatedAt)
+			assert.Empty(t, assets[0].AssetTimes)
+			assert.Empty(t, AssetTimestamp(assets[0].LastInferenceTime))
+			groups, _, err := ListUpstreamAssetGroups(7, "legacy", AssetGroupListFilter{Page: 1, PageSize: 10})
+			require.NoError(t, err)
+			require.Len(t, groups, 1)
+			assert.Equal(t, "old-group", groups[0].ID)
+			assert.Empty(t, groups[0].AssetTimes)
 			// Simulate the original hosted schema, which had no saved location.
 			// Upgrade must preserve historical rows without guessing their bucket.
-			for _, column := range []string{"storage_backend", "storage_endpoint", "storage_bucket", "storage_prefix"} {
+			for _, column := range []string{"last_inference_time", "storage_backend", "storage_endpoint", "storage_bucket", "storage_prefix"} {
 				require.NoError(t, db.Migrator().DropColumn(&FunCloudHostedAsset{}, column))
 			}
 			require.NoError(t, db.AutoMigrate(&FunCloudHostedAsset{}))
@@ -102,6 +125,7 @@ func TestFunCloudHostedAssetDatabaseLifecycle(t *testing.T) {
 			assert.Equal(t, asset.ObjectKey, upgraded.ObjectKey)
 			assert.Equal(t, FunCloudHostedAssetStatusDeleted, upgraded.Status)
 			assert.Empty(t, upgraded.StorageLocation.Backend)
+			assert.Zero(t, upgraded.LastInferenceTime)
 
 		})
 	}

@@ -36,23 +36,28 @@ func AssetAction(c *gin.Context) {
 		writeAssetServiceError(c, service.ErrInvalidAssetRequest)
 		return
 	}
-	// Only pagination accepts numbers. Reject duplicate keys and
-	// explicit nulls so an invalid GroupId cannot select the default group.
+	// Reject duplicate keys and explicit nulls before normalizing list filters.
 	body := gjson.ParseBytes(raw)
 	input := make(map[string]string, len(fields))
 	valid := body.IsObject()
 	body.ForEach(func(key, value gjson.Result) bool {
 		_, duplicate := input[key.Str]
-		numeric := key.Str == "PageNumber" || key.Str == "PageSize"
-		if duplicate || !slices.Contains(fields, key.Str) || (numeric && value.Type != gjson.Number) || (!numeric && value.Type != gjson.String) {
+		if duplicate || !slices.Contains(fields, key.Str) {
 			valid = false
 			return false
 		}
-		input[key.Str] = value.Str
-		if numeric {
+		switch key.Str {
+		case "PageNumber", "PageSize", "MaxResults":
+			valid = value.Type == gjson.Number
 			input[key.Str] = value.Raw
+		case "Filter":
+			valid = value.IsObject()
+			input[key.Str] = value.Raw
+		default:
+			valid = value.Type == gjson.String
+			input[key.Str] = value.Str
 		}
-		return true
+		return valid
 	})
 	if !valid {
 		writeAssetServiceError(c, service.ErrInvalidAssetRequest)
@@ -71,11 +76,17 @@ func AssetAction(c *gin.Context) {
 	var asset dto.AssetResponse
 	var assetGroup dto.AssetGroupResponse
 	switch action {
-	case "ListAssetGroups":
-		listAssetGroupsAction(c, publicModel, input)
-		return
-	case "ListAssets":
-		listAssetAction(c, publicModel, input)
+	case "ListAssetGroups", "ListAssets":
+		list, ok := parseUpstreamList(action, input)
+		if !ok {
+			writeAssetServiceError(c, service.ErrInvalidAssetRequest)
+			return
+		}
+		if action == "ListAssetGroups" {
+			listAssetGroupsAction(c, publicModel, list.groups)
+		} else {
+			listAssetAction(c, publicModel, list.assets)
+		}
 		return
 	case "CreateAssetGroup":
 		if kind, provided := input["GroupType"]; provided && kind != "AIGC" {
@@ -134,10 +145,20 @@ func AssetAction(c *gin.Context) {
 		}
 	case "DeleteAsset":
 		result = gin.H{}
-	case "CreateAssetGroup", "GetAssetGroup":
+	case "CreateAssetGroup":
 		result["Id"] = assetGroup.ID
+	case "GetAssetGroup":
+		result = gin.H{"Id": assetGroup.ID, "Name": assetGroup.Name, "Description": assetGroup.Description, "GroupType": actionGroupType(assetGroup.GroupKind)}
+		addActionTimes(result, assetGroup.CreateTime, assetGroup.UpdateTime, "")
 	case "GetAsset":
 		result["Status"] = statuses[asset.Status]
+		result["Name"] = asset.Name
+		result["AssetType"] = actionAssetTypes[asset.MediaType]
+		addActionTimes(result, asset.CreateTime, asset.UpdateTime, asset.LastInferenceTime)
+		if asset.URL != "" {
+			c.Header("Cache-Control", "private, no-store")
+			result["URL"] = asset.URL
+		}
 		if asset.AssetGroupID != "" {
 			result["GroupId"] = asset.AssetGroupID
 		}

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contentVersion": "2026-12-20.1",
+  "contentVersion": "2026-12-23.6",
   "locales": {
     "zh": [
       {
@@ -875,8 +875,8 @@
         "pageId": "assets-lifecycle",
         "slug": "api-reference/assets",
         "title": "素材与素材组",
-        "description": "创建素材和可选素材组，查询模型支持的托管类型并在视频中引用",
-        "keywords": ["AIGC 素材", "素材组", "托管素材", "MP3", "WAV", "MP4"],
+        "description": "对照平台托管库与上游素材库的请求和响应，管理素材与素材组并在视频中引用素材",
+        "keywords": ["AIGC 素材", "素材组", "托管素材", "上游素材库", "真人认证", "MP3", "WAV", "MP4"],
         "headings": [
           {
             "depth": 2,
@@ -884,14 +884,14 @@
             "text": "选择素材库"
           },
           {
-            "depth": 2,
+            "depth": 3,
             "id": "调用前读取模型能力",
             "text": "调用前读取模型能力"
           },
           {
-            "depth": 2,
-            "id": "上游素材库",
-            "text": "上游素材库"
+            "depth": 3,
+            "id": "分页与时间字段",
+            "text": "分页与时间字段"
           },
           {
             "depth": 2,
@@ -899,69 +899,94 @@
             "text": "平台托管素材"
           },
           {
-            "depth": 2,
+            "depth": 3,
+            "id": "创建普通素材组",
+            "text": "创建普通素材组"
+          },
+          {
+            "depth": 3,
+            "id": "查询素材组",
+            "text": "查询素材组"
+          },
+          {
+            "depth": 3,
+            "id": "分页列出素材组",
+            "text": "分页列出素材组"
+          },
+          {
+            "depth": 3,
             "id": "创建素材",
             "text": "创建素材"
           },
           {
             "depth": 3,
-            "id": "创建请求参数",
-            "text": "创建请求参数"
-          },
-          {
-            "depth": 3,
-            "id": "创建成功响应",
-            "text": "创建成功响应"
-          },
-          {
-            "depth": 2,
-            "id": "分页列出素材",
-            "text": "分页列出素材"
-          },
-          {
-            "depth": 2,
             "id": "查询素材",
             "text": "查询素材"
           },
           {
-            "depth": 2,
-            "id": "更新素材名称",
-            "text": "更新素材名称"
+            "depth": 3,
+            "id": "分页列出素材",
+            "text": "分页列出素材"
           },
           {
-            "depth": 2,
+            "depth": 3,
             "id": "删除素材",
             "text": "删除素材"
           },
           {
             "depth": 2,
-            "id": "可选-创建普通素材组",
-            "text": "可选：创建普通素材组"
+            "id": "上游素材库",
+            "text": "上游素材库"
           },
           {
             "depth": 3,
-            "id": "素材组请求参数",
-            "text": "素材组请求参数"
+            "id": "createassetgroup-创建普通组",
+            "text": "CreateAssetGroup 创建普通组"
           },
           {
             "depth": 3,
-            "id": "普通素材组响应",
-            "text": "普通素材组响应"
+            "id": "getassetgroup-查询素材组",
+            "text": "GetAssetGroup 查询素材组"
+          },
+          {
+            "depth": 3,
+            "id": "上游列表通用参数",
+            "text": "上游列表通用参数"
+          },
+          {
+            "depth": 3,
+            "id": "listassetgroups-列出素材组",
+            "text": "ListAssetGroups 列出素材组"
+          },
+          {
+            "depth": 3,
+            "id": "createasset-创建素材",
+            "text": "CreateAsset 创建素材"
+          },
+          {
+            "depth": 3,
+            "id": "getasset-查询素材",
+            "text": "GetAsset 查询素材"
+          },
+          {
+            "depth": 3,
+            "id": "listassets-列出素材",
+            "text": "ListAssets 列出素材"
           },
           {
             "depth": 2,
-            "id": "分页列出素材组",
-            "text": "分页列出素材组"
+            "id": "真人认证",
+            "text": "真人认证"
           },
           {
-            "depth": 2,
-            "id": "查询素材组或认证结果",
-            "text": "查询素材组或认证结果"
+            "depth": 3,
+            "id": "createvisualvalidatesession-创建认证会话",
+            "text": "CreateVisualValidateSession 创建认证会话"
           },
           {
-            "depth": 2,
-            "id": "创建真人认证会话",
-            "text": "创建真人认证会话"
+            "depth": 3,
+            "id": "getvisualvalidateresult-查询认证结果",
+            "text": "GetVisualValidateResult 查询认证结果"
           },
           {
             "depth": 2,
@@ -970,13 +995,13 @@
           },
           {
             "depth": 2,
-            "id": "状态处理",
-            "text": "状态处理"
-          },
-          {
-            "depth": 2,
             "id": "错误响应",
             "text": "错误响应"
+          },
+          {
+            "depth": 3,
+            "id": "常见错误码",
+            "text": "常见错误码"
           }
         ]
       },

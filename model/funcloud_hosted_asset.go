@@ -39,19 +39,20 @@ type FunCloudHostedAssetGroup struct {
 }
 
 type FunCloudHostedAsset struct {
-	ID              string                        `json:"id" gorm:"type:varchar(64);primaryKey"`
-	UserID          int                           `json:"user_id" gorm:"index;not null;autoIncrement:false"`
-	GroupID         string                        `json:"group_id" gorm:"type:varchar(64);index"`
-	Model           string                        `json:"model" gorm:"type:varchar(255);not null"`
-	Name            string                        `json:"name" gorm:"type:varchar(255);not null"`
-	ObjectKey       string                        `json:"object_key" gorm:"type:varchar(512);not null"`
-	StorageLocation FunCloudHostedStorageLocation `json:"storage_location" gorm:"embedded;embeddedPrefix:storage_"`
-	MediaType       string                        `json:"media_type" gorm:"type:varchar(16);not null;default:image"`
-	MimeType        string                        `json:"mime_type" gorm:"type:varchar(127);not null"`
-	SizeBytes       int64                         `json:"size_bytes" gorm:"bigint;not null"`
-	Status          string                        `json:"status" gorm:"type:varchar(31);not null;index"`
-	CreatedAt       int64                         `json:"created_at" gorm:"bigint;not null"`
-	UpdatedAt       int64                         `json:"updated_at" gorm:"bigint;not null"`
+	LastInferenceTime int64                         `json:"-" gorm:"type:bigint"`
+	ID                string                        `json:"id" gorm:"type:varchar(64);primaryKey"`
+	UserID            int                           `json:"user_id" gorm:"index;not null;autoIncrement:false"`
+	GroupID           string                        `json:"group_id" gorm:"type:varchar(64);index"`
+	Model             string                        `json:"model" gorm:"type:varchar(255);not null"`
+	Name              string                        `json:"name" gorm:"type:varchar(255);not null"`
+	ObjectKey         string                        `json:"object_key" gorm:"type:varchar(512);not null"`
+	StorageLocation   FunCloudHostedStorageLocation `json:"storage_location" gorm:"embedded;embeddedPrefix:storage_"`
+	MediaType         string                        `json:"media_type" gorm:"type:varchar(16);not null;default:image"`
+	MimeType          string                        `json:"mime_type" gorm:"type:varchar(127);not null"`
+	SizeBytes         int64                         `json:"size_bytes" gorm:"bigint;not null"`
+	Status            string                        `json:"status" gorm:"type:varchar(31);not null;index"`
+	CreatedAt         int64                         `json:"created_at" gorm:"bigint;not null"`
+	UpdatedAt         int64                         `json:"updated_at" gorm:"bigint;not null"`
 }
 
 // Object location excludes credentials and survives credential rotation. An

@@ -28,25 +28,18 @@ func ListHostedAssetGroups(c *gin.Context) {
 		writeAssetServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"object": "list", "data": rows, "page": f.Page, "page_size": f.PageSize, "total": total})
+	type hostedGroup struct {
+		model.AssetGroupSummary
+		hostedAssetDates
+	}
+	data := make([]hostedGroup, 0, len(rows))
+	for _, row := range rows {
+		data = append(data, hostedGroup{row, hostedDates(row.AssetTimes, 0)})
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "data": data, "page": f.Page, "page_size": f.PageSize, "total": total})
 }
 
-func listAssetGroupsAction(c *gin.Context, publicModel string, input map[string]string) {
-	page, hasPage := input["PageNumber"]
-	size, hasSize := input["PageSize"]
-	f := model.AssetGroupListFilter{Page: assetPage(page, hasPage, 1), PageSize: assetPage(size, hasSize, 20), Name: input["Name"]}
-	types := map[string]string{model.AssetKindGeneral: "AIGC", model.AssetKindRealPerson: "RealPerson"}
-	if kind, provided := input["GroupType"]; provided {
-		for key, label := range types {
-			if kind == label {
-				f.GroupKind = key
-			}
-		}
-		if f.GroupKind == "" {
-			writeAssetServiceError(c, service.ErrInvalidAssetRequest)
-			return
-		}
-	}
+func listAssetGroupsAction(c *gin.Context, publicModel string, f model.AssetGroupListFilter) {
 	rows, total, err := service.UpstreamAssets.ListAssetGroups(c.Request.Context(), assetRequestGroup(c), c.GetInt("id"), publicModel, f)
 	if err != nil {
 		writeAssetServiceError(c, err)
@@ -54,7 +47,9 @@ func listAssetGroupsAction(c *gin.Context, publicModel string, input map[string]
 	}
 	items := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, gin.H{"Id": row.ID, "Name": row.Name, "Description": row.Description, "GroupType": types[row.GroupKind], "CreatedAt": row.CreatedAt})
+		out := gin.H{"Id": row.ID, "Name": row.Name, "Description": row.Description, "GroupType": actionGroupType(row.GroupKind), "CreatedAt": row.CreatedAt}
+		addActionTimes(out, model.AssetTimestamp(row.ProviderCreateTime), model.AssetTimestamp(row.ProviderUpdateTime), "")
+		items = append(items, out)
 	}
 	c.JSON(http.StatusOK, gin.H{"ResponseMetadata": assetActionMetadata(c, "ListAssetGroups"), "Result": gin.H{"Items": items, "PageNumber": f.Page, "PageSize": f.PageSize, "TotalCount": total}})
 }
