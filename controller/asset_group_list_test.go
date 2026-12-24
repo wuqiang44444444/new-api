@@ -72,7 +72,7 @@ func TestUpstreamAssetGroupActions(t *testing.T) {
 	assert.Equal(t, "Demo", list.Get("Items.0.Name").String())
 	assert.Equal(t, "sample", list.Get("Items.0.Description").String())
 	assert.Equal(t, "AIGC", list.Get("Items.0.GroupType").String())
-	assert.Positive(t, list.Get("Items.0.CreatedAt").Int())
+	assert.Positive(t, list.Get("Items.0.CreatedAt").Time().Unix())
 	assert.JSONEq(t, `{"PageNumber":1,"PageSize":20,"Items":[],"TotalCount":0}`, request(other, "ListAssetGroups", "", 200).Raw)
 	require.NoError(t, fx.db.Model(&model.ChannelAssetScopeIdentity{}).Where("channel_id = ?", ch.Id).Update("identity", "new-tenant").Error)
 	request(owner, "GetAssetGroup", `,"Id":" group "`, 404)

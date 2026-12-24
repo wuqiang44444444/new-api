@@ -25,7 +25,7 @@ func TestUpstreamListFilters(t *testing.T) {
 		owner                    int
 		created, provider        int64
 	}{
-		{" g ", "first", "ready", "image", fx.userID, 30, 10000001},
+		{" g ", "first", "ready", "image", fx.userID, 1797996942, 10000001},
 		{"G", "second", "processing", "audio", fx.userID, 10, 10000002},
 		{"third", "third", "failed", "video", fx.userID, 20, 0},
 		{"foreign", "foreign", "ready", "image", fx.userID + 1, 40, 0},
@@ -60,13 +60,17 @@ func TestUpstreamListFilters(t *testing.T) {
 		assert.EqualValues(t, 2, asc.Get("TotalCount").Int())
 		assert.EqualValues(t, 1, asc.Get("PageSize").Int())
 		assert.Equal(t, tc.first, asc.Get("Items.0.Id").String())
+		assert.Equal(t, "2026-12-23T03:35:42Z", asc.Get("Items.0.CreatedAt").String())
+		assert.Equal(t, "1970-01-01T00:00:10.000001Z", asc.Get("Items.0.CreateTime").String())
 		assert.Equal(t, tc.second, request(tc.action, filter+`,"PageSize":1,"PageNumber":2,"SortOrder":"Asc"`, 200).Get("Items.0.Id").String())
 		assert.Equal(t, tc.second, request(tc.action, filter+`,"SortOrder":"Desc"`, 200).Get("Items.0.Id").String())
 		assert.Equal(t, tc.first, request(tc.action, `"Name":"Photo","PageSize":1`, 200).Get("Items.0.Id").String())
 		all := request(tc.action, `"Filter":{"GroupType":"AIGC","Name":"Photo"}`, 200)
 		assert.EqualValues(t, 3, all.Get("TotalCount").Int())
 		assert.Equal(t, tc.third, all.Get("Items.0.Id").String())
+		assert.Equal(t, "1970-01-01T00:00:20Z", all.Get("Items.0.CreatedAt").String())
 		assert.False(t, all.Get("Items.0.CreateTime").Exists())
+		assert.False(t, all.Get("Items.0.UpdateTime").Exists())
 		assert.Zero(t, request(tc.action, `"Filter":{"GroupIds":["g","foreign"]}`, 200).Get("TotalCount").Int())
 		for _, invalid := range []string{
 			`"Filter":null`, `"Filter":[]`, `"Filter":{"GroupIds":[]}`, `"Filter":{"GroupIds":"G"}`, `"Filter":{"GroupIds":["G",null]}`,

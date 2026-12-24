@@ -47,7 +47,7 @@ func listAssetGroupsAction(c *gin.Context, publicModel string, f model.AssetGrou
 	}
 	items := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
-		out := gin.H{"Id": row.ID, "Name": row.Name, "Description": row.Description, "GroupType": actionGroupType(row.GroupKind), "CreatedAt": row.CreatedAt}
+		out := gin.H{"Id": row.ID, "Name": row.Name, "Description": row.Description, "GroupType": actionGroupType(row.GroupKind), "CreatedAt": actionCreatedAt(row.CreatedAt)}
 		addActionTimes(out, model.AssetTimestamp(row.ProviderCreateTime), model.AssetTimestamp(row.ProviderUpdateTime), "")
 		items = append(items, out)
 	}

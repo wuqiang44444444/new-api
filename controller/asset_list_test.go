@@ -77,7 +77,7 @@ func TestUpstreamAssetOwnershipLifecycle(t *testing.T) {
 	assert.EqualValues(t, 1, list.Get("TotalCount").Int())
 	assert.Equal(t, "created", list.Get("Items.0.Id").String())
 	assert.Equal(t, "renamed", list.Get("Items.0.Name").String())
-	assert.Positive(t, list.Get("Items.0.CreatedAt").Int())
+	assert.Positive(t, list.Get("Items.0.CreatedAt").Time().Unix())
 	assert.False(t, list.Get("Items.0.URL").Exists())
 	request(other, "CreateAsset", create, 404)
 	request(other, "CreateAsset", strings.Replace(create, `"GroupId":"g"`, `"GroupId":"other"`, 1), 503)

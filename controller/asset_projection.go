@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"time"
+
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
@@ -12,6 +14,10 @@ func actionGroupType(kind string) string {
 	return "AIGC"
 }
 
+func actionCreatedAt(unixSeconds int64) string {
+	return time.Unix(unixSeconds, 0).UTC().Format(time.RFC3339)
+}
+
 // Do not substitute a catalog timestamp for a missing provider timestamp.
 func addActionTimes(row gin.H, created, updated, inferred string) {
 	row["ProjectName"] = "default"
@@ -19,7 +25,9 @@ func addActionTimes(row gin.H, created, updated, inferred string) {
 		row["CreateTime"] = created
 	}
 	if updated != "" {
-		row["UpdateTime"] = updated
+		if timestamp, err := time.Parse(time.RFC3339Nano, updated); err == nil {
+			row["UpdateTime"] = timestamp.UTC().Format(time.RFC3339)
+		}
 	}
 	if inferred != "" {
 		row["LastInferenceTime"] = inferred

@@ -64,7 +64,7 @@ func listAssetAction(c *gin.Context, publicModel string, f model.AssetListFilter
 	}
 	data := make([]gin.H, 0, len(items))
 	for _, item := range items {
-		row := gin.H{"Id": item.ID, "Name": item.Name, "AssetType": actionAssetTypes[item.MediaType], "Status": actionAssetStatuses[item.Status], "CreatedAt": item.CreatedAt}
+		row := gin.H{"Id": item.ID, "Name": item.Name, "AssetType": actionAssetTypes[item.MediaType], "Status": actionAssetStatuses[item.Status], "CreatedAt": actionCreatedAt(item.CreatedAt)}
 		addActionTimes(row, model.AssetTimestamp(item.ProviderCreateTime), model.AssetTimestamp(item.ProviderUpdateTime), model.AssetTimestamp(item.LastInferenceTime))
 		if item.Status == "failed" && item.FailedWithError {
 			row["Error"] = gin.H{"Code": "upstream_asset_failed", "Message": "asset operation failed"}

@@ -1,7 +1,7 @@
 ---
 page-id: assets-lifecycle
 kind: api-reference
-last-verified: 2026-12-23
+last-verified: 2026-12-24
 operations:
   - listAssets
   - listAssetGroups
@@ -64,9 +64,10 @@ curl "{{SITE_BASE_URL}}/v1/models/{{MODEL_ID_PLACEHOLDER}}" \
 | 托管库 | 上游库 | 含义 |
 | --- | --- | --- |
 | `project_name` | `ProjectName` | 平台逻辑项目，当前为 `default`，无需在请求中指定 |
-| `created_at` | `CreatedAt` | 列表中的平台登记时间，Unix 时间戳，单位为秒 |
-| `create_time`、`update_time` | `CreateTime`、`UpdateTime` | 资源创建和修改时间，UTC RFC 3339 字符串，可含小数秒。上游未提供时省略 |
-| `last_inference_time` | `LastInferenceTime` | 最近一次已知的素材使用时间，格式同上。仅适用于素材，无记录时省略 |
+| `created_at` | `CreatedAt` | 列表中的平台登记时间。托管库返回 Unix 秒级时间戳，上游库返回 UTC RFC 3339 字符串，例如 `2026-12-23T03:35:42Z` |
+| `create_time` | `CreateTime` | 资源创建时间，UTC RFC 3339 字符串，可含小数秒。上游未提供时省略 |
+| `update_time` | `UpdateTime` | 资源修改时间，UTC RFC 3339 字符串。上游库的 `UpdateTime` 精确到秒，例如 `2024-05-14T21:30:00Z`。上游未提供时省略 |
+| `last_inference_time` | `LastInferenceTime` | 最近一次已知的素材使用时间，UTC RFC 3339 字符串，可含小数秒。仅适用于素材，无记录时省略 |
 
 上游列表读取平台已登记的数据，不会实时刷新。打开详情时可获取较新的状态和时间。请勿用 `CreatedAt` 推算上游的 `CreateTime` 或 `UpdateTime`。
 
@@ -436,7 +437,7 @@ curl "{{SITE_BASE_URL}}/?Action=ListAssetGroups&Version=2024-01-01" \
         "ProjectName": "default",
         "CreateTime": "2026-12-01T10:00:00Z",
         "UpdateTime": "2026-12-01T10:00:00Z",
-        "CreatedAt": 1796119200
+        "CreatedAt": "2026-12-01T10:00:00Z"
       }
     ],
     "PageNumber": 1,
@@ -613,7 +614,7 @@ curl "{{SITE_BASE_URL}}/?Action=ListAssets&Version=2024-01-01" \
         "CreateTime": "2026-12-01T10:01:00Z",
         "UpdateTime": "2026-12-01T10:03:00Z",
         "LastInferenceTime": "2026-12-01T10:05:00Z",
-        "CreatedAt": 1796119260
+        "CreatedAt": "2026-12-01T10:01:00Z"
       }
     ],
     "PageNumber": 1,
