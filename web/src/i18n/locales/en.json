@@ -4541,6 +4541,8 @@
         "Initialize system": "Initialize system",
         "Initializing…": "Initializing…",
         "Inpaint": "Inpaint",
+        "Input TPM limit": "Input TPM limit",
+        "Invalid input TPM limit": "Invalid input TPM limit",
         "Input": "Input",
         "Input / Output": "Input / Output",
         "Input and output cover tokens not priced separately. Image input, image output and cache tokens use their own listed rates when separately priced.": "Input and output cover tokens not priced separately. Image input, image output and cache tokens use their own listed rates when separately priced.",
@@ -10407,6 +10409,7 @@
         "This export contains reported usage only. Dates use the gateway billing day in Beijing time.": "This export contains reported usage only. Dates use the gateway billing day in Beijing time.",
         "Video tokens": "Video tokens",
         "View statement parts": "View statement parts",
-        "If the source does not record the before-discount amount, the amount due is shown in its place.": "If the source does not record the before-discount amount, the amount due is shown in its place."
+        "If the source does not record the before-discount amount, the amount due is shown in its place.": "If the source does not record the before-discount amount, the amount due is shown in its place.",
+        "Estimated input tokens per 60 seconds for synchronous text requests, shared across all models and keys on this channel. Set to 0 for unlimited. Requires Redis when enabled.": "Estimated input tokens per 60 seconds for synchronous text requests, shared across all models and keys on this channel. Set to 0 for unlimited. Requires Redis when enabled."
     }
 }

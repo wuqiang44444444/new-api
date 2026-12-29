@@ -4541,6 +4541,8 @@
         "Initialize system": "初始化系统",
         "Initializing…": "正在初始化…",
         "Inpaint": "局部重绘",
+        "Input TPM limit": "输入 TPM 上限",
+        "Invalid input TPM limit": "输入 TPM 上限必须是非负安全整数。",
         "Input": "输入",
         "Input / Output": "输入 / 输出",
         "Input and output cover tokens not priced separately. Image input, image output and cache tokens use their own listed rates when separately priced.": "“输入”和“输出”指未单独定价的 Token；图片输入、图片输出和缓存若有独立价格，则分别按对应单价计费。",
@@ -10407,6 +10409,7 @@
         "This export contains reported usage only. Dates use the gateway billing day in Beijing time.": "此导出仅含已记录的上游用量，日期按本站北京时间账单日筛选。",
         "Video tokens": "视频Token",
         "View statement parts": "查看分片",
-        "If the source does not record the before-discount amount, the amount due is shown in its place.": "原件未记录折前额度时，按应付额度展示折前金额。"
+        "If the source does not record the before-discount amount, the amount due is shown in its place.": "原件未记录折前额度时，按应付额度展示折前金额。",
+        "Estimated input tokens per 60 seconds for synchronous text requests, shared across all models and keys on this channel. Set to 0 for unlimited. Requires Redis when enabled.": "同步文本请求每 60 秒可准入的预估输入 Token 数，渠道内所有模型和密钥共享。0 表示不限，启用后需要 Redis。"
     }
 }

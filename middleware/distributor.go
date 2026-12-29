@@ -135,7 +135,12 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
-		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		if !service.DeferChannelTPMSetup(c, channel, modelRequest.Model, func(selected *model.Channel) *types.NewAPIError {
+			channel = selected
+			return SetupContextForSelectedChannel(c, selected, modelRequest.Model)
+		}) {
+			SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		}
 		defer service.FinishChannelFailoverRouting(c)
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest && !service.OwnsNativeChannelAffinityWrite(c) {

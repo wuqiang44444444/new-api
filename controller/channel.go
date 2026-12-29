@@ -642,6 +642,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if err := model.ValidateChannelGroupLength(channel.Group); err != nil {
 		return err
 	}
+	if !channel.ValidTPMLimit() {
+		return common.NewMessage("Invalid input TPM limit")
+	}
 	if err := model.PinSeedanceChannelConfigurationInput(channel); err != nil {
 		return err
 	}

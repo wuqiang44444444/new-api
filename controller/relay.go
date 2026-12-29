@@ -186,14 +186,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	generalSettings := operation_setting.GetGeneralSetting()
-	if relayFormat == types.RelayFormatClaude && relayInfo.IsStream && generalSettings.PingIntervalEnabled {
-		stopKeepAlive := helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)
-		defer stopKeepAlive()
+	keepAlive := relayFormat == types.RelayFormatClaude && relayInfo.IsStream && generalSettings.PingIntervalEnabled
+	delayPing := keepAlive && service.AwaitingChannelTPM(c)
+	if keepAlive && !delayPing {
+		defer helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)()
 	}
-
+	defer service.ReleaseUnstartedChannelTPM(c)
 	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
 		return
 	}
+	if delayPing {
+		defer helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)()
+	}
+
 	defer func() {
 		newAPIError = relay.RefundFailedRequestBilling(c, relayInfo, newAPIError)
 	}()
@@ -213,13 +218,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 			break
 		}
-		clienterrlog.BeginNativeRelayAttempt(c)
 		service.BeginChannelAlertAttempt(c)
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
+		// A full retry pool never started another attempt. Keep the last
+		// provider error together with its request ID and response status.
+		if relayInfo.LastError != nil && service.IsChannelTPMError(channelErr) {
+			newAPIError = relayInfo.LastError
+			break
+		}
+		clienterrlog.BeginNativeRelayAttempt(c)
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
 			newAPIError = service.PreserveChannelFailoverError(c, channelErr, relayInfo.LastError)
@@ -259,6 +270,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = geminiRelayHandler(c, relayInfo)
 		default:
 			newAPIError = relayHandler(c, relayInfo)
+		}
+		if newAPIError != nil {
+			service.ReleaseUnstartedChannelTPM(c)
 		}
 		finishReply()
 
@@ -350,7 +364,10 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
 		return channel, nil
 	}
-	channel, selectGroup, err := service.CacheGetRandomSatisfiedChannel(retryParam)
+	channel, selectGroup, err := service.SelectRelayRetryChannel(retryParam, info)
+	if apiErr, ok := err.(*types.NewAPIError); ok {
+		return nil, apiErr
+	}
 	if err != nil {
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryGetChannelFailed, map[string]any{"Group": selectGroup, "Model": info.OriginModelName, "Error": err.Error()})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}

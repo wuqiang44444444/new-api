@@ -2315,6 +2315,23 @@ test('an operator without sensitive write permission can discover saved models a
   expect(put.mock.calls[0]?.[1]).not.toHaveProperty('key')
 })
 
+test('editing a channel can disable an existing input TPM limit', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  editingChannel = { ...editingChannel, tpm_limit: 5000000 }
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+  const limit = screen.getByLabelText('Input TPM limit')
+  expect(limit).toHaveValue(5000000)
+  fireEvent.change(limit, { target: { value: '0' } })
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  expect(put.mock.calls[0]?.[1]).toMatchObject({ id: 42, tpm_limit: 0 })
+})
+
 test.each([
   ['random', 'Random', 'polling', 'Polling'],
   ['polling', 'Polling', 'random', 'Random'],

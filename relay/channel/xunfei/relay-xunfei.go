@@ -226,6 +226,7 @@ func xunfeiMakeRequest(c *gin.Context, textRequest dto.GeneralOpenAIRequest, dom
 		return nil, nil, err
 	}
 	// Preserve WriteJSON's terminating newline while encoding only once.
+	service.MarkChannelTPMDispatch(c)
 	err = service.WriteRealtimeFrameWithEvidence(c.Request.Context(), "realtime_southbound_send", conn, websocket.TextMessage, append(encoded, '\n'))
 	if err != nil {
 		service.RecordChannelAlertHTTP(c, nil, err)

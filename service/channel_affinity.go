@@ -738,6 +738,9 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 	if setting == nil || !setting.Enabled {
 		return
 	}
+	if state := pendingChannelTPM(c); state != nil && state.skippedBinding && !setting.SwitchOnSuccess {
+		return
+	}
 	if setting.SwitchOnSuccess && c != nil {
 		if successChannelID := c.GetInt("channel_id"); successChannelID > 0 {
 			channelID = successChannelID

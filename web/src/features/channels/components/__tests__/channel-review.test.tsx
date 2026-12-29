@@ -71,6 +71,7 @@ const first = channelSchema.parse({
   type: 1,
   name: 'First',
   models: 'alpha',
+  tpm_limit: 5000000,
   group: 'default',
   key: '',
   status: 2,
@@ -87,6 +88,7 @@ test('confirming approval submits both displayed versions and enables the channe
   const { user, post } = setup([first, second])
   await user.click(screen.getByRole('button', { name: 'Review channels' }))
   expect(screen.getByText(/#5 · First/)).toBeVisible()
+  expect(screen.getAllByText(/Input TPM limit.*5.000.000/)).toHaveLength(2)
   expect(screen.getByText(/#6 · Second/)).toBeVisible()
   expect(post).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: 'Approve and enable' }))

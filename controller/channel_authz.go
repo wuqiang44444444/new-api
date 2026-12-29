@@ -138,6 +138,7 @@ var channelNonSensitiveFields = map[string]struct{}{
 	"test_model":                       {},
 	"name":                             {},
 	"weight":                           {},
+	"tpm_limit":                        {},
 	"models":                           {},
 	"group":                            {},
 	"model_mapping":                    {},

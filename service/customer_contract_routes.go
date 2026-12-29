@@ -187,11 +187,16 @@ func ValidateCustomerContractChannel(c *gin.Context, publicModel string, channel
 // SelectCustomerContractChannel only composes candidates; native selection
 // owns priority and weight. Pins and initial affinity precede random selection.
 func SelectCustomerContractChannel(param *RetryParam, initial bool) (*model.Channel, string, error) {
-	c := param.Ctx
-	routes, err := customerContractRoutes(c, param.ModelName)
+	routes, err := customerContractRoutes(param.Ctx, param.ModelName)
 	if err != nil {
 		return nil, "", err
 	}
+	return selectCustomerContractRoute(param, initial, routes)
+}
+
+func selectCustomerContractRoute(param *RetryParam, initial bool, routes map[int]string) (*model.Channel, string, error) {
+	c := param.Ctx
+	var err error
 	constraints := GetChannelConstraints(c)
 	filters := append(append([]dto.ChannelFilter(nil), constraints.Filters...), dto.ChannelFilter{Kind: dto.FilterContractRoutes, Routes: routes})
 	var selected *model.Channel
@@ -239,6 +244,11 @@ func SelectCustomerContractChannel(param *RetryParam, initial bool) (*model.Chan
 		return nil, "", err
 	}
 	if selected == nil {
+		for _, filter := range filters {
+			if filter.Kind == dto.FilterChannelTPM {
+				return nil, "", nil
+			}
+		}
 		attachContractRejection(c, contractStageSelection, contractReasonNoSelectableChannel, param.ModelName, nil)
 		return nil, "", ErrCustomerContractScope
 	}

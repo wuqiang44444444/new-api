@@ -16,6 +16,7 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterTaskPluginEndpoint,
 	dto.FilterTaskPluginIdentity,
 	dto.FilterResponsesWebSocket,
+	dto.FilterChannelTPM,
 }
 
 // ChannelSatisfiesFilters reports whether ch passes every filter.
@@ -94,6 +95,8 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
+	case dto.FilterChannelTPM:
+		return !filter.ExcludedChannelIDs[ch.Id] && (!ch.LimitsInputTPM() || *ch.TPMLimit >= filter.RequiredInputTokens)
 	case dto.FilterContractRoutes:
 		_, allowed := filter.Routes[ch.Id]
 		return allowed && ch.Status == common.ChannelStatusEnabled && !channelSkipsGenericAbilities(ch.Type)

@@ -14,6 +14,7 @@ import {
 import {AssetTenantRotationDialog} from '../dialogs/asset-tenant-rotation-dialog'
 
 import {ImageRelayProtocolFields} from './image-relay-protocol-fields'
+import { ChannelTPMField } from './channel-tpm-field'
 import {MinimaxAccessFields} from './minimax-access-fields'
 
 
@@ -2572,6 +2573,12 @@ const handleAssetTenantConfirmationAction = useCallback(
           )}
         />
       </div>
+
+      <ChannelTPMField
+        control={form.control}
+        type={currentType}
+        provider={boundTaskPlugin?.provider}
+      />
 
       <FormField
         control={form.control}

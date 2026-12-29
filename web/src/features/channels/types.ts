@@ -76,6 +76,7 @@ export const channelSchema = z.object({
   reviewed_at: z.number().optional(),
   name: z.string(),
   weight: z.number().nullish(),
+  tpm_limit: z.number().nullish(),
   created_time: z.number(),
   test_time: z.number(),
   response_time: z.number(), // in milliseconds

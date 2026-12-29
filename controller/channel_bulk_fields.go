@@ -152,7 +152,7 @@ func mergeBulkFields(change *model.ChannelBulkChange, fields map[string]common.R
 			if v {
 				value = "1"
 			}
-		case "weight", "priority", "http2_connection_shards":
+		case "weight", "priority", "tpm_limit", "http2_connection_shards":
 			value = string(raw)
 		default:
 			if common.Unmarshal(raw, &value) != nil {
@@ -239,6 +239,12 @@ func mergeBulkFields(change *model.ChannelBulkChange, fields map[string]common.R
 				return field
 			}
 			c.Priority = &n
+		case "tpm_limit":
+			var limit int64
+			if common.Unmarshal(raw, &limit) != nil || limit < 0 || limit > model.MaxChannelTPM {
+				return field
+			}
+			c.TPMLimit = &limit
 		case "weight":
 			n, e := strconv.ParseUint(value, 10, 31)
 			if e != nil {

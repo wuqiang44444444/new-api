@@ -24,12 +24,14 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
 import { handleServerError } from '@/lib/handle-server-error'
+import { formatNumber } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { reviewChannels } from '../api'
@@ -99,7 +101,8 @@ export function ChannelReviewAction(props: ReviewProps & { bulk?: boolean }) {
 }
 
 function ChannelReviewDialog(props: ReviewProps & { onClose: () => void }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const queryClient = useQueryClient()
   const { sensitiveVisible } = useChannels()
   const mutation = useMutation({
@@ -143,6 +146,11 @@ function ChannelReviewDialog(props: ReviewProps & { onClose: () => void }) {
                 {ch.base_url || t('Default base URL')} · {ch.group}
               </p>
               <p>{ch.models}</p>
+              {ch.tpm_limit ? (
+                <p>
+                  {t('Input TPM limit')} · {formatNumber(ch.tpm_limit, locale)}
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>

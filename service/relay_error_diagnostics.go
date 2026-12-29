@@ -26,6 +26,8 @@ func AttachNativeRelayErrorDiagnostics(c *gin.Context, err *types.NewAPIError) {
 	}
 	status := clienterrlog.UpstreamResponseStatus(c.Request.Context())
 	switch {
+	case IsChannelTPMError(err):
+		report.Stage, report.Reason, report.ChannelID = "channel_selection", string(err.GetErrorCode()), 0
 	case err.GetErrorCode() == types.ErrorCodeGetChannelFailed:
 		// A retry can fail selection while Gin still carries the previous
 		// attempt's channel. That channel did not cause this final rejection.
