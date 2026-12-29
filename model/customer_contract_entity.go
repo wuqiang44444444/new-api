@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"gorm.io/gorm"
 )
@@ -161,8 +160,8 @@ func normalizeCustomerContractEntityRules(rules []CustomerContractEntityRuleInpu
 		if rule.RouteGroup == "" || len(rule.RouteGroup) > 64 || strings.EqualFold(rule.RouteGroup, "auto") || NormalizeChannelGroupFilter(rule.RouteGroup) == "" {
 			return nil, fmt.Errorf("%w: route group must be a concrete group", ErrCustomerContractInvalidRule)
 		}
-		if rule.RatioUnits <= 0 || rule.RatioUnits > hosttypes.CustomerContractRatioScale {
-			return nil, fmt.Errorf("%w: ratio must be greater than zero and no greater than one", ErrCustomerContractInvalidRule)
+		if rule.RatioUnits <= 0 {
+			return nil, fmt.Errorf("%w: ratio must be greater than zero", ErrCustomerContractInvalidRule)
 		}
 		if rule.ChannelId <= 0 {
 			return nil, fmt.Errorf("%w: rule for model %q must bind a concrete channel", ErrCustomerContractInvalidRule, rule.PublicModel)

@@ -56,29 +56,31 @@ export function contractUnavailableReasonLabel(t: Translate, reason?: string) {
 }
 
 export function parseContractDiscount(raw: string): number | null {
+  const normalized = normalizeContractDiscount(raw)
+  return normalized === null ? null : Number(normalized)
+}
+
+export function normalizeContractDiscount(raw: string): string | null {
   const value = raw.trim()
-  let divisor = 1
   let maxDecimals = 8
   let numberText = value
   if (value.endsWith('%')) {
-    divisor = 100
     maxDecimals = 6
     numberText = value.slice(0, -1).trim()
   } else if (value.endsWith('折')) {
-    divisor = 10
     maxDecimals = 7
     numberText = value.slice(0, -1).trim()
   }
   const decimalPattern = new RegExp(`^\\d+(?:\\.\\d{1,${maxDecimals}})?$`)
   if (!decimalPattern.test(numberText)) return null
-  const parsed = Number(numberText) / divisor
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : null
-}
-
-export function normalizeContractDiscount(raw: string): string | null {
-  const parsed = parseContractDiscount(raw)
-  if (parsed === null) return null
-  return parsed.toFixed(8).replace(/\.?0+$/, '')
+  // Keep all eight fixed-point digits intact when the input loses focus.
+  const [whole, fraction = ''] = numberText.split('.')
+  const units = (whole + fraction.padEnd(maxDecimals, '0')).replace(/^0+/, '')
+  if (!units || units.length > 19 || BigInt(units) > 9223372036854775807n) {
+    return null
+  }
+  const digits = units.padStart(9, '0')
+  return `${digits.slice(0, -8)}.${digits.slice(-8)}`.replace(/\.?0+$/, '')
 }
 
 /**

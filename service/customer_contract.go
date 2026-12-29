@@ -3,9 +3,11 @@ package service
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strings"
+
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
-	"strings"
 )
 
 var (
@@ -20,36 +22,36 @@ func ParseCustomerContractRatio(raw string) (int64, error) {
 	if value == "" {
 		return 0, fmt.Errorf("contract ratio is required")
 	}
-	divisor := decimal.NewFromInt(1)
+	scale := hosttypes.CustomerContractRatioScale
 	switch {
 	case strings.HasSuffix(value, "%"):
 		value = strings.TrimSpace(strings.TrimSuffix(value, "%"))
-		divisor = decimal.NewFromInt(100)
+		scale /= 100
 	case strings.HasSuffix(value, "折"):
 		value = strings.TrimSpace(strings.TrimSuffix(value, "折"))
-		divisor = decimal.NewFromInt(10)
+		scale /= 10
 	}
 	parsed, err := decimal.NewFromString(value)
 	if err != nil {
 		return 0, fmt.Errorf("invalid contract ratio: %w", err)
 	}
-	parsed = parsed.Div(divisor)
-	if !parsed.GreaterThan(decimal.Zero) || parsed.GreaterThan(decimal.NewFromInt(1)) {
-		return 0, fmt.Errorf("contract ratio must be greater than zero and no greater than one")
+	if parsed.Sign() <= 0 {
+		return 0, fmt.Errorf("contract ratio must be greater than zero")
 	}
-	scaled := parsed.Mul(decimal.NewFromInt(hosttypes.CustomerContractRatioScale))
+	scaled := parsed.Mul(decimal.NewFromInt(scale))
+	// Reject extreme exponents before rescaling or converting to signed BIGINT.
+	digits := int64(scaled.NumDigits()) + int64(scaled.Exponent())
+	if digits < 1 || digits > 19 || scaled.GreaterThan(decimal.NewFromInt(math.MaxInt64)) {
+		return 0, fmt.Errorf("contract ratio is outside the supported range")
+	}
 	if !scaled.Equal(scaled.Truncate(0)) {
 		return 0, fmt.Errorf("contract ratio supports at most eight decimal places")
 	}
-	units := scaled.IntPart()
-	if units <= 0 || units > hosttypes.CustomerContractRatioScale {
-		return 0, fmt.Errorf("contract ratio is outside the supported range")
-	}
-	return units, nil
+	return scaled.IntPart(), nil
 }
 
 func FormatCustomerContractRatio(units int64) (string, error) {
-	if units <= 0 || units > hosttypes.CustomerContractRatioScale {
+	if units <= 0 {
 		return "", fmt.Errorf("invalid contract ratio units")
 	}
 	return decimal.NewFromInt(units).

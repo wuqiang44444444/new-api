@@ -21,7 +21,7 @@ type ContractBillingFact struct {
 }
 
 func (f *ContractBillingFact) RatioDecimal() decimal.Decimal {
-	if f == nil || f.RatioUnits <= 0 || f.RatioUnits > CustomerContractRatioScale {
+	if f == nil || f.RatioUnits <= 0 {
 		return decimal.Zero
 	}
 	return decimal.NewFromInt(f.RatioUnits).Div(decimal.NewFromInt(CustomerContractRatioScale))

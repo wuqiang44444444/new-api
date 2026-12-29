@@ -113,6 +113,12 @@ func TestCustomerContractAsyncTokenSettlementUsesFrozenPricingFacts(t *testing.T
 	assert.NotEmpty(t, reason)
 	// 100 × 2 × 0.87 × 1.5 × 0.8 = 208.8, rounded once.
 	assert.Equal(t, 209, quota)
+
+	task.PrivateData.BillingContext.ContractFact.RatioUnits = 135_000_000
+	quota, clamp, _, ok = calculateTaskQuotaByTokens(task, 100)
+	require.True(t, ok)
+	assert.Nil(t, clamp)
+	assert.Equal(t, 352, quota, "100 × 2 × 0.87 × 1.5 × 1.35 = 352.35")
 }
 
 func TestNativeAsyncTokenSettlementKeepsLegacyCurrentPricingLookup(t *testing.T) {

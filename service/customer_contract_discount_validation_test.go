@@ -15,7 +15,6 @@ func TestContractDiscountConsumersRejectInvalidSnapshots(t *testing.T) {
 	}{
 		{"negative", []int64{-1}},
 		{"zero", []int64{0}},
-		{"above maximum", []int64{100_000_001}},
 		{"negative before valid", []int64{-1, 80_000_000}},
 		{"negative after valid", []int64{80_000_000, -1}},
 		{"conflicting discounts", []int64{80_000_000, 90_000_000}},
@@ -42,20 +41,20 @@ func TestContractDiscountConsumersRejectInvalidSnapshots(t *testing.T) {
 
 func TestContractDiscountConsumersRejectUnlistedAndDeduplicateModels(t *testing.T) {
 	snapshot := &model.ContractEntitySnapshot{Id: 903, UserId: 904, Version: 2, Enabled: true, Rules: []model.ContractEntityRule{
-		{PublicModel: "demo", ChannelId: 1, RatioUnits: 80_000_000},
-		{PublicModel: "demo", ChannelId: 2, RatioUnits: 80_000_000},
+		{PublicModel: "demo", ChannelId: 1, RatioUnits: 135_000_000},
+		{PublicModel: "demo", ChannelId: 2, RatioUnits: 135_000_000},
 	}}
 	customerContractEntityCache.Store(snapshot.Id, cachedContractEntity{authVersion: 1, snapshot: snapshot})
 	t.Cleanup(func() { InvalidateContractEntityCache(snapshot.Id) })
 	fact, err := ResolveContractEntityRule(snapshot.UserId, 1, snapshot.Id, "demo")
 	require.NoError(t, err)
 	require.NotNil(t, fact)
-	assert.Equal(t, int64(80_000_000), fact.RatioUnits)
+	assert.Equal(t, int64(135_000_000), fact.RatioUnits)
 	fact, err = ResolveContractEntityRule(snapshot.UserId, 1, snapshot.Id, "unlisted")
 	require.ErrorIs(t, err, ErrCustomerContractScope)
 	assert.Nil(t, fact)
 	views, err := BuildContractEntityUserViews([]model.ContractEntitySnapshot{*snapshot})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
-	assert.Equal(t, []CustomerContractUserRuleView{{Model: "demo", Discount: "0.8"}}, views[0].Models)
+	assert.Equal(t, []CustomerContractUserRuleView{{Model: "demo", Discount: "1.35"}}, views[0].Models)
 }

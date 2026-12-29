@@ -28,7 +28,7 @@ func ContractDiscountsFromSnapshot(snapshot *model.ContractEntitySnapshot) (map[
 	}
 	discounts := make(map[string]int64, len(snapshot.Rules))
 	for _, rule := range snapshot.Rules {
-		if rule.RatioUnits <= 0 || rule.RatioUnits > hosttypes.CustomerContractRatioScale {
+		if rule.RatioUnits <= 0 {
 			return nil, fmt.Errorf("%w: invalid discount for model %q", ErrCustomerContractUnavailable, rule.PublicModel)
 		}
 		units, exists := discounts[rule.PublicModel]

@@ -55,7 +55,20 @@ describe('customer contract pricing form utilities', () => {
     expect(normalizeContractDiscount('0.8')).toBe('0.8')
     expect(normalizeContractDiscount('80%')).toBe('0.8')
     expect(normalizeContractDiscount('8折')).toBe('0.8')
+    expect(normalizeContractDiscount('1.25')).toBe('1.25')
+    expect(normalizeContractDiscount('135%')).toBe('1.35')
+    expect(normalizeContractDiscount('12.5折')).toBe('1.25')
+    expect(normalizeContractDiscount('92233720368.54775807')).toBe(
+      '92233720368.54775807'
+    )
   })
+
+  it.each(['0', '-1', '1.250000001', '92233720368.54775808'])(
+    'rejects an invalid contract multiplier %s',
+    (input) => {
+      expect(normalizeContractDiscount(input)).toBeNull()
+    }
+  )
 
   it('computes the effective multiplier from the channel ratio and the discount', () => {
     const rule = {
@@ -63,6 +76,9 @@ describe('customer contract pricing form utilities', () => {
       discount: '0.8',
     } as CustomerContractRule
     expect(draftEffectiveMultiplier(rule)).toBe('0.696')
+    expect(draftEffectiveMultiplier({ ...rule, discount: '1.35' })).toBe(
+      '1.1745'
+    )
   })
 
   it('shows an unknown ratio as unknown instead of a fake multiplier', () => {

@@ -139,6 +139,25 @@ func TestCustomerContractAdminAPICreatesEntityAndAppliesNativeRatioBeforeDiscoun
 	assert.Equal(t, "Second Contract", list[1].Name)
 }
 
+func TestCustomerContractAdminAPISavesMarkup(t *testing.T) {
+	admin, user, contract := setupCustomerContractControllerDB(t)
+	c, recorder := customerContractAdminContext(http.MethodPut, fmt.Sprintf("/api/contract/%d", contract.Id), fmt.Sprintf(`{
+		"expected_version":%d,"enabled":true,"name":"API Contract","reason":"adjust pricing",
+		"rules":[{"model":"contract-model","channel_id":%d,"route_group":"contract-api","discount":"1.35"}]
+	}`, contract.Version, contract.Rules[0].ChannelId), admin, user)
+	c.Params = append(c.Params, gin.Param{Key: "contract_id", Value: fmt.Sprint(contract.Id)})
+
+	PutCustomerContractEntity(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), `"discount":"1.35"`)
+	assert.Contains(t, recorder.Body.String(), `"effective_multiplier":"1.1745"`)
+	current, err := model.GetContractEntitySnapshot(contract.Id, false)
+	require.NoError(t, err)
+	require.Len(t, current.Rules, 1)
+	assert.EqualValues(t, 135_000_000, current.Rules[0].RatioUnits)
+}
+
 func TestCustomerContractAdminAPIRejectsStaleExpectedVersion(t *testing.T) {
 	admin, user, contract := setupCustomerContractControllerDB(t)
 	channelId := contract.Rules[0].ChannelId

@@ -57,6 +57,12 @@ func TestCustomerContractDiscountAppliesAfterNativeGroupRatioInPriceHelpers(t *t
 	require.NoError(t, err)
 	assert.Equal(t, 69, contractPrice.QuotaToPreConsume, "100 × 0.87 × 0.8 is truncated once by the existing fixed-price pre-consume path")
 
+	ctx, markedUp := newContextAndInfo("contract-fixed", true)
+	markedUp.ContractBillingFact.RatioUnits = 125_000_000
+	markupPrice, err := ModelPriceHelper(ctx, markedUp, 0, &types.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.Equal(t, 108, markupPrice.QuotaToPreConsume, "100 × 0.87 × 1.25 is truncated once")
+
 	ctx, perCall := newContextAndInfo("contract-per-call", true)
 	perCallPrice, err := ModelPriceHelperPerCall(ctx, perCall)
 	require.NoError(t, err)
@@ -76,7 +82,7 @@ func TestCustomerContractPriceHelperRejectsCorruptFrozenRatio(t *testing.T) {
 	ctx.Set("group", "default")
 	info := &relaycommon.RelayInfo{
 		OriginModelName: "contract-corrupt", UserGroup: "default", UsingGroup: "default",
-		ContractBillingFact: &hosttypes.ContractBillingFact{RatioUnits: hosttypes.CustomerContractRatioScale + 1},
+		ContractBillingFact: &hosttypes.ContractBillingFact{RatioUnits: -1},
 	}
 
 	_, err := ModelPriceHelper(ctx, info, 0, &types.TokenCountMeta{})
